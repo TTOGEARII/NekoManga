@@ -603,11 +603,13 @@ public partial class ResultWindow
         if (wasSelected) CmbPages.SelectedIndex = idx;
     }
 
-    /// <summary>2차가 한 번이라도 끝난 장인가 — 이번 작업에서 끝났거나(메인 창 행의 Done) 결과물이 그 자리에 있다. --result 모드는 보는 파일이 곧 결과물이다.</summary>
+    /// <summary>2차가 한 번이라도 끝난 장인가 — 이번 작업에서 끝났거나(메인 창 행의 Done) 결과물이 그 자리에 있다. --result 모드는 보는 파일이 곧 결과물이다.
+    /// 검열 제거만 된 결과물인 안 끝난 장은 아님 (고친 마스크는 다음 [시작]이 반영 — 다시 렌더링하면 번역 없는 결과물이 '완료'로 남음)</summary>
     private bool PageFinished(int idx)
     {
         var r = _refs[idx];
         if (string.IsNullOrEmpty(r.Source)) return true;
+        if (_isPartial?.Invoke(r.Source) == true) return false;   // 검열 제거만 남은 장은 [시작]의 몫
         return _isDone?.Invoke(r.Source) == true || PipelineRunner.HasResultFor(r.OutPath, r.Source);
     }
     private bool _pageFinished;   // 지금 장의 PageFinished — 장을 읽을 때와 마스크를 저장할 때 잰다(붓질마다 파일을 보지 않게)

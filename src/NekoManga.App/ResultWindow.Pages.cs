@@ -181,6 +181,7 @@ public partial class ResultWindow
         bool maskEdited = _maskDirty && !_loading; int leaving = _index;
         // 작업이 도는 중이고 이 장이 아직 안 끝났으면 (대기·진행 중) 저장한 마스크 쓰임을 알려 줌
         bool leavingUnfinished = maskEdited && JobRunning && !IsWaitingPage && !_pageFinished;
+        bool leavingPartial = maskEdited && !JobRunning && _isPartial?.Invoke(SourceOf(_refs[leaving])) == true;   // 검열 제거만 남은 장: 다음 [시작]이 이 마스크로 돎
         if (!ConfirmDiscard(autoSaveMask: true))
         {
             // 못 넘김 (마스크 저장 실패·확인 취소) — 콤보만 새 장을 가리키고 있으니 보던 장으로 되돌림
@@ -191,6 +192,7 @@ public partial class ResultWindow
         if (maskEdited && Math.Clamp(idx, 0, _refs.Count - 1) != leaving)
             statusAfter ??= _pendingPages.Contains(leaving) ? Loc.T("앞 장의 고친 마스크를 저장했다냥 (✎) — [고친 장 모두 다시 렌더링]으로 반영한다냥")
                           : leavingUnfinished ? Loc.T("앞 장의 고친 마스크를 저장했다냥 — 검열 제거가 아직이면 이 마스크로 돈다냥")
+                          : leavingPartial ? Loc.T("앞 장의 고친 마스크를 저장했다냥 — [시작]으로 이어서 할 때 이 마스크로 돈다냥")
                                               : Loc.T("앞 장의 고친 마스크를 저장했다냥");
         StashRegenFields();                // 떠나는 페이지의 재생성 값을 기억
         int gen = ++_loadGen;
@@ -234,10 +236,16 @@ public partial class ResultWindow
         if (!data.Img.Empty() && !string.IsNullOrEmpty(data.ViewPath) && !string.Equals(data.ViewPath, _refs[idx].ViewPath, StringComparison.OrdinalIgnoreCase))
         {
             // 창을 연 뒤 결과물이 생긴 장 → 보는 파일과 저장 대상을 결과물로 바꿈
-            bool previousSession = _isDone?.Invoke(SourceOf(_refs[idx])) != true;   // 메인 창은 아직 원본(대기·검토 대기)인데 지난 작업의 결과물을 보이는 경우
+            var src = SourceOf(_refs[idx]);
             SetViewPath(idx, data.ViewPath);
-            if (previousSession) statusAfter ??= Loc.T("지난 작업의 결과물이다냥 — 이 장을 다시 돌리면 새 결과물로 바뀐다냥");
+            // 메인 창은 아직 원본(대기·검토 대기·작업 중)인데 결과물을 보이는 경우: 어떤 결과물인지 알림
+            if (_isDone?.Invoke(src) != true)
+                statusAfter ??= JobRunning && _inJob?.Invoke(src) == true ? Loc.T("작업 중인 장이다냥 — 마지막으로 저장된 결과물을 보이고, 작업이 끝나면 새 결과물로 바뀐다냥")
+                              : _isPartial?.Invoke(src) == true ? Loc.T("검열 제거만 된 결과물이다냥 — [시작]으로 이어서 하면 번역·식자까지 한다냥")
+                              : Loc.T("지난 작업의 결과물이다냥 — 이 장을 다시 돌리면 새 결과물로 바뀐다냥");
         }
+        else if (!data.Img.Empty() && _isPartial?.Invoke(SourceOf(_refs[idx])) == true)
+            statusAfter ??= Loc.T("검열 제거만 된 결과물이다냥 — [시작]으로 이어서 하면 번역·식자까지 한다냥");   // 이미 결과물을 보던 장도 번역·식자가 남았음을 알림
 
         _img.Dispose();
         while (_undo.Count > 0) _undo.Pop().Dispose();

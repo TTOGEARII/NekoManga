@@ -34,14 +34,14 @@ public partial class PipelineRunner
         {
             ct.ThrowIfCancellationRequested();
             if (pages[i].Error != null) continue;
-            try { await Stage2(cx, pages[i], i); }
+            try { await (cx.Phases ? RestoreStep(cx, pages[i], i) : Stage2(cx, pages[i], i)); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) { Fail(cx, pages[i], ex); }
         }
     }
 
     // ── 검토 흐름 B: 페이지별 (2026-10-21 사용자 요청) ──
-    // 1차(검열 감지)를 돌리는 생산자와 2차(제거+번역+채색+식자)를 돌리는 소비자 큐. 감지 0·건너뜀·이미 확인된 마스크는 곧장 큐로,
+    // 1차(검열 감지)를 돌리는 생산자와 2차(제거+번역+채색+식자, 번역 + 검열 제거면 복원만)를 돌리는 소비자 큐. 감지 0·건너뜀·이미 확인된 마스크는 곧장 큐로,
     // 감지된 페이지는 사이드카(.neko)를 남기고 PageWaiting을 알린 뒤 ConfirmPage/ConfirmAll을 기다린다 — 다른 페이지 처리는 멈추지 않는다.
     // 확인된 장은 '확인 줄'에 확인한 순서대로([전부 진행]은 쪽 순서로) 들어가 한 장씩 확인 뒤 일(마스크 다시 읽기·학습 재료·확인 표시)을 하고 2차 큐로 넘어간다.
     // 전에는 장마다 따로 기다리다 한꺼번에 풀려 확인 뒤 일이 스레드풀에서 겹쳐 돌았고, 먼저 끝난 장이 먼저 2차로 갔다(실측 2026-11-13: 4장을 전부 진행하니 5→4→2→3쪽 순).
@@ -100,7 +100,7 @@ public partial class PipelineRunner
         {
             await foreach (var pg in queue.Reader.ReadAllAsync(ct))
             {
-                try { await Stage2(cx, pg, pages.IndexOf(pg)); }
+                try { int at = pages.IndexOf(pg); await (cx.Phases ? RestoreStep(cx, pg, at) : Stage2(cx, pg, at)); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex) { Fail(cx, pg, ex); }
             }
@@ -135,7 +135,7 @@ public partial class PipelineRunner
                 if (px == 0 || pg.Skip || pg.StoredConfirmed)
                 {
                     // 마스크가 없거나(검열 없음) 이미 확인된 마스크면 기다리지 않고 바로 2차 — 사용자 요청 "마스크 없는 페이지는 바로 넘어가게"
-                    if (px == 0 && !pg.Skip) cx.Progress.Report(new(pg.File, Loc.T("검열 없음 — 바로 진행한다냥"), 49));
+                    if (px == 0 && !pg.Skip) cx.Progress.Report(new(pg.File, cx.Phases ? Loc.T("검열 없음 — 번역 차례를 기다린다냥") : Loc.T("검열 없음 — 바로 진행한다냥"), 49));
                     await queue.Writer.WriteAsync(pg, ct);
                     continue;
                 }
@@ -302,12 +302,14 @@ public partial class PipelineRunner
         public string OutPath { get; set; } = "";
         /// <summary>원고에서 새로 돌리는 장(본 작업)인가 — 다시 렌더링(RedoPageAsync)의 장은 false다: 그 장의 기록으로 도는 길이라 번역하지 않고 기록을 치우지 않는다.</summary>
         public bool FromSource { get; set; }
-        /// <summary>1차가 끝났고 이 장에는 지울 검열이 없다(감지 없음·'검열 없음' 표시) — 번역이 원고 그대로에서 돈다. 앞 장의 번역이 이 장을 미리 읽어 둘지 본다(NextToTranslate).</summary>
-        public bool NothingToRemove { get; set; }
         /// <summary>다시 렌더링: 시작하는 그림(pre)에 원문 글이 남아 있다 — 검열을 지운 뒤 글을 다시 지운다(EraseAgainAsync). 번역은 다시 하지 않는다.</summary>
         public bool EraseAgain { get; set; }
-        /// <summary>2차에 들어갔다 — 앞 장의 번역이 이 장을 미리 읽어 두라고 알리지 않는다(이미 번역했거나 하는 중이다).</summary>
+        /// <summary>역식 걸음에 들어갔다 — 앞 장의 번역이 이 장을 미리 읽어 두라고 알리지 않음 (이미 번역했거나 하는 중)</summary>
         public bool Began { get; set; }
+        /// <summary>복원 걸음이 끝난 뒤의 그림 경로 (검열을 지웠으면 작업 폴더의 .decensored.png, 아니면 작업 그림). null이면 복원 걸음 전</summary>
+        public string? Restored { get; set; }
+        /// <summary>결과 자리에 검열 제거만 된 결과를 먼저 썼고 완성본은 아직</summary>
+        public bool Provisional { get; set; }
         /// <summary>번역이 실패해 검열을 지운 그림을 번역 없이 저장한다(끝 줄의 <see cref="PageProgress.TranslateFailed"/>).</summary>
         public bool TranslateFailed { get; set; }
         /// <summary>결과물 이름(확장자 없이, 01.jpg·01.png가 서로 덮지 않게 원고 확장자 포함).</summary>

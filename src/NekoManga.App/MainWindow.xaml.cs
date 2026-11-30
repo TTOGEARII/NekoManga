@@ -35,6 +35,8 @@ public class FileRow : INotifyPropertyChanged
     public bool Failed { get; set; }
     /// <summary>번역이 실패해 검열 제거 그림만 저장한 행 (실패는 아니라 끝 집계가 따로 셈)</summary>
     public bool Untranslated { get; set; }
+    /// <summary>끝나기 전에 멈췄거나 역식이 실패해 검열 제거만 된 결과가 남은 행 (끝난 장이 아니라 다음 [시작]이 이어서 함, 끝 집계가 따로 셈)</summary>
+    public bool DecensorOnly { get; set; }
 
     private double _percent;
     public double Percent { get => _percent; set { _percent = value; Notify(nameof(Percent)); } }
@@ -304,9 +306,9 @@ public partial class MainWindow
     /// <summary>이 장의 결과물 경로 (없으면 원본, 검열이 없던 장은 원본이 확장자 그대로 복사됨)</summary>
     private string ResolveViewPath(FileRow row) => PipelineRunner.ResolveResultPath(OutPathOf(row), row.Path);
 
-    /// <summary>행의 결과물 경로 (끝난 장은 끝날 때 기억한 경로, 아니면 지금 설정으로 계산)</summary>
+    /// <summary>행의 결과물 경로 (끝난 장·검열 제거만 저장한 장은 그때 기억한 경로, 아니면 지금 설정으로 계산)</summary>
     private string OutPathOf(FileRow row) =>
-        row.Done && row.OutPath != null ? row.OutPath : PipelineRunner.OutputPathFor(_runPathSettings ?? App.Settings, row.Path);
+        (row.Done || row.DecensorOnly) && row.OutPath != null ? row.OutPath : PipelineRunner.OutputPathFor(_runPathSettings ?? App.Settings, row.Path);
 
     /// <summary>작업 중 결과 경로 계산용 설정 (시작 때 출력 폴더로 고정)</summary>
     private NekoManga.Core.AppSettings? _runPathSettings;
@@ -461,7 +463,7 @@ public partial class MainWindow
             }
             foreach (var r in _rows)
             {
-                r.Done = false; r.OutPath = null; r.Stage = Loc.T("대기"); r.Started = r.Failed = r.Untranslated = false; r.Percent = 0;
+                r.Done = false; r.OutPath = null; r.Stage = Loc.T("대기"); r.Started = r.Failed = r.Untranslated = r.DecensorOnly = false; r.Percent = 0;
                 if (r.ViewPath != r.Path) { r.ViewPath = r.Path; _ = LoadThumbAsync(r); }   // 실패·멈춘 장이 지난 결과를 이번 것처럼 보이지 않게
             }
             pending = _rows.ToList(); skipped = 0;
@@ -486,6 +488,8 @@ public partial class MainWindow
             try { live.Save(); } catch { }
         });
         var files = pending.Select(r => r.Path).ToList();
+        _jobFiles = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase);
+        _jobKeepsDecensorOnly = s.EnableTranslate && s.EnableDecensor;   // 두 단계: 멈추면 검열 제거만 된 결과가 남음
         _runPathSettings = pathSnapshot;
         _lastOutputDir = PipelineRunner.OutputDirFor(pathSnapshot, files[0]);
 
@@ -496,11 +500,13 @@ public partial class MainWindow
             if (row == null) return;
             row.Started = true; row.Failed = p.Error != null;
             if (p.Done) row.Untranslated = p.Error == null && p.TranslateFailed;
+            row.DecensorOnly = p.Done && p.DecensorOnly;   // 다시 돌기 시작하면 내림 (이번 끝 줄이 정함 — 실패해도 검열 제거 결과가 남은 장 포함)
             row.Stage = p.Error != null ? Loc.F($"실패 — {p.Error}")
                       : p.ReviewSummary != null ? Loc.F($"검토 대기 (더블클릭해 고친다냥) · {p.ReviewSummary}")
                       : p.Stage;
             if (p.Percent >= 0) row.Percent = p.Percent;   // 경고 보고(-1)는 진행률을 안 건드림
-            if (p.Done && p.Error == null) { row.Done = true; row.OutPath = PipelineRunner.OutputPathFor(pathSnapshot, row.Path); ShowResultFor(row); }   // 끝난 장은 바로 결과물로 (경로는 이 작업의 폴더로 고정)
+            // 끝난 장은 바로 결과물로 (경로는 이 작업의 폴더로 고정), 검열 제거만 남은 장(멈춤·실패)도 그 결과물을 보이되 끝난 장으로는 안 셈 (다음 [시작]이 이어서 함)
+            if (p.Done && (p.Error == null || p.DecensorOnly)) { row.Done = p.Error == null && !p.DecensorOnly; row.OutPath = PipelineRunner.OutputPathFor(pathSnapshot, row.Path); ShowResultFor(row); }
             RefreshWaitingUi();
         });
 
@@ -548,18 +554,18 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
-            TxtStatus.Text = Loc.T("멈췄다냥");
-            // 진행 중이던 장이 '번역 중' 같은 상태로 안 남게 (끝난 장만 그대로)
+            TxtStatus.Text = Loc.T("멈췄다냥") + DecensorOnlyNote();
+            // 진행 중이던 장이 '번역 중' 같은 상태로 안 남게 (끝난 장·검열 제거만 저장한 장은 그대로)
             foreach (var r in _rows)
-                if (!r.Done && !r.Failed && r.Started)
+                if (!r.Done && !r.Failed && !r.DecensorOnly && r.Started)
                     r.Stage = Loc.T("멈춤");
         }
         catch (Exception ex)
         {
-            TxtStatus.Text = Loc.F($"오류: {ex.Message}");
+            TxtStatus.Text = Loc.F($"오류: {ex.Message}") + DecensorOnlyNote();
             // 작업 전체가 오류로 끝나면(엔진 안 뜸 등) 도는 중이던 행이 '엔진 깨우는 중 10%'로 안 남게
             foreach (var r in _rows)
-                if (!r.Done && !r.Failed && r.Started)
+                if (!r.Done && !r.Failed && !r.DecensorOnly && r.Started)
                 { r.Stage = Loc.T("멈춤 — 오류로 작업이 끝났다냥"); r.Percent = 0; }
         }
         finally
@@ -567,6 +573,7 @@ public partial class MainWindow
             _cts = null;
             _runner = null;
             _runPathSettings = null;
+            _jobFiles = null; _jobKeepsDecensorOnly = false;
             BtnRun.IsEnabled = true;
             BtnStop.IsEnabled = false;
             RefreshWaitingUi();
@@ -575,10 +582,21 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>멈춤·오류의 끝 줄 글에 붙일 꼬리: 끝나기 전에 멈춰 검열 제거만 저장한 장 수 (실패한 장은 빼고, 없으면 빈 글)</summary>
+    private string DecensorOnlyNote()
+    {
+        int n = _rows.Count(r => r.DecensorOnly && !r.Failed);
+        return n > 0 ? Loc.F($" · {n}장은 끝나기 전에 멈춰 검열 제거만 저장했다냥") : "";
+    }
+
     // 작업 중에 닫기: 묻고, 멈춘 뒤 닫음
     // 프로세스만 끝내면 ComfyUI에 넣어 둔 생성이 끝까지 돌고, 서버 프롬프트는 [멈추기] 길에서만 거둠
     private TaskCompletionSource? _jobDone;   // 도는 작업([시작]·묶음 다시 렌더링)이 뒷정리까지 끝나면 완료된다
     private bool _closeAsking, _closeAfterStop;
+    /// <summary>도는 작업의 장 (결과 창이 '작업 중인 장'을 알게), 작업이 없으면 null</summary>
+    private HashSet<string>? _jobFiles;
+    /// <summary>도는 작업이 멈추면 검열 제거만 된 결과가 남는지 ([시작]의 번역 + 검열 제거, 닫기 안내가 고름)</summary>
+    private bool _jobKeepsDecensorOnly;
 
     /// <summary>작업([시작]·묶음 다시 렌더링)이 도는 중인가 — 설정 창의 [삭제]처럼 앱을 끝내는 길이 먼저 묻는다.</summary>
     internal bool IsJobRunning => _cts != null;
@@ -592,7 +610,11 @@ public partial class MainWindow
         _closeAsking = true;
         try
         {
-            var answer = System.Windows.MessageBox.Show(this, Loc.T("작업이 도는 중이다냥. 멈추고 닫을까냥?\n\n끝난 장은 남고, 남은 장은 다음에 이어서 할 수 있다냥."), "NekoManga",
+            // 번역 + 검열 제거 작업만 검열 제거만 된 결과를 남김 (묶음 다시 렌더링 등은 옛 안내)
+            var question = _jobKeepsDecensorOnly
+                ? Loc.T("작업이 도는 중이다냥. 멈추고 닫을까냥?\n\n끝난 장은 남고, 검열 제거까지 끝난 장은 검열 제거만 된 결과로 남는다냥. 남은 장은 다음에 이어서 할 수 있다냥.")
+                : Loc.T("작업이 도는 중이다냥. 멈추고 닫을까냥?\n\n끝난 장은 남고, 남은 장은 다음에 이어서 할 수 있다냥.");
+            var answer = System.Windows.MessageBox.Show(this, question, "NekoManga",
                 System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
             if (_cts == null)
             {
@@ -645,7 +667,8 @@ public partial class MainWindow
     /// <summary>고친 마스크가 아직 결과물에 반영되지 않은 행들 — 행마다 사이드카 json을 읽으므로 백그라운드에서 찾는다.</summary>
     private async Task<List<(FileRow Row, string OutPath)>> FindEditedRowsAsync()
     {
-        var slots = _rows.Select(r => (Row: r, OutPath: OutPathOf(r))).ToList();   // OutPathOf는 행과 설정을 읽는다 — UI 스레드에서 먼저
+        // 검열 제거만 남은 장은 빼고 셈: [시작]의 몫 (다시 렌더링하면 번역 없는 결과물이 '완료'로 남음)
+        var slots = _rows.Where(r => !r.DecensorOnly).Select(r => (Row: r, OutPath: OutPathOf(r))).ToList();   // OutPathOf는 행과 설정을 읽는다 — UI 스레드에서 먼저
         return await Task.Run(() => slots.Where(x => MaskSidecar.IsPendingFor(x.OutPath, x.Row.Path)).ToList());
     }
 
@@ -708,11 +731,12 @@ public partial class MainWindow
                 var readable = await Task.Run(() => handed.Where(h => MaskSidecar.Load(h.OutPath) is not { Pending: false }).ToList());
                 var have = edited.Select(x => x.Row).ToHashSet();
                 foreach (var h in readable)
-                    if (_rows.FirstOrDefault(r => string.Equals(r.Path, h.Source, StringComparison.OrdinalIgnoreCase)) is { } row && have.Add(row))
+                    if (_rows.FirstOrDefault(r => string.Equals(r.Path, h.Source, StringComparison.OrdinalIgnoreCase)) is { DecensorOnly: false } row && have.Add(row))
                         edited.Add((row, h.OutPath));
                 edited = [.. edited.OrderBy(x => _rows.IndexOf(x.Row))];
             }
             if (edited.Count == 0) { TxtStatus.Text = Loc.T("마스크를 고친 장이 없다냥"); return; }
+            _jobFiles = new HashSet<string>(edited.Select(x => x.Row.Path), StringComparer.OrdinalIgnoreCase);   // 결과 창이 '작업 중인 장'을 알게
             // ✎는 여기서도 붙인다 — 결과 창 버튼으로 바로 온 장은 목록을 훑은 적이 없어 표시 없이 '다시 렌더링 대기'로 돌았다(2026-11-13 실제 흐름에서 봄)
             foreach (var (row, _) in edited)
             {
@@ -767,6 +791,7 @@ public partial class MainWindow
         {
             _cts = null;
             _runPathSettings = null;
+            _jobFiles = null;
             BtnRun.IsEnabled = true;
             BtnStop.IsEnabled = false;
             RefreshWaitingUi();
@@ -815,7 +840,9 @@ public partial class MainWindow
                 return n;
             },
             isJobRunning: () => _cts != null,
-            canRerenderEdited: true) { Owner = this };
+            canRerenderEdited: true,
+            inJob: f => _jobFiles?.Contains(f) == true,
+            isPartial: f => _rows.Any(r => r.DecensorOnly && string.Equals(r.Path, f, StringComparison.OrdinalIgnoreCase))) { Owner = this };
         win.ShowDialog();
 
         // 창에서 고친 내용이 목록에도 보이게 창이 저장하거나 다시 돌린 행만 결과물로 다시 읽음

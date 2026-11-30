@@ -457,7 +457,8 @@ public partial class PipelineRunner
 
     /// <summary>이 원고의 결과물이 그 자리에 있는지 (결과물 png 또는 '원본 그대로' 복사본): 2차가 한 번이라도 끝난 장인지의 근거</summary>
     /// <remarks>1차만 돌고 멈춘 장 (검토 대기에서 멈춤·2차 실패)은 사이드카만 있고 결과물이 없음. 결과 창은 그런 장의 마스크 저장을 '고친 장'으로 세지 않음
-    /// (다시 렌더링하면 식자·채색 없는 결과물이 '완료'로 남기 때문, [시작]이 처음부터 돌려야 하는 장). 출력 폴더가 원고 폴더라 '원본 그대로'가 원본 자신인 장은 파일로는 근거가 없어 false</remarks>
+    /// (다시 렌더링하면 식자·채색 없는 결과물이 '완료'로 남기 때문, [시작]이 처음부터 돌려야 하는 장). 출력 폴더가 원고 폴더라 '원본 그대로'가 원본 자신인 장은 파일로는 근거가 없어 false.
+    /// 2단계 실행이 복원 뒤 멈춘 장은 검열 제거만 된 결과물이 있어 여기서는 끝난 장으로 셈 (알고 둔 것)</remarks>
     public static bool HasResultFor(string outPath, string source) =>
         !string.Equals(ResolveResultPath(outPath, source), source, StringComparison.OrdinalIgnoreCase);
 

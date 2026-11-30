@@ -68,6 +68,10 @@ public sealed class OnnxEnv(AppSettings settings) : IDisposable
     public bool GpuAllowed =>
         Allowed(settings.OnnxGpu, Environment.GetEnvironmentVariable("NEKO_FORCE_CPU") == "1", VramMb, JobUsesComfy ?? settings.UsesComfyApartFromTextRegen);
 
+    /// <summary>ComfyUI를 안 쓰는 실행이라면 GPU를 쓰는지 (러너가 엔진을 놓고 그래픽카드로 바꿀지 볼 때)</summary>
+    public bool GpuAllowedWithoutComfy =>
+        Allowed(settings.OnnxGpu, Environment.GetEnvironmentVariable("NEKO_FORCE_CPU") == "1", VramMb, usesComfy: false);
+
     /// <summary>이번 실행이 ComfyUI를 쓰는지. 러너가 시작할 때(모델을 올리기 전에) 정함</summary>
     /// <remarks>null이면 설정으로 판단하되 글자 자리 다시 그리기는 뺌 (러너 준비를 안 거치는 길: 제자리 지우기·부위 감지·진단).
     /// 그 기능은 번역 실행에서만 돌고 그땐 값이 정해짐. 넣으면 SDXL을 안 쓰는 실행에서도 내장 AI가 CPU로 돎</remarks>

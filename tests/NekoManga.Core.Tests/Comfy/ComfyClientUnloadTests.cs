@@ -97,6 +97,47 @@ public class ComfyClientUnloadTests
         [.. fake.Calls.Where(c => c.Method == "POST" && c.Path == "/free")];
 
     [Fact]
+    public async Task UnloadModelsNow_FreesAtOnce_WithoutTheGrace_WhenTheQueueIsEmpty()
+    {
+        // 검열 제거 단계와 번역 단계 사이: 유예 없이 바로 내림 (그 뒤 내장 AI가 그래픽카드를 씀)
+        var fake = new FakeComfy();
+        var client = new ComfyClient(Url, fake) { UnloadPollMs = 1, UnloadGrace = TimeSpan.FromMinutes(10) };   // 유예를 기다리면 30초 안에 안 끝남
+
+        Assert.True(await Settled(client.UnloadModelsNowAsync()));
+
+        Assert.Single(Frees(fake));
+    }
+
+    [Fact]
+    public async Task UnloadModelsNow_GivesUpAtOnce_WhenTheJobIsStopped()
+    {
+        // 답하지 않는 엔진에 묻는 중에 [멈추기] → 요청 한도(5초)를 기다리지 않고 그만둠 (창 닫기는 15초까지만 기다림)
+        var fake = new FakeComfy { HangQueue = 1 };
+        var client = new ComfyClient(Url, fake) { UnloadPollMs = 1 };
+        using var cts = new CancellationTokenSource();
+        var sw = Stopwatch.StartNew();
+        var work = client.UnloadModelsNowAsync(cts.Token);
+        cts.CancelAfter(100);
+
+        Assert.False(await Settled(work));
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(3), $"{sw.Elapsed.TotalSeconds:0.0}초 걸림");
+        Assert.Empty(Frees(fake));
+    }
+
+    [Fact]
+    public async Task UnloadModelsNow_LeavesABusyQueueAlone()
+    {
+        // 줄이 차 있으면 남이 쓰는 중 → 기다리지 않고 그만둠 (번역 단계는 CPU 그대로)
+        var fake = new FakeComfy { BusyFor = 1000 };
+        var client = new ComfyClient(Url, fake) { UnloadPollMs = 1 };
+
+        Assert.False(await Settled(client.UnloadModelsNowAsync()));
+
+        Assert.Empty(Frees(fake));
+        Assert.Equal(1, fake.QueueAsked);
+    }
+
+    [Fact]
     public async Task QueueEmpty_PostsFree_AskingToUnloadModelsAndDropTheCache()
     {
         var fake = new FakeComfy();

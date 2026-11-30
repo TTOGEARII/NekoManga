@@ -181,7 +181,140 @@ public class SeparateStagesTests
         finally { mask?.Dispose(); pre?.Dispose(); }
     }
 
-    // ── 다음 쪽 미리 읽기: 그 쪽이 원고 그대로 번역으로 간다는 것이 정해졌을 때만 ──
+    // ── 두 단계: 화 전체의 검열 제거를 먼저 끝내고 그다음 역식 (사용자 "별개 프로세스", 2026-11-30) ──
+
+    /// <summary>복원·번역 대역이 부른 차례를 한 목록에 적는 러너</summary>
+    private static PipelineRunner Recording(AppSettings s, TempDir t, List<string> events, Probe? probe = null, Func<Mat, Mat?>? detect = null)
+    {
+        var runner = Runner(s, t, probe, detect);
+        var repair = runner.RepairOverride!;
+        runner.RepairOverride = (img, mask) => { lock (events) events.Add("restore"); repair(img, mask); };
+        var translate = runner.TranslatePageOverride!;
+        runner.TranslatePageOverride = call => { lock (events) events.Add("translate"); return translate(call); };
+        runner.ReviewMasks = (_, _) => Task.FromResult(true);
+        return runner;
+    }
+
+    private static AppSettings Mode(TempDir t, string review)
+    {
+        var s = Settings(t, translate: true, review: review != "Off");
+        if (review == "Window") s.DecensorReviewMode = "Window";
+        return s;
+    }
+
+    [Theory]
+    [InlineData("Off")]
+    [InlineData("Window")]
+    [InlineData("PerPage")]
+    public async Task EveryPage_IsRestoredBeforeAnyPageIsTranslated(string review)
+    {
+        using var t = new TempDir();
+        var pages = ThreePages(t);
+        var events = new List<string>();
+        using var runner = Recording(Mode(t, review), t, events, detect: BarMask);
+        runner.PageWaiting += pg => runner.ConfirmPage(pg.File);
+
+        await Run(runner, pages).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(new[] { "restore", "restore", "restore", "translate", "translate", "translate" }, events);
+    }
+
+    [Theory]
+    [InlineData("Off")]
+    [InlineData("Window")]
+    public async Task NextPage_IsReadAhead_WithItsRestoredImage(string review)
+    {
+        // 2단계에서는 다음 쪽이 이미 복원돼 있음 → 검열을 지운 쪽도 그 그림으로 미리 읽음
+        using var t = new TempDir();
+        using var probe = new Probe();
+        var pages = ThreePages(t);
+        int scanned = 0;
+        using var runner = Runner(Mode(t, review), t, probe, img => ++scanned == 2 ? BarMask(img) : null);
+        runner.ReviewMasks = (_, _) => Task.FromResult(true);
+
+        await Run(runner, pages);
+
+        var restored = probe.Translated[1].Call.Work;
+        Assert.EndsWith(".decensored.png", restored);
+        Assert.Equal(new string?[] { restored, pages[2], null }, NextOf(probe));
+    }
+
+    [Fact]
+    public async Task PageConfirmedLate_HoldsBackEveryTranslation_ThenTheBookIsTranslatedInOrder()
+    {
+        // 확인을 기다리는 쪽이 있으면 어느 쪽도 번역 안 함 → 다 확인한 뒤 쪽 차례대로 (사용자 "마스킹이 잘못된 부분이 있는지 확인후에 작업을 시작해")
+        using var t = new TempDir();
+        using var probe = new Probe();
+        var pages = ThreePages(t);
+        int scanned = 0, translatedAtConfirm = -1;
+        using var runner = Runner(Settings(t, translate: true, review: true), t, probe, img => ++scanned == 1 ? BarMask(img) : null);
+        runner.PageWaiting += pg => _ = Task.Run(async () =>
+        {
+            await Task.Delay(300);   // 그사이 깨끗한 둘째·셋째 쪽이 앞서 갈 틈
+            translatedAtConfirm = probe.Translated.Count;
+            runner.ConfirmPage(pg.File);
+        });
+
+        await Run(runner, pages).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(0, translatedAtConfirm);
+        Assert.Equal(new[] { 0, 1, 2 }, probe.Translated.Select(x => x.Call.Order));
+    }
+
+    [Fact]
+    public async Task PageWhoseRestoreFails_IsLeftOutOfTranslation()
+    {
+        using var t = new TempDir();
+        using var probe = new Probe();
+        var pages = ThreePages(t);
+        int repaired = 0;
+        using var runner = Runner(Settings(t, translate: true), t, probe, BarMask);
+        var repair = runner.RepairOverride!;
+        runner.RepairOverride = (img, mask) => { if (++repaired == 2) throw new InvalidOperationException("복원 실패"); repair(img, mask); };
+        var log = new ProgressLog();
+
+        await runner.RunAsync(pages, log, CancellationToken.None);
+
+        Assert.NotNull(log.FinalOf(pages[1]).Error);
+        Assert.Equal(new[] { 0, 2 }, probe.Translated.Select(x => x.Call.Order));
+    }
+
+    [Fact]
+    public async Task WithTranslationOff_EachPageIsSavedBeforeTheNextIsRestored()
+    {
+        // 번역을 끄면 2단계에 빨라질 일이 없음 → 지금처럼 쪽마다 복원·저장을 이어서
+        using var t = new TempDir();
+        var pages = ThreePages(t);
+        var s = Settings(t, translate: false);
+        var savedBefore = new List<bool>();
+        int repaired = 0;
+        using var runner = Runner(s, t, detect: BarMask);
+        var repair = runner.RepairOverride!;
+        runner.RepairOverride = (img, mask) =>
+        {
+            if (repaired++ > 0) savedBefore.Add(File.Exists(PipelineRunner.OutputPathFor(s, pages[repaired - 2])));
+            repair(img, mask);
+        };
+
+        await Run(runner, pages);
+
+        Assert.Equal(new[] { true, true }, savedBefore);
+    }
+
+    [Theory]
+    [InlineData(true, false, false, true, true, true)]     // 재생성만 → 번역 단계는 그래픽카드
+    [InlineData(true, true, false, true, true, false)]     // 채색 켬 → 번역 단계도 ComfyUI → 그대로
+    [InlineData(true, false, true, true, true, false)]     // 글자 자리 다시 그리기 켬 → 그대로
+    [InlineData(true, false, true, false, true, true)]     // 번역 안 하면 글자 자리 다시 그리기도 안 돎
+    [InlineData(false, false, false, true, true, false)]   // 기본 복원 → ComfyUI를 안 썼으니 바꿀 것 없음
+    [InlineData(true, false, false, true, false, false)]   // 그래픽카드를 못 씀(끔·VRAM 부족) → 모델을 내려 봐야 이득 없음
+    public void GpuAfterRestore_OnlyWhenTheTranslationStepNeedsNoComfy(bool restoredWithComfy, bool colorize, bool textRegen, bool translate, bool gpuWithoutComfy, bool expected)
+    {
+        var s = new AppSettings { EnableAutoColor = colorize, TextRegen = textRegen, EnableTranslate = translate };
+        Assert.Equal(expected, PipelineRunner.GpuAfterRestore(s, translate, restoredWithComfy, gpuWithoutComfy));
+    }
+
+    // ── 다음 쪽 미리 읽기 ──
 
     private static string[] ThreePages(TempDir t) =>
         [.. Enumerable.Range(1, 3).Select(n => WriteImageFile(t.At("vol1", $"0{n}.png"), seed: n, width: W, height: H))];
@@ -200,64 +333,6 @@ public class SeparateStagesTests
 
         Assert.Equal(new string?[] { pages[1], pages[2], null }, NextOf(probe));
     }
-
-    [Fact]
-    public async Task NextPage_IsNotReadAhead_BeforeItsCensorScan()
-    {
-        // 검토 없이 쪽마다 감지 → 복원 → 번역을 이어 도는 흐름: 앞 쪽을 번역할 때 다음 쪽은 아직 감지 전이다 — 검열을 지운 그림에서 번역할지 원고에서 할지 모른다
-        using var t = new TempDir();
-        using var probe = new Probe();
-        var pages = ThreePages(t);
-
-        using (var runner = Runner(Settings(t, translate: true), t, probe)) await Run(runner, pages);
-
-        Assert.Equal(new string?[] { null, null, null }, NextOf(probe));
-    }
-
-    [Fact]
-    public async Task NextPage_IsReadAhead_OnlyIfItHasNoCensorToRemove()
-    {
-        // 검토 창 방식: 모든 쪽의 감지가 끝난 뒤에 2차가 돈다 — 둘째 쪽만 검열이 있다(그 쪽은 검열을 지운 그림에서 번역하니 원고를 미리 읽어 봐야 버린다)
-        using var t = new TempDir();
-        using var probe = new Probe();
-        var pages = ThreePages(t);
-        var s = Settings(t, translate: true, review: true); s.DecensorReviewMode = "Window";
-        int scanned = 0;
-        using var runner = Runner(s, t, probe, img => ++scanned == 2 ? BarMask(img) : null);
-        runner.ReviewMasks = (_, _) => Task.FromResult(true);
-
-        await Run(runner, pages);
-
-        Assert.Equal(new string?[] { null, pages[2], null }, NextOf(probe));
-    }
-
-    [Fact]
-    public async Task PageConfirmedLate_IsTranslatedAsItsOwnPlaceInTheBook_AndAFinishedNextPageIsNotReadAhead()
-    {
-        // 쪽마다 검토: 검열이 잡힌 첫 쪽은 검토를 기다리고, 깨끗한 둘째·셋째 쪽이 먼저 번역된다 — 번역은 쪽 차례대로 돌지 않는다.
-        // 번역 쪽에는 부른 순서가 아니라 그 쪽의 차례를 알려 준다(앞 쪽 문맥을 차례가 앞인 쪽에서 고른다). 이미 끝난 다음 쪽은 미리 읽으라고 알리지 않는다(읽어 봐야 버린다)
-        using var t = new TempDir();
-        using var probe = new Probe();
-        var pages = ThreePages(t);
-        int scanned = 0, translated = 0;
-        var twoDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var runner = Runner(Settings(t, translate: true, review: true), t, probe, img => ++scanned == 1 ? BarMask(img) : null);
-        var stub = runner.TranslatePageOverride!;
-        runner.TranslatePageOverride = call =>
-        {
-            var done = stub(call);
-            if (Interlocked.Increment(ref translated) == 2) twoDone.TrySetResult();
-            return done;
-        };
-        runner.PageWaiting += pg => _ = twoDone.Task.ContinueWith(_ => runner.ConfirmPage(pg.File));
-
-        await Run(runner, pages).WaitAsync(TimeSpan.FromSeconds(30));
-
-        Assert.Equal(new[] { 1, 2, 0 }, probe.Translated.Select(x => x.Call.Order));
-        // 늦게 번역한 첫 쪽의 '다음 쪽'(둘째 쪽)은 벌써 끝났다. (둘째 쪽을 번역할 때 셋째 쪽을 알렸는지는 그때 셋째 쪽의 감지가 끝났느냐에 달려 있어 여기서 보지 않는다)
-        Assert.Null(probe.Translated[^1].Call.Next);
-    }
-
     // ── 번역이 실패하면: 검열을 지운 그림은 버리지 않는다(2026-11-30 사용자 "번역이 실패하면 검열제거 이미지로 만들어줘") ──
 
     /// <summary>둘째 쪽(차례 1)의 번역만 실패하는 러너 — 실패는 번역기의 오류 또는 제한 시간(취소 예외 계열이지만 사용자의 취소가 아니다).</summary>
@@ -346,10 +421,12 @@ public class SeparateStagesTests
         Assert.True(File.Exists(LetterSidecar.AsidePathFor(outPath)));
     }
 
+    // ── 멈춰도 복원이 끝난 쪽은 검열 제거만 된 결과로 남음 (사용자 결정 2026-11-30) ──
+
     [Fact]
-    public async Task UserCancelDuringTranslation_StillStopsTheJob_AndWritesNothingForThatPage()
+    public async Task StopDuringTranslation_KeepsTheCensorRemovedResult_OfEveryRestoredPage()
     {
-        // 번역 실패로 넘기는 것은 번역기의 실패뿐이다 — 사용자의 [멈추기]는 전처럼 작업 전체를 멈춘다
+        // 번역 실패와 달리 사용자의 [멈추기]는 작업 전체를 멈춤 — 그래도 복원을 마친 쪽은 버리지 않음
         using var t = new TempDir();
         var pages = ThreePages(t);
         var s = Settings(t, translate: true);
@@ -362,11 +439,184 @@ public class SeparateStagesTests
             cts.Cancel();
             throw new OperationCanceledException(cts.Token);
         };
+        var log = new ProgressLog();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.RunAsync(pages, new ProgressLog(), cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.RunAsync(pages, log, cts.Token));
 
-        Assert.False(File.Exists(PipelineRunner.OutputPathFor(s, pages[1])));
+        Assert.NotNull(LetterSidecar.Load(PipelineRunner.OutputPathFor(s, pages[0])));   // 첫 쪽은 완성본
+        Assert.False(log.FinalOf(pages[0]).DecensorOnly);
+        foreach (var p in new[] { pages[1], pages[2] })
+        {
+            var outPath = PipelineRunner.OutputPathFor(s, p);
+            using (var result = ImgIo.Read(outPath))
+            using (var page = ImgIo.Read(p))
+            {
+                AssertFilled(result, BarAt, Repaired);   // 검열은 지워짐
+                AssertSameAt(page, result, TextAt);      // 글은 그대로 (번역 전)
+            }
+            Assert.Null(LetterSidecar.LoadRecord(outPath));
+            Assert.True(File.Exists(ResultOwner.PathFor(outPath)));
+            var last = log.FinalOf(p);
+            Assert.True(last.Done && last.DecensorOnly);
+            Assert.Contains("끝나기 전에 멈춰 검열 제거만 저장했다냥", last.Stage);   // 채색 중에 멈춘 쪽에도 맞는 말
+            Assert.Null(last.Error);
+        }
+    }
+
+    [Fact]
+    public async Task StopDuringTranslation_OfARerun_KeepsTheFinishedResults_AsTheyWere()
+    {
+        // 끝난 화를 다시 돌리다 멈추면 지난 완성본 그대로 (먼저 쓰기는 결과 자리가 비었을 때만)
+        using var t = new TempDir();
+        var pages = ThreePages(t);
+        var s = Settings(t, translate: true);
+        using (var first = Runner(s, t, detect: BarMask)) await Run(first, pages);
+        var before = pages.Select(p => File.ReadAllBytes(PipelineRunner.OutputPathFor(s, p))).ToArray();
+        using var cts = new CancellationTokenSource();
+        using var second = Runner(s, t, detect: BarMask);
+        var stub = second.TranslatePageOverride!;
+        second.TranslatePageOverride = call =>
+        {
+            if (call.Order != 1) return stub(call);
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        };
+        var log = new ProgressLog();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.RunAsync(pages, log, cts.Token));
+
+        foreach (var k in new[] { 1, 2 })
+        {
+            var outPath = PipelineRunner.OutputPathFor(s, pages[k]);
+            Assert.Equal(before[k], File.ReadAllBytes(outPath));
+            Assert.NotNull(LetterSidecar.Load(outPath));   // 식자 정보도 그대로 (옆으로 안 치움)
+            Assert.DoesNotContain(log.Items, x => x.File == pages[k] && x.DecensorOnly);
+        }
+    }
+
+    [Fact]
+    public async Task StopDuringRestore_KeepsOnlyThePagesAlreadyRestored()
+    {
+        using var t = new TempDir();
+        var pages = ThreePages(t);
+        var s = Settings(t, translate: true);
+        using var cts = new CancellationTokenSource();
+        int repaired = 0;
+        using var runner = Runner(s, t, detect: BarMask);
+        var repair = runner.RepairOverride!;
+        runner.RepairOverride = (img, mask) => { repair(img, mask); if (++repaired == 2) cts.Cancel(); };   // 둘째 쪽 복원을 마친 직후 멈춤
+        var log = new ProgressLog();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.RunAsync(pages, log, cts.Token));
+
+        foreach (var p in new[] { pages[0], pages[1] })
+        {
+            using (var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, p))) AssertFilled(result, BarAt, Repaired);
+            Assert.True(log.FinalOf(p).DecensorOnly);
+        }
         Assert.False(File.Exists(PipelineRunner.OutputPathFor(s, pages[2])));
+    }
+
+    [Fact]
+    public async Task StopBeforeTranslation_LeavesAPageWithNothingToRemove_AsItWas()
+    {
+        // 검열이 없던 쪽은 먼저 쓸 게 없음 → 멈추면 지난 결과 그대로
+        using var t = new TempDir();
+        var pages = ThreePages(t);
+        var s = Settings(t, translate: true);
+        using (var first = Runner(s, t)) await Run(first, pages);
+        var before = pages.Select(p => File.ReadAllBytes(PipelineRunner.OutputPathFor(s, p))).ToArray();
+        using var cts = new CancellationTokenSource();
+        using var second = Runner(s, t);
+        second.TranslatePageOverride = _ => { cts.Cancel(); throw new OperationCanceledException(cts.Token); };
+        var log = new ProgressLog();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.RunAsync(pages, log, cts.Token));
+
+        for (int k = 0; k < pages.Length; k++)
+        {
+            Assert.Equal(before[k], File.ReadAllBytes(PipelineRunner.OutputPathFor(s, pages[k])));
+            Assert.DoesNotContain(log.Items, x => x.File == pages[k] && x.DecensorOnly);
+        }
+    }
+
+    [Fact]
+    public async Task PageWithNothingToRemove_InPerPageReview_SaysItWaitsForTheTranslationTurn()
+    {
+        // 두 단계에서는 검열 없는 쪽도 번역 단계를 기다림 — '바로 진행한다냥'이 아님
+        using var t = new TempDir();
+        var pages = ThreePages(t);
+        var s = Settings(t, translate: true, review: true);
+        using var runner = Runner(s, t);
+        runner.PageWaiting += pg => runner.ConfirmPage(pg.File);
+        var log = new ProgressLog();
+
+        await runner.RunAsync(pages, log, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.DoesNotContain(log.Items, x => x.Stage == "검열 없음 — 바로 진행한다냥");
+        Assert.Contains(log.Items, x => x.File == pages[0] && x.Stage == "검열 없음 — 번역 차례를 기다린다냥");
+    }
+
+    [Fact]
+    public async Task FullRun_EndsWithTheFinishedResults_AndNoPendingMask()
+    {
+        // 먼저 쓴 결과는 완성본으로 덮이고, 사이드카 마무리를 두 번 해도 '고친 장' 표시가 안 켜짐
+        using var t = new TempDir();
+        var pages = ThreePages(t);
+        var s = Settings(t, translate: true, review: true);
+        using var runner = Runner(s, t, detect: BarMask);
+        runner.PageWaiting += pg => runner.ConfirmPage(pg.File);
+        var log = new ProgressLog();
+
+        await runner.RunAsync(pages, log, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+
+        foreach (var p in pages)
+        {
+            var outPath = PipelineRunner.OutputPathFor(s, p);
+            Assert.NotNull(LetterSidecar.Load(outPath));
+            Assert.Null(log.FinalOf(p).Error);
+            Assert.False(log.FinalOf(p).DecensorOnly);
+            Assert.False(MaskSidecar.Load(outPath)!.Pending);
+        }
+    }
+
+    [Fact]
+    public async Task FailureAfterRestore_KeepsTheCensorRemovedResult_AndSaysSo()
+    {
+        using var t = new TempDir();
+        var pages = ThreePages(t);
+        var s = Settings(t, translate: true);
+        using var runner = Runner(s, t, detect: BarMask);
+        var stub = runner.TranslatePageOverride!;
+        runner.TranslatePageOverride = call => call.Order == 1
+            ? new PageTranslation(Path.Combine(call.WorkDir, "missing.png"), [Lettered()], Width: W, Height: H)   // 식자할 그림이 없음 → 그 쪽 실패
+            : stub(call);
+        var log = new ProgressLog();
+
+        await runner.RunAsync(pages, log, CancellationToken.None);
+
+        var last = log.FinalOf(pages[1]);
+        Assert.NotNull(last.Error);
+        Assert.Contains("검열 제거만 된 결과는 남았다냥", last.Error);
+        Assert.True(last.DecensorOnly);   // 목록이 그 결과물을 보이게
+        using var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, pages[1]));
+        AssertFilled(result, BarAt, Repaired);
+    }
+
+    [Fact]
+    public async Task ReRun_OfFinishedPages_StillCarriesTheEditedTranslationOver()
+    {
+        // 다시 돌린 화도 번역이 전의 식자 정보(고친 글)를 받음 (고친 번역 지키기)
+        using var t = new TempDir();
+        using var probe = new Probe();
+        var pages = ThreePages(t);
+        var s = Settings(t, translate: true);
+        using (var first = Runner(s, t, detect: BarMask)) await Run(first, pages);
+
+        using (var second = Runner(s, t, probe, BarMask)) await Run(second, pages);
+
+        Assert.Equal(3, probe.Translated.Count);
+        Assert.All(probe.Translated, x => Assert.Single(x.Call.Previous!));
     }
 
     [Fact]

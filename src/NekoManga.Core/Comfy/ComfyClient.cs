@@ -223,22 +223,29 @@ public class ComfyClient(string baseUrl)
         return await FreeWhenEmptyAsync(wanted, UnloadPatience);
     }
 
+    /// <summary>유예 없이 지금 모델을 내리게 함 (줄이 비었을 때만, 한 번만 봄)</summary>
+    /// <remarks>검열 제거 단계가 끝나고 번역 단계가 그래픽카드를 쓰기 전에 부름. 차 있으면 남이 쓰는 중이라 그만둠. 예외는 안 냄</remarks>
+    /// <returns>내리게 했으면 true</returns>
+    /// <param name="ct">작업의 취소 ([멈추기]면 답을 기다리지 않고 그만둠)</param>
+    public Task<bool> UnloadModelsNowAsync(CancellationToken ct = default) => FreeWhenEmptyAsync(null, TimeSpan.Zero, ct);
+
     /// <summary>줄이 비어 있을 때만 POST /free를 보냄 (차 있으면 patience까지 다시 봄)</summary>
     /// <param name="wanted">false가 되면 그만둠</param>
     /// <param name="patience">줄이 비기를 기다리는 한도</param>
     /// <returns>서버가 부탁을 받았으면 true</returns>
     /// <remarks>UnloadModelsAsync와 UnloadWhenQuietAsync가 같이 씀. 예외는 안 냄</remarks>
-    private async Task<bool> FreeWhenEmptyAsync(Func<bool>? wanted, TimeSpan patience)
+    private async Task<bool> FreeWhenEmptyAsync(Func<bool>? wanted, TimeSpan patience, CancellationToken ct = default)
     {
         try
         {
             var giveUp = DateTime.UtcNow + patience;
             while (true)
             {
-                if (wanted != null && !wanted()) return false;
+                if (ct.IsCancellationRequested || (wanted != null && !wanted())) return false;
                 bool empty;
-                using (var asking = new CancellationTokenSource(UnloadRequestTimeout))
+                using (var asking = CancellationTokenSource.CreateLinkedTokenSource(ct))
                 {
+                    asking.CancelAfter(UnloadRequestTimeout);
                     try
                     {
                         using var queue = await Http.GetAsync($"{baseUrl}/queue", asking.Token);
@@ -251,16 +258,18 @@ public class ComfyClient(string baseUrl)
                     // 답이 없으면(바쁨) 한도까지 다시 묻고, 연결 오류(서버 꺼짐)는 바로 그만둠
                     catch (OperationCanceledException) { empty = false; }
                 }
+                if (ct.IsCancellationRequested) return false;   // 멈췄으면 그만둠 (답이 없어 끊긴 것과 구별)
                 if (empty)
                 {
                     // 묻는 사이 다음 작업이 쥐었을 수 있어 보내기 직전에 한 번 더 확인
                     if (wanted != null && !wanted()) return false;
-                    using var sending = new CancellationTokenSource(UnloadRequestTimeout);
+                    using var sending = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    sending.CancelAfter(UnloadRequestTimeout);
                     using var free = await PostJsonAsync("/free", new JsonObject { ["unload_models"] = true, ["free_memory"] = true }, sending.Token);
                     return free.IsSuccessStatusCode;
                 }
                 if (DateTime.UtcNow >= giveUp) return false;
-                await Task.Delay(UnloadPollMs);
+                await Task.Delay(UnloadPollMs, ct);
             }
         }
         catch { return false; }

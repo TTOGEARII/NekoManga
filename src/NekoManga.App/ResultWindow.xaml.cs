@@ -52,6 +52,8 @@ public partial class ResultWindow
     private readonly Func<bool>? _isJobRunning;
     private bool JobRunning => _isJobRunning?.Invoke() == true;
     private readonly Func<string, bool>? _isDone;   // 메인 창 행의 Done 여부 (안 끝난 장이 지난 작업 결과물을 보이면 안내함)
+    private readonly Func<string, bool>? _inJob;   // 도는 작업의 장인지 (그 장의 결과물은 작업이 끝나면 바뀜)
+    private readonly Func<string, bool>? _isPartial;   // 검열 제거만 된 결과물인 안 끝난 장인지 (번역·식자와 고친 마스크는 다음 [시작]의 몫)
     // 고친 장 모두 다시 렌더링(2026-11-13 사용자 요청): 묶음은 메인 창이 돌린다(행이 진행을 보여 준다) — 이 창은 요청만 남기고 닫힌다. --result 모드는 돌려 줄 메인 창이 없어 버튼을 숨긴다
     private readonly bool _canRerenderEdited;
     /// <summary>[🔁 고친 장 모두 다시 렌더링]을 누르고 닫혔다 — 메인 창이 창이 닫힌 뒤 고친 장들을 다시 렌더링한다.</summary>
@@ -115,7 +117,8 @@ public partial class ResultWindow
     /// <param name="startIndex">처음 열 페이지 번호</param>
     public ResultWindow(IReadOnlyList<PageRef> pages, int startIndex,
         Func<string, bool>? confirmPage = null, Func<string, bool>? isWaiting = null, bool startOnMask = false, Func<string, bool>? isDone = null,
-        Func<int>? confirmAll = null, Func<bool>? isJobRunning = null, bool canRerenderEdited = false)
+        Func<int>? confirmAll = null, Func<bool>? isJobRunning = null, bool canRerenderEdited = false,
+        Func<string, bool>? inJob = null, Func<string, bool>? isPartial = null)
     {
         InitializeComponent();
         UiText.Apply(this);   // XAML 글을 화면 언어로 (뜨기 전에)
@@ -123,6 +126,7 @@ public partial class ResultWindow
         _index = Math.Clamp(startIndex, 0, _refs.Count - 1);
         _confirmPage = confirmPage; _isWaiting = isWaiting; _startOnMask = startOnMask; _isDone = isDone;
         _confirmAll = confirmAll; _isJobRunning = isJobRunning; _canRerenderEdited = canRerenderEdited;
+        _inJob = inJob; _isPartial = isPartial;
         if (_canRerenderEdited) TxtDecensorHint.Text += Loc.T("\n· 여러 장을 고친 뒤 [고친 장 모두 다시 렌더링]으로 한꺼번에 돌릴 수 있다냥.");   // 안내가 글머리표 줄이라 같은 꼴로 한 줄 더
 
         // '기본' 모델은 늘 Aletheia Lens 복원('이전 방식' 엔진은 2026-11-12 삭제) — 손으로 고른 자리는 막대 모델로 지운다. 이름·툴팁은 XAML의 ItemEngineBasic

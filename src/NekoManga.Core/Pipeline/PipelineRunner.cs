@@ -12,7 +12,7 @@ namespace NekoManga.Core.Pipeline;
 /// <param name="ReviewSummary">검토 대기로 남은 장이면 그 장의 감지 요약(아니면 null) — 화면이 '검토 대기 (더블클릭해 수정) · 요약'으로 다시 짓는다.
 /// 전에는 화면이 <c>Stage</c>가 "검토 대기 · "로 시작하는지를 봤다 — 상태 글은 화면 언어를 따라 바뀌므로(Loc) 견주는 데 쓰지 않는다.</param>
 /// <param name="TranslateFailed">번역이 실패해 검열을 지운 그림을 번역 없이 저장한 장 (끝 줄에서, 실패가 아니라 결과물이 있음). 메인 창이 이 표시로 셈 (글을 견주지 않음)</param>
-public record PageProgress(string File, string Stage, double Percent, bool Done = false, string? Error = null, string? ReviewSummary = null, bool TranslateFailed = false);
+public record PageProgress(string File, string Stage, double Percent, bool Done = false, string? Error = null, string? ReviewSummary = null, bool TranslateFailed = false, bool DecensorOnly = false);
 
 /// <summary>페이지 처리 파이프라인
 ///
@@ -119,6 +119,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         public bool PerPage;
         /// <summary>이번 실행의 장 전부 (차례대로, 번역 걸음이 다음 장을 번역 쪽에 미리 알릴 때 봄: NextToTranslate). 다시 렌더링에는 없음</summary>
         public IReadOnlyList<ReviewPage>? Pages;
+        /// <summary>두 단계로 도는지 (번역 + 검열 제거): 모든 쪽 복원 → 모든 쪽 역식. 다시 렌더링은 false</summary>
+        public bool Phases;
     }
 
     /// <summary>원고들을 파이프라인으로 처리함 (본 작업)</summary>
@@ -130,7 +132,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         finally { _server.Release(); }
     }
 
-    /// <summary>준비한 뒤 장마다 1차·2차를 돌림 (검토 흐름이면 그 방식대로)</summary>
+    /// <summary>준비한 뒤 장마다 1차·2차를 돌림 (검토 흐름이면 그 방식대로, 번역 + 검열 제거면 모든 장의 복원 뒤 역식)</summary>
     private async Task RunCoreAsync(IReadOnlyList<string> files, IProgress<PageProgress> progress, CancellationToken ct)
     {
         if (files.Count == 0) return;
@@ -151,11 +153,13 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         //    Window: 모든 페이지 1차 → 검토 창 하나(ReviewMasks) → 모든 페이지 2차 (옛 방식)
         //    PerPage: 1차를 돌리며 감지 0인 페이지는 곧장 2차 큐로, 감지된 페이지는 '검토 대기'(PageWaiting)로 두고 ConfirmPage가 오면 2차 큐로.
         //    둘 다 아니면(설정 꺼짐·헤드리스) 페이지마다 1차·2차를 이어서 돈다.
+        //    번역 + 검열 제거(Phases)면 셋 다 2차 = 복원 걸음만, 역식은 모든 장이 끝난 뒤 쪽 차례대로(LetterPhaseAsync).
         bool windowReview = settings.EnableDecensor && settings.DecensorReview && settings.DecensorReviewMode == "Window" && ReviewMasks != null;
         bool perPage = settings.EnableDecensor && settings.DecensorReview && settings.DecensorReviewMode == "PerPage" && PageWaiting != null;
         cx.Review = windowReview || perPage;
         cx.PerPage = perPage;
         cx.Pages = pages;
+        cx.Phases = cx.Translate && settings.EnableDecensor;   // 화 전체의 검열 제거 → 역식 (사용자 결정)
         try
         {
             if (windowReview) await RunWindowReviewAsync(cx, pages, ct);
@@ -165,14 +169,19 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                 for (int i = 0; i < pages.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    try { Stage1(cx, pages[i]); await Stage2(cx, pages[i], i); }
+                    try { Stage1(cx, pages[i]); await (cx.Phases ? RestoreStep(cx, pages[i], i) : Stage2(cx, pages[i], i)); }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }   // 사용자 취소만 전체 중단 (HTTP 시간 초과도 같은 예외라 그 장만 실패)
                     catch (Exception ex) { Fail(cx, pages[i], ex); }
                 }
             }
+            if (cx.Phases) await LetterPhaseAsync(cx, pages, ct);   // 2단계: 복원이 끝난 쪽들을 쪽 차례대로 역식
         }
         finally
         {
+            // 먼저 쓴 검열 제거 결과만 남은 쪽은 끝 줄로 알림 (파일은 안 씀 → 창 닫기의 기다림 안에 끝남)
+            foreach (var pg in pages)
+                if (pg.Provisional && pg.Error == null)
+                    progress.Report(new(pg.File, Loc.T("끝나기 전에 멈춰 검열 제거만 저장했다냥") + WarnSuffix(pg), 100, Done: true, DecensorOnly: true));
             // 미리 읽던 다음 쪽이 남았으면 (멈춤·실패) 끝나기를 기다려 치움: 이 뒤에 모델이 내려감
             if (cx.Translator != null) await cx.Translator.DropPrefetchedAsync();
             foreach (var pg in pages) pg.DisposeMats();
@@ -288,8 +297,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <summary>그 장을 실패로 표시하고 알림</summary>
     private static void Fail(RunContext cx, ReviewPage pg, Exception ex)
     {
-        pg.Error = ex.Message;
-        cx.Progress.Report(new(pg.File, Loc.T("실패"), 100, Done: true, Error: ex.Message));
+        pg.Error = pg.Provisional ? ex.Message + Loc.T(" — 검열 제거만 된 결과는 남았다냥") : ex.Message;   // 먼저 쓴 결과가 남았으면 알림
+        cx.Progress.Report(new(pg.File, Loc.T("실패"), 100, Done: true, Error: pg.Error, DecensorOnly: pg.Provisional));   // 남은 결과물을 목록이 보이게
     }
 
     // ── 1차: 검열 감지 — 원고에서(마스크는 페이지가 들고 있다 — 검토 창/마스크 탭이 편집한다) ──
@@ -301,8 +310,6 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         if (ResultSlotConflict(cx, pg) is { } conflict) throw new IOException(conflict);
         MigrateLegacyName(cx, pg);   // 옛 이름 (<원고 이름>.png) 밑에 남은 이 원고의 결과·사이드카를 새 이름으로 한 번 옮김
         if (settings.EnableDecensor) FindCensor(cx, pg);
-        // 이 장에 지울 검열이 있는지 정해졌다 — 번역 쪽이 이 장을 미리 읽어 둘지 본다(NextToTranslate). 마스크(Mat)는 확인 줄·결과 창이 다른 스레드에서 바꿔 끼울 수 있어 여기서 값으로 적어 둔다
-        pg.NothingToRemove = pg.Skip || pg.Mask == null || Cv2.CountNonZero(pg.Mask) == 0;
     }
 
     /// <summary>이 장의 검열 마스크를 정한다 — 저장된 마스크가 있으면 그것을 쓰고, 없으면 감지한다. 작업 그림은 원고다.</summary>
@@ -366,18 +373,50 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     }
 
     // ── 2차: 검열 제거 → 번역·글자 지우기(검열을 지운 그림에서) → 채색 → 식자/저장 ──
-    /// <summary>2차: 검열 제거 → 번역·글자 지우기 → 채색 → 식자·저장</summary>
+    /// <summary>2차를 한 줄로: 복원 걸음 → 역식 걸음 (두 단계로 안 나누는 작업·다시 렌더링)</summary>
     /// <param name="i">장의 차례 (이번 실행의 장 목록에서)</param>
     private async Task Stage2(RunContext cx, ReviewPage pg, int i)
     {
-        var name = pg.File; var file = pg.File; var work = pg.WorkPath;
+        await RestoreStep(cx, pg, i);
+        await LetterStep(cx, pg, i);
+    }
+
+    /// <summary>검열 제거 단계가 ComfyUI를 썼고 번역 단계는 안 쓰는지 (그러면 모델을 내리고 내장 AI가 그래픽카드를 씀)</summary>
+    /// <param name="translate">이번 실행이 번역하는지</param>
+    /// <param name="restoredWithComfy">복원이 재생성·커스텀이었는지</param>
+    /// <param name="gpuWithoutComfy">ComfyUI를 안 쓰는 실행이면 내장 AI가 그래픽카드를 쓰는지 (끔·VRAM 부족이면 내려 봐야 이득 없음)</param>
+    internal static bool GpuAfterRestore(AppSettings s, bool translate, bool restoredWithComfy, bool gpuWithoutComfy) =>
+        restoredWithComfy && gpuWithoutComfy && !s.EnableAutoColor && !(translate && s.UsesTextRegen);
+
+    /// <summary>2단계: 복원이 끝난 쪽들을 쪽 차례대로 역식 (앞 쪽 문맥·미리 읽기가 차례대로 맞음)</summary>
+    /// <param name="pages">이번 실행의 장 전부 (실패했거나 복원 전인 쪽은 건너뜀)</param>
+    private async Task LetterPhaseAsync(RunContext cx, IReadOnlyList<ReviewPage> pages, CancellationToken ct)
+    {
+        // 복원이 ComfyUI를 썼고 번역 단계는 안 쓰면: 모델을 바로 내리고 내장 AI가 그래픽카드를 씀 (못 내리면 CPU 그대로)
+        // 이미 연 세션은 그대로, 이제부터 여는 모델(글자 감지·읽기·LaMa)만 해당
+        if (cx.Client != null && GpuAfterRestore(settings, cx.Translate, cx.ComfyRegen || cx.ComfyCustom, _onnx.GpuAllowedWithoutComfy)
+            && await cx.Client.UnloadModelsNowAsync(ct))
+            _onnx.JobUsesComfy = false;
+        for (int i = 0; i < pages.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var pg = pages[i];
+            if (pg.Error != null || pg.Restored == null) continue;
+            try { await LetterStep(cx, pg, i); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }   // 사용자 취소만 전체 중단
+            catch (Exception ex) { Fail(cx, pg, ex); }
+        }
+    }
+
+    /// <summary>복원 걸음: 마스크 자리의 검열을 지우고 그 그림 경로를 쪽에 적음 (지울 게 없으면 작업 그림 그대로)</summary>
+    /// <param name="i">장의 차례 (이번 실행의 장 목록에서)</param>
+    private async Task RestoreStep(RunContext cx, ReviewPage pg, int i)
+    {
+        var name = pg.File; var work = pg.WorkPath;
         var progress = cx.Progress;
-        pg.Began = true;
         // 취소는 단계 경계에서 (결과 창 [취소]), 돌기 시작한 ONNX 추론은 안 끊음
-        // 결과물·base·식자 json은 이 메서드 끝에서만 쓰므로 여기서 멈추면 지난 결과가 그대로 남음
+        // 여기서 멈추면 지난 결과가 그대로 남음 (결과물은 역식 걸음 끝에서, 2단계 실행은 복원 뒤 빈 자리에만 먼저 씀)
         cx.Ct.ThrowIfCancellationRequested();
-        // 채색 뒤 그림에서 시작한 다시 렌더링은 채색을 안 돌려도 결과물이 채색된 그림이라 끝에서 사이드카에 그대로 적음
-        bool colorized = pg.Colorized;
         // 차례를 기다리는 사이 결과 창이 이 장의 마스크를 고쳐 저장했으면 그 마스크로 돈다(2026-11-13 점검 4번)
         if (settings.EnableDecensor) RefreshMaskIfSavedSince(pg);
         if (settings.EnableDecensor && pg.Mask != null && !pg.Skip && Cv2.CountNonZero(pg.Mask) > 0)
@@ -432,8 +471,41 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             work = Path.Combine(cx.WorkDir, pg.WorkKey + ".decensored.png");   // 한 작업 폴더를 모든 장이 쓴다 — 1화\001.jpg·2화\001.jpg가 서로 덮지 않게 순번 포함 키
             Directory.CreateDirectory(cx.WorkDir);
             ImgIo.Write(work, img);
+            // 결과 자리가 비었으면 먼저 써 둠: 멈추거나 역식이 실패해도 검열 제거 결과가 남음 (사용자 결정), 지난 결과물은 완성본으로만 덮음
+            if (cx.Phases && !File.Exists(pg.OutPath)) SaveDecensorOnly(cx, pg, work);
         }
+        pg.Restored = work;
         cx.Ct.ThrowIfCancellationRequested();   // 검열 제거 뒤 (기본 모델은 ct를 모르고 끝까지 돈다 — 여기서 잡는다)
+        if (cx.Phases)   // 2단계를 기다림: 검열을 지웠는지 행에 보임
+            progress.Report(new(name, string.Equals(work, pg.WorkPath, StringComparison.OrdinalIgnoreCase)
+                ? Loc.T("검열 없음 — 번역 차례를 기다린다냥") : Loc.T("검열 제거 끝 — 번역 차례를 기다린다냥"), 52));
+    }
+
+    /// <summary>검열 제거만 된 결과를 빈 결과 자리에 먼저 씀 (2단계 전에 멈추거나 역식이 실패해도 남게, 사용자 결정)</summary>
+    /// <param name="decensored">방금 저장한 검열 지운 작업 그림 (다시 인코딩하지 않고 복사)</param>
+    /// <remarks>번역 실패 저장과 같은 길: 결과 png → 옛 식자 정보 옆으로 → 주인 기록 → '원본 그대로' 복사본 치움 → 마스크 사이드카 마무리. 완성본은 역식 걸음이 덮음</remarks>
+    private void SaveDecensorOnly(RunContext cx, ReviewPage pg, string decensored)
+    {
+        ForgetStaleRecords(pg, colorized: false);
+        Directory.CreateDirectory(Path.GetDirectoryName(pg.OutPath)!);
+        ImgIo.CopyAtomic(decensored, pg.OutPath);
+        SetStaleLetteringAside(cx, pg);   // 옛 식자 정보는 .prev로: 이번 번역이 읽어 고친 글을 지킴
+        SaveResultOwner(cx, pg);
+        DeleteOther(AsIsPathFor(pg.OutPath, pg.File), pg.OutPath, pg.File);
+        FinishMaskSidecar(cx, pg, colorized: false);
+        pg.Provisional = true;
+    }
+
+    /// <summary>역식 걸음: 글자 읽기·번역·지우기 → 채색 → 식자·저장 (시작 그림은 복원 걸음의 결과)</summary>
+    /// <param name="i">장의 차례 (이번 실행의 장 목록에서)</param>
+    private async Task LetterStep(RunContext cx, ReviewPage pg, int i)
+    {
+        var name = pg.File; var file = pg.File; var work = pg.Restored ?? pg.WorkPath;
+        var progress = cx.Progress;
+        pg.Began = true;   // 번역에 들어감: 앞 장의 번역이 이 장을 미리 읽지 않음 (NextToTranslate)
+        cx.Ct.ThrowIfCancellationRequested();
+        // 채색 뒤 그림에서 시작한 다시 렌더링은 채색을 안 돌려도 결과물이 채색된 그림이라 끝에서 사이드카에 그대로 적음
+        bool colorized = pg.Colorized;
 
         // ── 역식의 앞 절반 (글자 찾기 → 읽기 → 번역 → 글자 지우기): 검열을 지운 그림에서 (사용자 결정) ──
         // 검열 제거는 번역을 켜든 끄든 원고에서 같은 일을 하고, 역식은 그 결과물을 원고처럼 받는다(검열이 없던 장은 원고 그대로).
@@ -508,6 +580,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             SetStaleLetteringAside(cx, pg);
         }
         // 결과물(png)이 어느 원고 것인지 남김 (식자 사이드카는 원고를 못 읽으면 안 남으므로 식자한 장도, 글자 없는 장도). 결과 창 [채색부터 다시]도 이 길로 옴
+        pg.Provisional = false;   // 완성본을 씀
         SaveResultOwner(cx, pg);
         DeleteOther(AsIsPathFor(outPath, file), outPath, file);   // 지난 실행의 '원본 그대로' 복사본이 남았으면 치움
         FinishMaskSidecar(cx, pg, colorized);   // 고친 마스크가 이 결과물에 반영됐다(표시를 지운다), 이 결과물이 채색된 그림인지·재생성이 쓴 시드도 적어 둔다
@@ -545,7 +618,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             previous = PreviousBlocks(pg.OutPath, pg.File, settings.TranslateTarget, out bool unreadable);
             if (unreadable) Warn(cx, pg, Loc.T("전에 고친 번역을 읽지 못했다냥(식자 정보가 깨졌다냥) — 이 장은 새 번역으로 간다냥"));
         }
-        // 다음 쪽을 알려 줌: 번역 응답을 기다리는 동안 그 쪽의 감지·글자 읽기를 미리 돌림 (그 쪽이 원고 그대로 번역으로 올 때만: NextToTranslate)
+        // 다음 쪽을 알려 줌: 번역 응답을 기다리는 동안 그 쪽의 감지·글자 읽기를 미리 돌림 (번역으로 가져갈 그림이 정해진 쪽만: NextToTranslate)
         string? next = NextToTranslate(cx, i);
         PageTranslation tr;
         try
@@ -578,16 +651,17 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     }
 
     /// <summary>다음에 번역할 쪽의 그림 (미리 읽어 두라고 번역 쪽에 알림)</summary>
-    /// <remarks>그 쪽이 원고 그대로 번역으로 올 때만 (검열 제거를 안 쓰거나, 그 쪽의 검열 감지가 끝났고 지울 것이 없음: <see cref="ReviewPage.NothingToRemove"/>).
-    /// 지울 것이 있는 쪽은 검열을 지운 그림에서 번역하니 원고를 미리 읽어 봐야 버림. 틀려도 결과는 같음 (미리 읽은 것은 열쇠가 달라 버려짐: <see cref="Prefetched{T}"/>)</remarks>
+    /// <remarks>번역으로 가져갈 그림이 정해진 쪽만: 2단계면 복원된 그림(<see cref="ReviewPage.Restored"/>), 한 줄 흐름은 검열 제거를 안 쓸 때의 원고.
+    /// 틀려도 결과는 같음 (미리 읽은 것은 열쇠가 달라 버려짐: <see cref="Prefetched{T}"/>)</remarks>
     /// <param name="i">지금 장의 차례</param>
-    /// <returns>다음 쪽의 원고 경로, 미리 읽을 수 없으면 null</returns>
+    /// <returns>다음 쪽의 그림 경로, 미리 읽을 수 없으면 null</returns>
     private string? NextToTranslate(RunContext cx, int i)
     {
         if (cx.Pages is not { } all || i < 0 || i + 1 >= all.Count) return null;
         var next = all[i + 1];
-        if (next.Error != null || next.Began) return null;   // 실패했거나 이미 2차에 들어간 쪽은 미리 읽어 봐야 버림
-        return !settings.EnableDecensor || next.NothingToRemove ? next.File : null;
+        if (next.Error != null || next.Began) return null;   // 실패했거나 이미 번역에 들어간 쪽은 미리 읽어 봐야 버림
+        if (next.Restored != null) return next.Restored;   // 2단계: 다음 쪽은 이미 복원됨 → 그 그림으로
+        return !settings.EnableDecensor ? next.File : null;   // 한 줄 흐름: 검열 제거를 안 쓰면 원고 그대로 번역으로 감
     }
 
     /// <summary>다시 렌더링: 검열 제거 전 원고(pre)에 원문 글이 남아 있는 장은 검열을 다시 지운 그림(<paramref name="work"/>)에서 글을 다시 지운다 — 번역기는 부르지 않는다
