@@ -16,7 +16,7 @@ public partial class PipelineRunner
         for (int i = 0; i < pages.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            try { await Stage1(cx, pages[i], i); }
+            try { Stage1(cx, pages[i]); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex) { Fail(cx, pages[i], ex); }
         }
@@ -41,7 +41,7 @@ public partial class PipelineRunner
     }
 
     // ── 검토 흐름 B: 페이지별 (2026-10-21 사용자 요청) ──
-    // 1차(번역+감지)를 돌리는 생산자와 2차(제거+채색+식자)를 돌리는 소비자 큐. 감지 0·건너뜀·이미 확인된 마스크는 곧장 큐로,
+    // 1차(검열 감지)를 돌리는 생산자와 2차(제거+번역+채색+식자)를 돌리는 소비자 큐. 감지 0·건너뜀·이미 확인된 마스크는 곧장 큐로,
     // 감지된 페이지는 사이드카(.neko)를 남기고 PageWaiting을 알린 뒤 ConfirmPage/ConfirmAll을 기다린다 — 다른 페이지 처리는 멈추지 않는다.
     // 확인된 장은 '확인 줄'에 확인한 순서대로([전부 진행]은 쪽 순서로) 들어가 한 장씩 확인 뒤 일(마스크 다시 읽기·학습 재료·확인 표시)을 하고 2차 큐로 넘어간다.
     // 전에는 장마다 따로 기다리다 한꺼번에 풀려 확인 뒤 일이 스레드풀에서 겹쳐 돌았고, 먼저 끝난 장이 먼저 2차로 갔다(실측 2026-11-13: 4장을 전부 진행하니 5→4→2→3쪽 순).
@@ -127,7 +127,7 @@ public partial class PipelineRunner
             {
                 ct.ThrowIfCancellationRequested();
                 var pg = pages[i];
-                try { await Stage1(cx, pg, i); }
+                try { Stage1(cx, pg); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex) { Fail(cx, pg, ex); continue; }
 
@@ -210,7 +210,7 @@ public partial class PipelineRunner
         if (mask != null && options.Grow > 0) { var grown = Grown(mask, options.Grow); mask.Dispose(); mask = grown; }   // 결과 창의 여유(px) — 저장 마스크는 그대로 두고 지울 때만 부풀린다
         LetterSidecar? lsc;
         string workPath;
-        bool colorized = false;
+        bool colorized = false, eraseAgain;
         try   // 여기서 던지면 마스크를 놓는다 — 페이지가 아직 없어 아래 finally가 놓지 못한다(묶음에서 실패한 장마다 원고 크기의 네이티브 메모리가 남았다)
         {
             // 식자 json은 '있는데 못 읽음'(잠김·깨짐)을 '없음'과 갈라 읽는다 — 못 읽은 것을 식자 없는 장으로 치지 않는다(LoadLetterRecordWaitingOutLock)
@@ -236,6 +236,12 @@ public partial class PipelineRunner
                 else if (colored == null && letterJson && sc.Colorized == true)
                     throw new FileNotFoundException(Loc.T("채색된 장인데 채색 뒤 그림(.base.png)을 쓸 수 없다냥 — 흑백으로 덮지 않도록 멈췄다냥. [작업 시작]으로 처음부터 다시 돌려 줘냥."));
             }
+            // 검열을 지운 뒤에 번역한 장(2026-11-29~)은 pre가 원고 그대로라 원문 글이 남아 있다 — pre에서 시작하면 검열을 지운 뒤 글을 다시 지운다(2차의 EraseAgainAsync. 번역은 다시 하지 않는다).
+            // 번역이 먼저 돌던 때의 결과는 pre가 이미 글을 지운 그림이라 전과 같이 돈다(PreHoldsSourceText가 pre를 원고와 견줘 가린다).
+            // 채색 뒤 그림(base)에서 시작하는 장은 그 그림이 이미 글을 지운 것이고, 식자한 글이 없는 장은 지운 글도 없다
+            eraseAgain = !colorized && lsc is { Blocks.Count: > 0 } && PreHoldsSourceText(workPath, file);
+            // 글을 다시 지울 모델(글자 감지·읽기·LaMa)이 없으면 여기서 멈춘다 — 검열을 지우기 전에(재생성은 장마다 몇 분이다. 묶음이면 장 수만큼 헛돈다). 못 지운 채 식자하면 원문 위에 번역이 겹친다
+            if (eraseAgain && TranslatePageOverride == null && !new EmbeddedTranslator(settings, _onnx).IsReady) throw new FileNotFoundException(EraseAgainNeedsModels);
         }
         catch { mask?.Dispose(); throw; }
         RunContext cx;
@@ -259,6 +265,7 @@ public partial class PipelineRunner
             Blocks = lsc?.Blocks ?? [],
             LetterCommon = lsc?.CommonSize ?? 0,
             Colorized = colorized,
+            EraseAgain = eraseAgain,
         };
         // ComfyUI 업로드 이름(nm_cl_<i> 등)은 페이지 번호로 구분된다 — 본 작업이 쓰는 0~N·수동 제거의 900번대와 겹치지 않게 950
         try { await Stage2(cx, pg, RedoPageIndex); }
@@ -293,6 +300,16 @@ public partial class PipelineRunner
         public string Name { get; } = Path.GetFileName(file);
         /// <summary>결과물 경로 — .neko 사이드카(마스크·식자)가 이 옆에 놓인다.</summary>
         public string OutPath { get; set; } = "";
+        /// <summary>원고에서 새로 돌리는 장(본 작업)인가 — 다시 렌더링(RedoPageAsync)의 장은 false다: 그 장의 기록으로 도는 길이라 번역하지 않고 기록을 치우지 않는다.</summary>
+        public bool FromSource { get; set; }
+        /// <summary>1차가 끝났고 이 장에는 지울 검열이 없다(감지 없음·'검열 없음' 표시) — 번역이 원고 그대로에서 돈다. 앞 장의 번역이 이 장을 미리 읽어 둘지 본다(NextToTranslate).</summary>
+        public bool NothingToRemove { get; set; }
+        /// <summary>다시 렌더링: 시작하는 그림(pre)에 원문 글이 남아 있다 — 검열을 지운 뒤 글을 다시 지운다(EraseAgainAsync). 번역은 다시 하지 않는다.</summary>
+        public bool EraseAgain { get; set; }
+        /// <summary>2차에 들어갔다 — 앞 장의 번역이 이 장을 미리 읽어 두라고 알리지 않는다(이미 번역했거나 하는 중이다).</summary>
+        public bool Began { get; set; }
+        /// <summary>번역이 실패해 검열을 지운 그림을 번역 없이 저장한다(끝 줄의 <see cref="PageProgress.TranslateFailed"/>).</summary>
+        public bool TranslateFailed { get; set; }
         /// <summary>결과물 이름(확장자 없이, 01.jpg·01.png가 서로 덮지 않게 원고 확장자 포함).</summary>
         public string Stem { get; set; } = Path.GetFileNameWithoutExtension(file);
         /// <summary>작업 폴더 중간 파일·학습 재료 이름 — 이번 실행에서 장마다 다르다(순번_결과 이름). 결과 이름은 출력 폴더 안에서만 유일해
@@ -302,10 +319,10 @@ public partial class PipelineRunner
         public bool SidecarSaved { get; set; }
         /// <summary>마스크 사이드카 저장이 실패한 이유 — 실패 메시지에 그대로 (Warning은 마지막 경고만 남아 엉뚱한 원인을 가리킬 수 있다).</summary>
         public string? SidecarError { get; set; }
-        /// <summary>번역(글자 지움) 뒤의 원고 경로 — 검토 창이 보여 주는 그림이자 검열 제거 입력.</summary>
+        /// <summary>지금 작업 그림의 경로 — 본 작업은 원고(검토 창이 보여 주는 그림이자 검열 제거 입력. 번역은 검열을 지운 뒤 2차 안에서 돈다), 다시 렌더링은 시작하는 그림(pre나 채색 뒤 그림).</summary>
         public string WorkPath { get; set; } = file;
         public IReadOnlyList<TextBlockInfo> Blocks { get; set; } = Array.Empty<TextBlockInfo>();
-        /// <summary>원본의 크기(px) — 1차의 번역이 원본을 읽을 때 적어 둔다. 2차의 식자가 원본을 크기만 보려고 다시 읽지 않는다. 0 = 모른다(1차를 돌지 않은 다시 렌더링 — 그때는 원본에서 읽는다).</summary>
+        /// <summary>원본의 크기(px) — 2차의 번역 걸음이 그림을 읽을 때 적어 둔다(검열을 지운 그림도 원본과 크기가 같다). 식자가 원본을 크기만 보려고 다시 읽지 않는다. 0 = 모른다(번역하지 않는 다시 렌더링 — 그때는 원본에서 읽는다).</summary>
         public int SrcW { get; set; }
         public int SrcH { get; set; }
         /// <summary>결과 창이 붙든 쪽 공통 글자 크기(식자 사이드카의 CommonSize) — 다시 렌더링의 식자도 이 값으로 해야 손대지 않은 풍선의 크기가 그대로다. 0 = 구한다.</summary>

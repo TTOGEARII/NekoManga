@@ -211,7 +211,8 @@ public class PipelineRunnerRedoTests
         ];
         new LetterSidecar(src, W, H, LetterSidecar.BasePathFor(outPath), [.. blocks], MaskSidecar.LengthOf(src), CommonSize: 9).Save(outPath);
 
-        using (var runner = new PipelineRunner(s))
+        // pre가 원고 그대로인 장이라 다시 렌더링이 글을 다시 지운다(검열을 지운 뒤에 번역한 결과의 꼴) — 지우는 걸음은 대역으로(모델 없이, 그림은 그대로)
+        using (var runner = new PipelineRunner(s) { TranslatePageOverride = call => new PageTranslation(call.Work, []) })
             await runner.RedoPageAsync(src, new ProgressLog(), CancellationToken.None, options: DecensorOnly);
 
         Assert.Equal(9, LetterSidecar.Load(outPath)!.CommonSize);

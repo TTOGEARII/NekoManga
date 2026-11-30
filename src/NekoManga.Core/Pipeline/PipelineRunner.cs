@@ -10,12 +10,13 @@ namespace NekoManga.Core.Pipeline;
 /// <param name="Percent">진행률 0~100. -1은 진행률을 바꾸지 않는 경고 보고.</param>
 /// <param name="ReviewSummary">검토 대기로 남은 장이면 그 장의 감지 요약(아니면 null) — 화면이 '검토 대기 (더블클릭해 수정) · 요약'으로 다시 짓는다.
 /// 전에는 화면이 <c>Stage</c>가 "검토 대기 · "로 시작하는지를 봤다 — 상태 글은 화면 언어를 따라 바뀌므로(Loc) 견주는 데 쓰지 않는다.</param>
-public record PageProgress(string File, string Stage, double Percent, bool Done = false, string? Error = null, string? ReviewSummary = null);
+/// <param name="TranslateFailed">끝 줄(Done)에서: 번역이 실패해 검열을 지운 그림을 번역 없이 저장한 장(2026-11-30) — 실패가 아니라 결과물이 있다. 메인 창이 이 표시로 센다(글을 견주지 않는다).</param>
+public record PageProgress(string File, string Stage, double Percent, bool Done = false, string? Error = null, string? ReviewSummary = null, bool TranslateFailed = false);
 
 /// <summary>페이지 처리 파이프라인.
 ///
-///   원고 → [번역: 내장 엔진이 글자 감지→OCR→번역→글자 지움]
-///        → [검열제거: 검열 감지(Aletheia Lens + 기존 흰선 보완) → 기본(Aletheia DeepCreamPy, 기존 흰선은 LaMa) / 재생성·커스텀(ComfyUI)]
+///   원고 → [검열제거: 검열 감지(Aletheia Lens + 기존 흰선 보완) → (검토) → 기본(Aletheia DeepCreamPy, 기존 흰선은 LaMa) / 재생성·커스텀(ComfyUI)]
+///        → [번역: 내장 엔진이 글자 감지→OCR→번역→글자 지움 — 검열을 지운 그림에서(2026-11-29, 그 전에는 번역이 먼저였다)]
 ///        → [자동채색: ComfyUI SDXL]
 ///        → [식자: 번역문을 C#으로 렌더]
 ///        → 완성본
@@ -31,6 +32,14 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <summary>시험용 — 모델 없이 파이프라인을 돌릴 때 감지기를 바꿔 끼운다(규칙 감지기 등). 있으면 준비 단계의 Aletheia 모델 확인도 건너뛴다.
     /// ('이전 방식' 엔진이 있을 때는 그 규칙 감지기가 이 역할을 했다.)</summary>
     internal Func<Mat, IReadOnlyList<Rect>?, Mat?>? DetectorOverride { get; set; }
+    /// <summary>시험용 이음새 — 번역 단계(글자 감지·읽기·번역·지우기)를 모델 없이 갈아 끼운다: 부름(<see cref="TranslateCall"/>) → 글 지운 그림과 블록.
+    /// 있으면 번역 엔진을 만들지 않는다(<see cref="DetectorOverride"/>와 같은 쓰임 — 검열 제거와 역식의 차례·넘기는 그림을 본다, <c>SeparateStagesTests</c>).</summary>
+    internal Func<TranslateCall, PageTranslation>? TranslatePageOverride { get; set; }
+    /// <summary>번역 단계 한 번의 부름(<see cref="TranslatePageOverride"/>가 받는다): 넘긴 그림·작업 폴더·작업 이름, 지킬 전의 블록(다시 지우기면 그 장의 식자 블록), 미리 읽어 두라고 알린 다음 쪽, 글만 다시 지우는 부름인가.</summary>
+    /// <param name="Order">그 쪽의 차례(이번 실행의 장 목록에서 — 번역은 차례대로 돌지 않는다). 다시 지우기는 -1.</param>
+    internal sealed record TranslateCall(string Work, string WorkDir, string Key, IReadOnlyList<TextBlockInfo>? Previous, string? Next, bool EraseOnly, int Order = -1);
+    /// <summary>시험용 이음새 — 기본 복원(Aletheia·LaMa)을 모델 없이 갈아 끼운다: (그림, 마스크) → 그림을 제자리에서 고친다. 러너가 복원에 무엇을 넘기는지, 그 뒤 단계가 복원된 그림을 받는지 본다.</summary>
+    internal Action<Mat, Mat>? RepairOverride { get; set; }
     private string? _refImageName;   // IPAdapter용으로 업로드한 표지 (서버에 없으면 null)
     /// <summary>표지에서 새로 뽑은 캐릭터 색 태그를 받아 갈 곳(러너 스레드에서 부른다). 러너가 설정 **사본**으로 돌 때 쓴다 — 사본을 저장하면 그사이 사용자가 바꾼 설정을 옛 값으로 덮는다.</summary>
     public Action<string>? ColorRefTagsCached { get; set; }
@@ -81,6 +90,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     {
         public required IProgress<PageProgress> Progress;
         public EmbeddedTranslator? Translator;
+        /// <summary>이번 실행이 번역을 하는가 — 번역 엔진(<see cref="Translator"/>)이 있거나 시험의 대역(TranslatePageOverride)이 있다.</summary>
+        public bool Translate;
         public required LamaInpainter Lama;
         public bool ComfyRegen, ComfyCustom;
         /// <summary>재생성·커스텀의 '부위 통째 다시 그리기'용 부위 감지기 — 그 모드이고 설정이 켜져 있을 때만. 모델이 없으면(IsReady false) 확장 경로만.</summary>
@@ -100,7 +111,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         public bool Review;
         /// <summary>페이지별 검토 흐름 (검토 대기 알림은 RunPerPageAsync가 한다).</summary>
         public bool PerPage;
-        /// <summary>이번 실행의 장 전부(차례대로) — 1차가 다음 장을 번역 쪽에 미리 알려 줄 때 본다. 다시 렌더링(번역 없음)에는 없다.</summary>
+        /// <summary>이번 실행의 장 전부(차례대로) — 번역 걸음이 다음 장을 번역 쪽에 미리 알려 줄 때 본다(NextToTranslate). 다시 렌더링(번역 없음)에는 없다.</summary>
         public IReadOnlyList<ReviewPage>? Pages;
     }
 
@@ -122,7 +133,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         foreach (var f in files)
         {
             var stem = OutputStemFor(pathSettings, f);
-            var pg = new ReviewPage(f) { OutPath = OutputPathFor(pathSettings, f), Stem = stem, WorkKey = $"{pages.Count:D4}_{stem}" };
+            var pg = new ReviewPage(f) { OutPath = OutputPathFor(pathSettings, f), Stem = stem, WorkKey = $"{pages.Count:D4}_{stem}", FromSource = true };
             // 드물게 둘이 같은 결과 자리로 떨어진다(출력 폴더 고정 + 상위 폴더 이름까지 같은 두 화 — A\ch1\001.jpg·B\ch1\001.jpg) — 1차의 결과 자리 검사가
             // 그 자리를 실제로 차지한 장만 쓰게 하고 나머지는 실패로 둔다(목록 순서로 미리 정하면 자리의 사이드카 주인이 뒤에 올 때 둘 다 막힌다)
             pages.Add(pg);
@@ -146,7 +157,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                 for (int i = 0; i < pages.Count; i++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    try { await Stage1(cx, pages[i], i); await Stage2(cx, pages[i], i); }
+                    try { Stage1(cx, pages[i]); await Stage2(cx, pages[i], i); }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }   // 사용자 취소만 전체 중단 — HTTP 타임아웃 같은 취소 예외는 그 장만 실패
                     catch (Exception ex) { Fail(cx, pages[i], ex); }
                 }
@@ -177,7 +188,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         bool needComfy = NeedsComfy(settings, needTranslator);
         _onnx.JobUsesComfy = needComfy;
         (_textRegenFailStreak, _textRegenGaveUp) = (0, false);   // 글자 자리 다시 그리기의 '이어진 실패'는 작업마다 다시 센다
-        var translator = needTranslator ? new EmbeddedTranslator(settings, _onnx) : null;
+        var translator = needTranslator && TranslatePageOverride == null ? new EmbeddedTranslator(settings, _onnx) : null;
         var lama = new LamaInpainter(_onnx);
 
         bool comfyRegen = settings.EnableDecensor && settings.DecensorMode == "ComfyRegen";
@@ -206,6 +217,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         {
             Progress = progress,
             Translator = translator,
+            Translate = needTranslator,
             Lama = lama,
             ComfyRegen = comfyRegen, ComfyCustom = comfyCustom,
             BodyParts = (comfyRegen || comfyCustom) && settings.RegenWholeRegion ? new BodyPartDetector(_onnx) : null,
@@ -269,43 +281,26 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         cx.Progress.Report(new(pg.File, Loc.T("실패"), 100, Done: true, Error: ex.Message));
     }
 
-    // ── 1차: 번역 + 검열 감지 (마스크는 페이지가 들고 있다 — 검토 창/마스크 탭이 편집한다) ──
-    private async Task Stage1(RunContext cx, ReviewPage pg, int i)
+    // ── 1차: 검열 감지 — 원고에서(마스크는 페이지가 들고 있다 — 검토 창/마스크 탭이 편집한다) ──
+    // 번역은 여기서 돌지 않는다(2026-11-29 사용자 "검열제거가 된 이후 검열제거된 이미지에서 역식 워크플로우가 돌아야해") — 검열을 지운 뒤 2차에서 돈다(TranslateAsync).
+    // 그래서 이 단계는 번역을 켜든 끄든 같은 그림(원고)으로 같은 일을 한다
+    private void Stage1(RunContext cx, ReviewPage pg)
+    {
+        if (ResultSlotConflict(cx, pg) is { } conflict) throw new IOException(conflict);
+        MigrateLegacyName(cx, pg);   // v1.5.5까지의 이름(<원고 이름>.png) 밑에 남은 이 원고의 결과·사이드카를 새 이름으로 한 번 옮긴다
+        if (settings.EnableDecensor) FindCensor(cx, pg);
+        // 이 장에 지울 검열이 있는지 정해졌다 — 번역 쪽이 이 장을 미리 읽어 둘지 본다(NextToTranslate). 마스크(Mat)는 확인 줄·결과 창이 다른 스레드에서 바꿔 끼울 수 있어 여기서 값으로 적어 둔다
+        pg.NothingToRemove = pg.Skip || pg.Mask == null || Cv2.CountNonZero(pg.Mask) == 0;
+    }
+
+    /// <summary>이 장의 검열 마스크를 정한다 — 저장된 마스크가 있으면 그것을 쓰고, 없으면 감지한다. 작업 그림은 원고다.</summary>
+    private void FindCensor(RunContext cx, ReviewPage pg)
     {
         var name = pg.File;
         var progress = cx.Progress;
-        if (ResultSlotConflict(cx, pg) is { } conflict) throw new IOException(conflict);
-        MigrateLegacyName(cx, pg);   // v1.5.5까지의 이름(<원고 이름>.png) 밑에 남은 이 원고의 결과·사이드카를 새 이름으로 한 번 옮긴다
-        if (cx.Translator != null)
-        {
-            var status = new Progress<string>(m => progress.Report(new(name, m, 25)));
-            // 이 원고를 전에 돌려 사용자가 번역을 고쳐 두었으면 그 글은 다시 번역한 글로 덮지 않는다(TranslateKeepEdited). 못 읽으면 알리고 새 번역으로 간다(번역을 막을 일은 아니다)
-            IReadOnlyList<TextBlockInfo>? previous = null;
-            if (settings.TranslateKeepEdited)
-            {
-                // 식자 정보가 잠겨 있으면(백신·동기화가 잠깐 쥠) 여기서 던져 그 장을 멈춘다 — 새 번역으로 가면 2차가 그 json을 새 블록으로 덮어 고친 글이 사라진다(검토 2026-11-27).
-                // 깨진 것은 읽을 것이 없다: 알리고 새 번역으로 간다(멈추면 그 장은 영영 다시 못 돌린다)
-                previous = PreviousBlocks(pg.OutPath, pg.File, settings.TranslateTarget, out bool unreadable);
-                if (unreadable) Warn(cx, pg, Loc.T("전에 고친 번역을 읽지 못했다냥(식자 정보가 깨졌다냥) — 이 장은 새 번역으로 간다냥"));
-            }
-            // 다음 쪽(아직 1차를 돌지 않아 작업 그림이 원고다)을 알려 준다 — 번역 응답을 기다리는 동안 그 쪽의 감지·글자 읽기를 미리 돌린다
-            string? next = cx.Pages is { } all && i + 1 < all.Count ? all[i + 1].WorkPath : null;
-            bool fromSource = string.Equals(pg.WorkPath, pg.File, StringComparison.OrdinalIgnoreCase);
-            var tr = await cx.Translator.TranslatePageAsync(pg.WorkPath, cx.WorkDir, status, cx.Ct, pg.WorkKey, next, previous);
-            if (fromSource) (pg.SrcW, pg.SrcH) = (tr.Width, tr.Height);   // 번역기가 읽은 것이 원본이다 — 그 크기를 2차의 식자에 넘긴다(원본을 다시 디코드하지 않게)
-            pg.WorkPath = tr.InpaintedPath;
-            pg.Blocks = tr.Blocks;
-            // 다른 번역기로 메웠거나 못 옮긴 줄이 있으면 그 장의 경고로 남긴다 — 전에는 흔적 없이 '완료'였다(원문이 그대로 식자된 줄도)
-            if (ReviewWarning(tr.Blocks) is { } check) Warn(cx, pg, check);
-            // 글자 지운 자리 다시 그리기(TextRegen): LaMa가 뭉갠 자리(그림 위의 글)만 SDXL로 — 실패해도 이 장은 LaMa 결과로 간다(경고만)
-            if (settings.UsesTextRegen && tr.RegenMaskPath != null && cx.Client != null
-                && await TextRegenFileAsync(cx.Client, cx.ComfyOutputDir, tr.InpaintedPath, tr.RegenMaskPath, i, cx.Ct, status, tr.RegenBlocks) is { } regenWarn)
-                Warn(cx, pg, regenWarn);
-        }
-        if (!settings.EnableDecensor) return;
         using var img = ImgIo.Read(pg.WorkPath, ImreadModes.Color);
         // 읽지 못한 원고(0바이트·깨진 파일)는 여기서 그 장의 실패로 — 빈 그림이 감지기로 가면 OpenCV 내부 문구로 실패하거나(Aletheia·막대·모자이크)
-        // 색 검열 감지처럼 '검열 없음'으로 통과해 못 읽은 원고가 '원본 그대로' 복사된다. 번역을 켰으면 번역기가 같은 문구로 먼저 막는다
+        // 색 검열 감지처럼 '검열 없음'으로 통과해 못 읽은 원고가 '원본 그대로' 복사된다
         if (img.Empty()) throw new InvalidDataException(Loc.F($"이미지를 읽지 못했다냥: {Path.GetFileName(pg.WorkPath)}"));
 
         // 같은 원고를 다시 돌릴 때: .neko에 남은 마스크(사용자가 고친 것 포함)가 있으면 감지 대신 쓴다 — 고친 마스크가 재실행에도 유지된다
@@ -328,32 +323,21 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             pg.MaskSavedAt = stored.SavedAt;
             pg.Summary = stored.Summary;   // 감지 요약을 그대로 둔다 — 표시용 문자열로 덮어쓰면 학습 재료 index에 그게 남는다 (상태 줄에만 '저장된 마스크'를 쓴다)
             progress.Report(new(name, pg.Skip ? Loc.T("저장된 마스크 — 검열 없음으로 표시됨") : Loc.F($"저장된 마스크 사용{(stored.Edited ? Loc.T(" (수정됨)") : "")}"), 46));
-            if (cx.Review)
-            {
-                try { ImgIo.Write(MaskSidecar.PrePathFor(pg.OutPath), img); }   // 원고는 이번 번역 결과로 갱신
-                catch (Exception ex) { pg.SidecarError = ex.Message; Warn(cx, pg, Loc.T("원고 사본(.pre) 갱신 실패다냥: ") + ex.Message); }
-                pg.SidecarSaved = MaskSidecar.HasPre(pg.OutPath);   // 갱신에 실패해도 옛 pre가 남아 있으면 마스크 탭은 열린다
-            }
+            // 검열 제거 전 원고(pre)는 이번 실행의 그림(원고)으로 갱신한다 — 검토를 끈 실행도: 저장된 마스크를 다시 쓴 장은 이 사이드카로 다시 렌더링된다(결과 창 [지우기]는 pre에서 시작한다).
+            // 번역이 먼저 돌던 때(2026-11-29 전)의 pre는 글을 지운 그림이다 — 검토 흐름일 때만 갱신해서, 검토 없이 다시 돌리면 지난 실행의 pre가 남았다
+            // ([지우기]가 원문이 남은 그림 위에 번역을 식자하거나, 글이 지워진 그림을 번역 없이 내놓았다 — 합성 쪽으로 재현)
+            try { ImgIo.Write(MaskSidecar.PrePathFor(pg.OutPath), img); }
+            catch (Exception ex) { pg.SidecarError = ex.Message; Warn(cx, pg, Loc.T("원고 사본(.pre) 갱신 실패다냥: ") + ex.Message); }
+            if (cx.Review) pg.SidecarSaved = MaskSidecar.HasPre(pg.OutPath);   // 갱신에 실패해도 옛 pre가 남아 있으면 마스크 탭은 열린다
             return;
         }
 
         progress.Report(new(name, Loc.T("검열 영역 찾는 중이다냥"), 45));
-        // 말풍선은 흰 막대로 오인되기 쉬우므로 감지된 글자 블록을 제외 영역으로 넘긴다.
-        var exclude = pg.Blocks.Select(b =>
-            new Rect(b.X1, b.Y1, Math.Max(1, b.X2 - b.X1), Math.Max(1, b.Y2 - b.Y1))).ToList();
-        // 검열 추적: AI 모델(합성 학습 전용 모델)이 있으면 그게 1순위 — 흰/검/모자이크를 한 번에 찾는다. 없거나 못 찾으면 규칙 기반으로 폴백.
-        // autoBubbles는 말풍선 필터를 켠 경우에만 — 필터가 꺼져 있으면 글자 감지는 검/모자이크의 글자 상자 빼기에만 쓰여 비용 대비 효과가 작다
-        var mask = DetectCensor(img, exclude, out var kindUsed, out var kinds, autoBubbles: settings.DecensorBubbleFilter);
-        // 글을 지운 자리가 검열로 잡힌 것은 걷어낸다 — 감지는 글을 지운 뒤의 원고에서 돈다(DropTextEraseHits)
-        if (mask != null && DropTextEraseHits(mask, kinds, exclude) is > 0 and var erased)
-        {
-            kindUsed += Loc.F($" · 글 지운 자리 {erased}곳 제외");
-            if (Cv2.CountNonZero(mask) == 0)
-            {
-                mask.Dispose(); kinds?.Dispose();
-                mask = null; kinds = null;
-            }
-        }
+        // 검열은 원고에서 찾는다 — 번역을 켜도 끈 것과 같은 그림, 같은 글 블록이다(글 블록은 넘기지 않는다: 빈 목록이면 말풍선 필터가 원고에서 다시 찾는다 — DetectCensor의 autoBubbles, ~0.5초).
+        // 번역이 먼저 돌던 때는 글을 지운 그림에서 찾았다 — 흰 글이 든 검은 글 상자가 글이 지워지며 온통 검은 네모가 되어 '막대'로 잡혔고(기본 복원이 그 상자를 뭉갰다), 원고에서 잡히던 자리가 빠지기도 했다
+        // (실측: 한 화 90쪽 가운데 16쪽이 달랐다 — 새 자리 14곳·사라진 자리 5곳. 글 블록과 거의 같은 자리의 검출만 걷어 내는 DropTextEraseHits로는 못 막았다 — 이제 부르지 않는다).
+        // 검열 추적: Aletheia Lens(막대·모자이크) + 전용 AI·규칙의 보완(AletheiaDecensor.Detect)
+        var mask = DetectCensor(img, [], out var kindUsed, out var kinds, autoBubbles: settings.DecensorBubbleFilter);
         pg.Kinds = kinds;
         pg.Summary = kindUsed;
         if (settings.DecensorTarget == "Auto")
@@ -369,11 +353,12 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         }
     }
 
-    // ── 2차: 검열 제거 + 채색 + 식자/저장 ──
+    // ── 2차: 검열 제거 → 번역·글자 지우기(검열을 지운 그림에서) → 채색 → 식자/저장 ──
     private async Task Stage2(RunContext cx, ReviewPage pg, int i)
     {
-        var name = pg.File; var file = pg.File; var work = pg.WorkPath; var blocks = pg.Blocks;
+        var name = pg.File; var file = pg.File; var work = pg.WorkPath;
         var progress = cx.Progress;
+        pg.Began = true;
         // 취소는 단계 경계에서 — 결과 창 [취소]. 돌기 시작한 ONNX 추론은 끊지 않는다(ct를 RunOptions에 넣지 않았다).
         // 결과물·base·식자 json은 이 메서드 끝에서만 쓰므로 여기서 멈추면 지난 결과가 그대로 남는다(2026-11-11 테스트 RedoPageAsync_AlreadyCancelled…).
         cx.Ct.ThrowIfCancellationRequested();
@@ -426,7 +411,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             {
                 progress.Report(new(name, Loc.T("검열 지우는 중이다냥 (기본·Aletheia)"), 50));
                 var kindsMap = pg.Kinds;
-                await Task.Run(() => Aletheia.Repair(img, mask, kindsMap, cx.Lama), cx.Ct);   // 보완으로 찾은 자리(CensorKind.Legacy)는 LaMa로
+                if (RepairOverride != null) RepairOverride(img, mask);
+                else await Task.Run(() => Aletheia.Repair(img, mask, kindsMap, cx.Lama), cx.Ct);   // 보완으로 찾은 자리(CensorKind.Legacy)는 LaMa로
             }
             if (!ReferenceEquals(mask, pg.Mask)) mask.Dispose();
             work = Path.Combine(cx.WorkDir, pg.WorkKey + ".decensored.png");   // 한 작업 폴더를 모든 장이 쓴다 — 1화\001.jpg·2화\001.jpg가 서로 덮지 않게 순번 포함 키
@@ -434,6 +420,14 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             ImgIo.Write(work, img);
         }
         cx.Ct.ThrowIfCancellationRequested();   // 검열 제거 뒤 (기본 모델은 ct를 모르고 끝까지 돈다 — 여기서 잡는다)
+
+        // ── 역식의 앞 절반(글자 찾기 → 읽기 → 번역 → 글자 지우기) — 검열을 지운 그림에서(2026-11-29 사용자 "검열제거된 이미지에서 역식 워크플로우가 돌아야해") ──
+        // 검열 제거는 번역을 켜든 끄든 원고에서 같은 일을 하고, 역식은 그 결과물을 원고처럼 받는다(검열이 없던 장은 원고 그대로).
+        // 본 작업만 번역한다. 다시 렌더링은 번역하지 않는다 — pre에 원문 글이 남아 있는 장만 글을 다시 지우고(EraseAgain), 식자는 그 장의 식자 정보의 글로 한다
+        if (cx.Translate && pg.FromSource) work = await TranslateAsync(cx, pg, i, work, censorRemoved: !string.Equals(work, pg.WorkPath, StringComparison.OrdinalIgnoreCase));
+        else if (pg.EraseAgain) work = await EraseAgainAsync(cx, pg, i, work);
+        var blocks = pg.Blocks;
+        cx.Ct.ThrowIfCancellationRequested();   // 번역·글자 지우기 뒤
 
         // ── 자동채색 (ComfyUI) ──
         if (settings.EnableAutoColor && cx.Client != null)
@@ -485,9 +479,10 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                 SaveResultOwner(cx, pg);        // 이 복사본이 어느 원고 것인지 — 사이드카가 하나도 없는 장이라 이것이 유일한 근거다
             }
             DeleteOther(outPath, asIs, file);   // 지난 실행의 png 결과가 남아 있으면 치운다 — 이 이름은 이 원고만 쓴다
+            SetStaleLetteringAside(cx, pg);
             FinishMaskSidecar(cx, pg, colorized: false);   // 원본 그대로 — 채색도 검열 제거도 돌지 않았다
             pg.FinalStage = Loc.T("검열 없음 — 원본 그대로다냥");
-            progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true));
+            progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true, TranslateFailed: pg.TranslateFailed));
             return;
         }
         else
@@ -499,6 +494,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             if (done.Empty())
                 throw new InvalidDataException(Loc.F($"결과 이미지를 읽지 못했다냥: {Path.GetFileName(work)}"));
             ImgIo.Write(outPath, done);
+            SetStaleLetteringAside(cx, pg);
         }
         // 결과물(png)이 어느 원고 것인지 남긴다 — 식자한 장도(식자 사이드카는 원고를 못 읽으면 안 남는다), 글자 없는 장도. 결과 창 [채색부터 다시]도 이 길로 온다
         SaveResultOwner(cx, pg);
@@ -506,10 +502,132 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         FinishMaskSidecar(cx, pg, colorized);   // 고친 마스크가 이 결과물에 반영됐다(표시를 지운다), 이 결과물이 채색된 그림인지·재생성이 쓴 시드도 적어 둔다
 
         pg.FinalStage = Loc.T("완료");
-        progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true));
+        progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true, TranslateFailed: pg.TranslateFailed));
     }
 
-    /// <summary>번역을 확인할 줄(<see cref="TextBlockInfo.NeedsReview"/>)이 있으면 그 장에 붙일 경고 — 없으면 null(2026-11-27, 사용자의 Carrot 규칙 A4).</summary>
+    /// <summary>식자 없이 결과물을 새로 썼다(번역을 끄고 다시 돌렸다·이번에는 글이 없었다) — 이 원고의 옛 식자 정보는 이제 결과물과 맞지 않는다: 옆으로 치운다(<see cref="LetterSidecar.SetAside"/>).
+    /// 그대로 두면 결과 창이 없는 글을 보여 주고, [지우기]가 옛 번역을 글이 안 지워진 원고 위에 식자한다(2026-11-29 합성 쪽으로 재현).
+    /// 원고에서 새로 돌린 실행만 치운다 — 다시 렌더링은 그 장의 식자 정보로 도는 길이라 건드리지 않는다. 못 치우면 경고만(결과물은 이미 맞게 쓰였다).</summary>
+    private static void SetStaleLetteringAside(RunContext cx, ReviewPage pg)
+    {
+        if (!pg.FromSource) return;
+        try { LetterSidecar.SetAside(pg.OutPath, pg.File); }
+        catch (Exception ex) { Warn(cx, pg, Loc.T("옛 식자 정보를 치우지 못했다냥: ") + ex.Message); }
+    }
+
+    /// <summary>역식의 앞 절반 — 검열을 지운 그림(<paramref name="work"/>, 검열이 없던 장은 원고)에서 글을 찾아 읽고 번역하고 지운다. 블록은 장에 적고(2차의 끝에서 식자한다) 글 지운 그림의 경로를 돌려준다.
+    /// 번역이 실패하면(<paramref name="censorRemoved"/> — 이 장의 검열을 지웠을 때) 검열을 지운 그림을 그대로 돌려주고 블록 없이 간다(번역 없이 저장 — <see cref="ReviewPage.TranslateFailed"/>).</summary>
+    private async Task<string> TranslateAsync(RunContext cx, ReviewPage pg, int i, string work, bool censorRemoved)
+    {
+        var name = pg.File;
+        var status = new Progress<string>(m => cx.Progress.Report(new(name, m, 55)));
+        // 이 원고를 전에 돌려 사용자가 번역을 고쳐 두었으면 그 글은 다시 번역한 글로 덮지 않는다(TranslateKeepEdited). 못 읽으면 알리고 새 번역으로 간다(번역을 막을 일은 아니다)
+        IReadOnlyList<TextBlockInfo>? previous = null;
+        if (settings.TranslateKeepEdited)
+        {
+            // 식자 정보가 잠겨 있으면(백신·동기화가 잠깐 쥠) 여기서 던져 그 장을 멈춘다 — 새 번역으로 가면 식자 걸음이 그 json을 새 블록으로 덮어 고친 글이 사라진다(검토 2026-11-27).
+            // 깨진 것은 읽을 것이 없다: 알리고 새 번역으로 간다(멈추면 그 장은 영영 다시 못 돌린다)
+            previous = PreviousBlocks(pg.OutPath, pg.File, settings.TranslateTarget, out bool unreadable);
+            if (unreadable) Warn(cx, pg, Loc.T("전에 고친 번역을 읽지 못했다냥(식자 정보가 깨졌다냥) — 이 장은 새 번역으로 간다냥"));
+        }
+        // 다음 쪽을 알려 준다 — 번역 응답을 기다리는 동안 그 쪽의 감지·글자 읽기를 미리 돌린다. 그 쪽이 원고 그대로 번역으로 올 것이 정해졌을 때만(NextToTranslate)
+        string? next = NextToTranslate(cx, i);
+        PageTranslation tr;
+        try
+        {
+            tr = TranslatePageOverride != null
+                ? TranslatePageOverride(new TranslateCall(work, cx.WorkDir, pg.WorkKey, previous, next, false, i))
+                : await cx.Translator!.TranslatePageAsync(work, cx.WorkDir, status, cx.Ct, pg.WorkKey, next, previous, order: i);   // 쪽의 차례 — 앞 쪽 문맥을 차례가 앞인 쪽에서 고른다(쪽마다 검토하면 번역이 차례대로 돌지 않는다)
+        }
+        catch (OperationCanceledException) when (cx.Ct.IsCancellationRequested) { throw; }   // 사용자의 [멈추기]는 전처럼 작업 전체를 멈춘다
+        catch (Exception ex) when (censorRemoved)
+        {
+            // 번역이 실패했다 — 검열을 지운 그림은 버리지 않고 번역 없이 저장한다(2026-11-30 사용자 "번역이 실패하면 검열제거 이미지로 만들어줘").
+            // 전에는 그 장이 실패로 끝나 검열 제거(재생성은 쪽당 몇 분)가 작업 폴더와 함께 지워졌다. 그 뒤는 번역을 끈 실행과 같다 — 채색을 켰으면 채색하고 식자 없이 저장하며,
+            // 전의 식자 정보는 결과물과 맞지 않으니 옆으로 치운다(SetStaleLetteringAside — 다음 번역 때 고친 글이 돌아온다).
+            // 검열을 지울 것이 없던 장은 남길 것이 없다 — 위로 던져 전처럼 그 장의 실패로 둔다(지난 결과물도 그대로). 전의 식자 정보를 못 읽은 실패(잠김)도 이 앞에서 던져 그 장의 실패다
+            pg.Blocks = [];
+            pg.TranslateFailed = true;
+            Warn(cx, pg, Loc.F($"번역에 실패해 검열을 지운 그림을 번역 없이 저장했다냥 — {ex.Message}"));
+            return work;
+        }
+        // 번역기가 읽은 그림은 원고이거나 원고와 크기가 같은 그림(검열을 지운 것)이다 — 그 크기를 식자에 넘긴다(원본을 크기만 보려고 다시 디코드하지 않게)
+        (pg.SrcW, pg.SrcH) = (tr.Width, tr.Height);
+        pg.Blocks = tr.Blocks;
+        // 다른 번역기로 메웠거나 못 옮긴 줄이 있으면 그 장의 경고로 남긴다 — 전에는 흔적 없이 '완료'였다(원문이 그대로 식자된 줄도)
+        if (ReviewWarning(tr.Blocks) is { } check) Warn(cx, pg, check);
+        // 글자 지운 자리 다시 그리기(TextRegen): LaMa가 뭉갠 자리(그림 위의 글)만 SDXL로 — 실패해도 이 장은 LaMa 결과로 간다(경고만)
+        if (settings.UsesTextRegen && tr.RegenMaskPath != null && cx.Client != null
+            && await TextRegenFileAsync(cx.Client, cx.ComfyOutputDir, tr.InpaintedPath, tr.RegenMaskPath, i, cx.Ct, status, tr.RegenBlocks) is { } regenWarn)
+            Warn(cx, pg, regenWarn);
+        return tr.InpaintedPath;
+    }
+
+    /// <summary>다음에 번역할 쪽의 그림(미리 읽어 두라고 번역 쪽에 알린다) — 그 쪽이 **원고 그대로** 번역으로 온다는 것이 정해졌을 때만: 검열 제거를 안 쓰는 실행이거나,
+    /// 그 쪽의 검열 감지가 끝났고 지울 것이 없다(<see cref="ReviewPage.NothingToRemove"/>). 지울 것이 있는 쪽은 검열을 지운 그림에서 번역하니 원고를 미리 읽어 봐야 버린다.
+    /// 틀려도 결과는 같다(그 뒤에 마스크를 칠했다 — 미리 읽은 것은 열쇠가 달라 버려진다, <see cref="Prefetched{T}"/>). 차례가 섞이는 흐름(쪽마다 검토)에서도 마찬가지다.</summary>
+    private string? NextToTranslate(RunContext cx, int i)
+    {
+        if (cx.Pages is not { } all || i < 0 || i + 1 >= all.Count) return null;
+        var next = all[i + 1];
+        if (next.Error != null || next.Began) return null;   // 실패한 쪽·이미 2차에 들어간 쪽(쪽마다 검토: 늦게 확인한 장 뒤의 깨끗한 장은 벌써 끝났다)은 읽어 봐야 버린다
+        return !settings.EnableDecensor || next.NothingToRemove ? next.File : null;
+    }
+
+    /// <summary>다시 렌더링: 검열 제거 전 원고(pre)에 원문 글이 남아 있는 장은 검열을 다시 지운 그림(<paramref name="work"/>)에서 글을 다시 지운다 — 번역기는 부르지 않는다
+    /// (식자는 그 장의 식자 정보의 글로 한다 — 손으로 고친 글·자리가 그대로 남는다). 글 지운 그림의 경로를 돌려준다.
+    /// 번역 모델(글자 감지·읽기·LaMa)이 있어야 한다 — 없으면 그 장의 실패(글을 못 지운 채 식자하면 원문 위에 번역이 겹친다).</summary>
+    private async Task<string> EraseAgainAsync(RunContext cx, ReviewPage pg, int i, string work)
+    {
+        var name = pg.File;
+        var status = new Progress<string>(m => cx.Progress.Report(new(name, m, 55)));
+        PageTranslation tr;
+        if (TranslatePageOverride != null) tr = TranslatePageOverride(new TranslateCall(work, cx.WorkDir, pg.WorkKey, pg.Blocks, null, true));
+        else
+        {
+            var eraser = cx.Translator ??= new EmbeddedTranslator(settings, _onnx);
+            if (!eraser.IsReady) throw new FileNotFoundException(EraseAgainNeedsModels);   // 다시 렌더링이 시작 전에 먼저 본다(RedoPageAsync) — 여기는 그 사이 모델이 사라진 경우
+            tr = await eraser.TranslatePageAsync(work, cx.WorkDir, status, cx.Ct, pg.WorkKey, eraseFor: pg.Blocks);
+        }
+        // 식자 정보의 블록 가운데 제 원문을 못 찾은 것 — 검열을 다시 지운 그림에서 글이 달리 잡혔다(재생성이 그 자리를 다시 그렸다·감지가 흔들렸다). 그 자리에 원문이 남았을 수 있다
+        if (tr.Unmatched > 0) Warn(cx, pg, Loc.F($"식자한 글 {tr.Unmatched}개는 지울 원문을 그림에서 못 찾았다냥 — 그 자리에 원문이 남았는지 확인해 줘냥"));
+        if (settings.UsesTextRegen && tr.RegenMaskPath != null)
+        {
+            // 글자 자리 다시 그리기(시험 중)는 ComfyUI를 쓴다 — 이 다시 렌더링이 엔진을 쓰는 실행(재생성·채색)일 때만 돈다. 아니면 그 자리는 LaMa 결과다(알린다)
+            if (cx.Client == null) Warn(cx, pg, Loc.T("글자 자리 다시 그리기(SDXL)는 이 다시 렌더링에서 돌지 않았다냥 — 그 자리는 LaMa로 메웠다냥"));
+            else if (await TextRegenFileAsync(cx.Client, cx.ComfyOutputDir, tr.InpaintedPath, tr.RegenMaskPath, i, cx.Ct, status, tr.RegenBlocks) is { } regenWarn) Warn(cx, pg, regenWarn);
+        }
+        return tr.InpaintedPath;
+    }
+
+    /// <summary>글을 다시 지워야 하는 다시 렌더링인데 번역 모델이 없을 때의 글.</summary>
+    internal static string EraseAgainNeedsModels => Loc.T("이 장은 검열을 지운 뒤 글자를 다시 지워야 하는데 번역 엔진 모델이 없다냥 — 설정 → 구성요소에서 받아 줘냥.");
+
+    /// <summary>검열 제거 전 원고(pre)와 원고가 다른 그림이라고 보는 문턱 — 값이 <see cref="PreTextLevel"/> 넘게 다른 픽셀이 <see cref="PreTextPixels"/>개 이상이면 pre는 글을 지운 그림이다
+    /// (글자 획은 검정이 바탕색으로 200쯤 바뀐다. 같은 원고를 다시 디코드한 차이는 0이고 디코더가 바뀌어도 한두 단계다).</summary>
+    internal const int PreTextLevel = 40, PreTextPixels = 30;
+
+    /// <summary>검열 제거 전 원고(pre)에 원문 글이 남아 있는가 = pre가 원고 그대로인가. 검열을 지운 뒤에 번역한 결과(2026-11-29~)는 그렇고, 번역이 먼저 돌던 때의 결과는 pre가 이미 글을 지운 그림이다.
+    /// 식자 정보에 적어 두지 않고 그림으로 가린다 — 옛 결과의 자리에서 새로 돌리다 멈춘 장(pre만 새로 쓰였다)도 맞게 가려진다.
+    /// 원고를 못 읽거나 크기가 다르면 견줄 수 없다: 남아 있다고 본다(이미 지운 그림에서는 다시 지울 글이 없을 뿐이지만, 안 지우면 원문 위에 번역이 식자된다).</summary>
+    internal static bool PreHoldsSourceText(string prePath, string file)
+    {
+        try
+        {
+            using var pre = ImgIo.Read(prePath, ImreadModes.Color);
+            if (pre.Empty()) return false;   // 못 읽는 pre는 2차가 그 장의 실패로 멈춘다 — 여기서 정할 것이 없다
+            using var src = ImgIo.Read(file, ImreadModes.Color);
+            if (src.Empty() || src.Size() != pre.Size()) return true;
+            using var diff = new Mat();
+            Cv2.Absdiff(pre, src, diff);
+            // 어느 채널이든 문턱을 넘으면 다른 픽셀이다 — 밝기로 뭉쳐 보면 색만 다른 그림이 같은 그림으로 읽힌다
+            using var alike = new Mat();
+            Cv2.InRange(diff, Scalar.All(0), Scalar.All(PreTextLevel), alike);
+            return pre.Rows * pre.Cols - Cv2.CountNonZero(alike) < PreTextPixels;
+        }
+        catch { return true; }
+    }
+
     /// <summary>이 원고(<paramref name="file"/>)를 전에 **같은 목표 언어로** 돌린 결과의 식자 블록 — 고친 번역을 지킬 때 본다(<see cref="TextBlockInfo.CarryEdits"/>).
     /// 그 결과 자리(<paramref name="outPath"/>)에 식자 정보가 없거나, 다른 원고의 것이거나, 같은 이름의 원고가 다른 그림으로 바뀌었거나(길이가 다르다), 목표 언어가 다르면 null
     /// (한국어로 고친 글을 영어 결과에 남기지 않는다). 식자 전 원고(base)는 필요 없다(글만 본다).
@@ -521,6 +639,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         LetterSidecar? record;
         try { record = LoadLetterRecordWaitingOutLock(outPath); }
         catch (InvalidDataException) { unreadable = true; return null; }
+        // 본 식자 정보가 없으면 치워 둔 것에서(번역 없이 다시 돌린 장 — LetterSidecar.SetAside): 번역을 다시 켜고 돌리면 고친 글이 돌아온다
+        record ??= LetterSidecar.LoadAside(outPath);
         if (record == null || !record.BelongsTo(file)) return null;
         if (record.SrcLen > 0 && record.SrcLen != MaskSidecar.LengthOf(file)) return null;
         return string.Equals(record.Target, target, StringComparison.OrdinalIgnoreCase) ? record.Blocks : null;
@@ -558,7 +678,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
 
     /// <summary>작업 그림(<paramref name="work"/>)이 **이 작업이 쓴 글자 지운 그림**인가 — 작업 폴더 안의 <c>*.inpainted.png</c>. 그런 그림은 우리 인코더가 BGR 8비트로 쓴 것이라
     /// 식자 전 원고로 그대로 복사해도 디코드해 다시 인코딩한 것과 바이트까지 같다. 채색 결과(ComfyUI가 쓴 png — 워크플로가 박혀 있고 알파가 있을 수 있다)·원본 그대로·다시 렌더링의 그림은 아니다.
-    /// 검열 제거 뒤의 그림(<c>*.decensored.png</c>)도 넣지 않았다: 같은 인코더가 쓴 것이지만 검열 제거를 지난 결과물을 다루는 길은 전과 한 걸음도 다르지 않게 둔다.</summary>
+    /// 검열 제거 뒤의 그림(<c>*.decensored.png</c>)도 넣지 않았다: 같은 인코더가 쓴 것이지만 검열 제거를 지난 결과물을 다루는 길은 전과 한 걸음도 다르지 않게 둔다
+    /// (번역을 켠 장은 검열을 지운 뒤에 글을 지우므로 식자 걸음에 오는 그림이 <c>*.inpainted.png</c>다 — 그것은 복사한다).</summary>
     internal static bool IsOurWorkPng(string workDir, string work)
     {
         try
@@ -571,7 +692,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
 
     /// <summary>식자 걸음(2차의 끝): 식자 전 원고와 식자 정보를 결과의 .neko에 남기고(결과 창 식자 탭이 글꼴·색·번역문을 바꿔 다시 식자할 때 쓴다 — 없으면 번역부터 다시 돌려야 한다),
     /// 번역 글을 그려 결과물을 쓴다. 만드는 것은 전과 같다 — 쪽마다 하던 헛일만 뺐다(2026-11-28, 실제 38쪽의 식자 단계 36초: 쪽마다 0.95초 가운데 0.5초가 이것이었다):
-    /// · 원본을 크기만 보려고 두 번 디코드했다(식자 정보에 적을 때·식자의 비율을 구할 때, 112ms씩) → 1차가 적어 둔 크기(<paramref name="srcW"/>·<paramref name="srcH"/>)를 쓴다. 0이면 전처럼 원본에서 읽는다.
+    /// · 원본을 크기만 보려고 두 번 디코드했다(식자 정보에 적을 때·식자의 비율을 구할 때, 112ms씩) → 번역 걸음이 적어 둔 크기(<paramref name="srcW"/>·<paramref name="srcH"/>)를 쓴다. 0이면 전처럼 원본에서 읽는다.
     /// · 작업 그림을 두 번 디코드했다(75ms) → 한 번 읽은 것으로 식자한다.
     /// · 식자 전 원고를 디코드해 다시 인코딩했다(162ms) → 이 작업이 쓴 png면(<paramref name="workIsOurPng"/> — <see cref="IsOurWorkPng"/>) 파일을 복사한다(바이트까지 같다).
     /// 작업 그림을 못 읽으면 전처럼 그 장의 실패다(식자 정보도 남기지 않는다).</summary>
@@ -591,6 +712,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             if (workIsOurPng) ImgIo.CopyAtomic(work, basePath);
             else ImgIo.Write(basePath, baseImg);
             new LetterSidecar(file, srcW, srcH, basePath, [.. blocks], SrcLen: MaskSidecar.LengthOf(file), CommonSize: commonSize, Target: settings.TranslateTarget).Save(outPath);
+            LetterSidecar.DropAside(outPath);   // 새 식자 정보가 생겼다 — 번역 없이 돌렸을 때 치워 둔 옛 것은 이제 쓸 일이 없다
         }
         TextRenderer.RenderBlocks(baseImg, Path.GetFileName(work), file, srcW, srcH, blocks, outPath, settings, commonSize);
     }

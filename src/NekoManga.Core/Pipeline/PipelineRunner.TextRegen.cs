@@ -7,7 +7,7 @@ namespace NekoManga.Core.Pipeline;
 /// <summary><see cref="PipelineRunner.TextRegenAsync"/>의 결과 — 그린 창 수 / 전체 창 수 / 멈춘 까닭(없으면 null). 사용자 취소는 예외로 올라간다.</summary>
 internal readonly record struct TextRegenResult(int Drawn, int Total, string? Error);
 
-// 글자 지운 자리 다시 그리기(TextRegen, 2026-11-26) — 번역 단계(1차)에서 LaMa로 지운 자리 가운데 바탕에 그림이 있는 곳만 사용자의 ComfyUI SDXL로 다시 그린다.
+// 글자 지운 자리 다시 그리기(TextRegen, 2026-11-26) — 번역 걸음(2차 — 검열을 지운 뒤)에서 LaMa로 지운 자리 가운데 바탕에 그림이 있는 곳만 사용자의 ComfyUI SDXL로 다시 그린다.
 // 맡은 일: 대상 마스크(EmbeddedTranslator가 남긴 .textregen.png)를 창으로 묶어(TextRegenPlan) 창마다 그림 하나를 올리고 인페인트 그래프(WorkflowBuilder.BuildTextRegen)를 돌려
 // 제 구멍만 붙인다 · 빈 조각이면 새 시드로 다시 그린다(TextRegenCheck) · 시작 전 모델 파일 확인. 실패는 그 쪽의 경고로만 — 쪽은 LaMa 결과로 간다.
 // 검열 재생성(PipelineRunner.Decensor.cs의 ComfyRegenDecensorAsync)과 코드를 나누지 않는다: 영역·태그·2단계·시드 기록이 글자 자리에는 없고, 설정도 따로다(TextRegen*).
@@ -138,7 +138,7 @@ public partial class PipelineRunner
         return outImg.Size() == w.Window.Size ? outImg.Clone() : outImg.Resize(w.Window.Size, 0, 0, InterpolationFlags.Lanczos4);
     }
 
-    /// <summary>1차가 부르는 길: 지운 그림(<paramref name="inpaintedPath"/>)과 대상 마스크를 읽어 다시 그리고 같은 경로에 쓴다 — 뒤 단계(검열·채색·식자)가 그 파일을 그대로 이어받는다.
+    /// <summary>번역 걸음이 부르는 길: 지운 그림(<paramref name="inpaintedPath"/>)과 대상 마스크를 읽어 다시 그리고 같은 경로에 쓴다 — 뒤 단계(채색·식자)가 그 파일을 그대로 이어받는다.
     /// 돌려주는 값 = 그 장의 경고 글(없으면 null). **이 단계의 실패로 장을 실패시키지 않는다**: 못 읽음·크기 불일치·ComfyUI 오류 모두 LaMa 결과 그대로 두고 경고만. 사용자 취소만 던진다.
     /// 컬러 쪽은 건너뛰고 그 사실을 돌려준다 — 기본 프롬프트가 흑백 만화용이라 컬러 표지에 회색 조각이 생긴다. 일부 창만 그리고 멈췄으면 그린 데까지는 쓴다.</summary>
     internal async Task<string?> TextRegenFileAsync(ComfyClient client, string comfyOutputDir, string inpaintedPath, string maskPath, int pageIdx, CancellationToken ct, IProgress<string>? status = null,

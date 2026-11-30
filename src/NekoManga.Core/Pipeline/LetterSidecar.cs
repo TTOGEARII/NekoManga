@@ -38,6 +38,40 @@ public record LetterSidecar(
         Path.Combine(Path.GetDirectoryName(outPath)!, ".neko",
             Path.GetFileNameWithoutExtension(outPath) + ".base.png");
 
+    /// <summary>치워 둔 식자 정보의 자리(<see cref="SetAside"/>).</summary>
+    public static string AsidePathFor(string outPath) => JsonPathFor(outPath) + ".prev";
+
+    /// <summary>이 결과물은 식자 없이 새로 만들어졌다 — <paramref name="file"/>의 옛 식자 정보를 옆으로 치운다(<c>&lt;이름&gt;.json.prev</c>). 치웠으면 true.
+    /// 지우지 않는 까닭: 손으로 고친 번역이 들어 있다 — 다음에 번역을 켜고 돌릴 때 '전의 블록'으로 넘겨 지킨다(PipelineRunner.PreviousBlocks).
+    /// 식자 전 원고(base)는 지운다(글만 지키면 된다 — 남겨 두면 결과 폴더만 커진다). 이 원고의 것이 아니거나 못 읽는 식자 정보는 건드리지 않는다.</summary>
+    internal static bool SetAside(string outPath, string file)
+    {
+        var json = JsonPathFor(outPath);
+        if (!File.Exists(json) || LoadRecord(outPath) is not { } rec || !rec.BelongsTo(file)) return false;
+        File.Move(json, AsidePathFor(outPath), overwrite: true);
+        try { File.Delete(BasePathFor(outPath)); }
+        catch { /* 못 지우면 남을 뿐이다 */ }
+        return true;
+    }
+
+    /// <summary>치워 둔 식자 정보 — 없거나 못 읽으면 null.</summary>
+    internal static LetterSidecar? LoadAside(string outPath)
+    {
+        try
+        {
+            var path = AsidePathFor(outPath);
+            return File.Exists(path) ? JsonSerializer.Deserialize<LetterSidecar>(File.ReadAllText(path)) : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>치워 둔 식자 정보를 지운다(새 식자 정보가 생겼다).</summary>
+    internal static void DropAside(string outPath)
+    {
+        try { File.Delete(AsidePathFor(outPath)); }
+        catch { }
+    }
+
     public void Save(string outPath)
     {
         var path = JsonPathFor(outPath);

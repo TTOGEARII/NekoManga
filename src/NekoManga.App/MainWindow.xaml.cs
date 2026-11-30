@@ -32,6 +32,8 @@ public class FileRow : INotifyPropertyChanged
     public bool Started { get; set; }
     /// <summary>이번 작업에서 실패한 행(러너가 오류를 보고) — 끝 집계가 세고 '멈춤' 표시가 건너뛴다. 전에는 상태 글이 "실패"로 시작하는지를 봤다.</summary>
     public bool Failed { get; set; }
+    /// <summary>이번 작업에서 번역이 실패해 검열을 지운 그림만 저장한 행(러너의 끝 줄 <c>TranslateFailed</c>, 2026-11-30) — 실패는 아니지만 끝 집계가 따로 센다('전부 완료'로 덮지 않게).</summary>
+    public bool Untranslated { get; set; }
 
     private double _percent;
     public double Percent { get => _percent; set { _percent = value; Notify(nameof(Percent)); } }
@@ -437,7 +439,7 @@ public partial class MainWindow
             }
             foreach (var r in _rows)
             {
-                r.Done = false; r.OutPath = null; r.Stage = Loc.T("대기"); r.Started = r.Failed = false; r.Percent = 0;
+                r.Done = false; r.OutPath = null; r.Stage = Loc.T("대기"); r.Started = r.Failed = r.Untranslated = false; r.Percent = 0;
                 if (r.ViewPath != r.Path) { r.ViewPath = r.Path; _ = LoadThumbAsync(r); }   // 이번에 실패·멈춘 장이 지난 결과를 이번 것인 양 보이지 않게
             }
             pending = _rows.ToList(); skipped = 0;
@@ -471,6 +473,7 @@ public partial class MainWindow
             var row = _rows.FirstOrDefault(r => string.Equals(r.Path, p.File, StringComparison.OrdinalIgnoreCase));
             if (row == null) return;
             row.Started = true; row.Failed = p.Error != null;
+            if (p.Done) row.Untranslated = p.Error == null && p.TranslateFailed;
             row.Stage = p.Error != null ? Loc.F($"실패 — {p.Error}")
                       : p.ReviewSummary != null ? Loc.F($"검토 대기 (더블클릭해 고친다냥) · {p.ReviewSummary}")
                       : p.Stage;
@@ -486,7 +489,7 @@ public partial class MainWindow
             TxtStatus.Text = Loc.T("검열이 감지된 장은 '검토 대기'다냥 — 더블클릭해 마스크를 고치고 진행하라냥");
         });
 
-        // 검토 흐름(설정 DecensorReview): 러너가 1차(번역+감지)를 끝내면 UI 스레드에서 검토 창을 띄워 마스크를 고치게 한다
+        // 검토 흐름(설정 DecensorReview): 러너가 1차(검열 감지 — 번역은 검열을 지운 뒤에 돈다)를 끝내면 UI 스레드에서 검토 창을 띄워 마스크를 고치게 한다
         runner.ReviewMasks = (pages, token) => Dispatcher.InvokeAsync(() =>
         {
             TxtStatus.Text = Loc.T("검열 마스크 검토 중이다냥 — 고친 뒤 [검열 제거 시작]을 누르라냥");
@@ -499,9 +502,11 @@ public partial class MainWindow
             await Task.Run(() => runner.RunAsync(files, progress, _cts.Token));
             RefreshResultViews();         // 목록 썸네일·미리보기를 결과물로 바꿔 바로 확인할 수 있게
             var failed = _rows.Count(r => r.Failed);
-            var done = failed == 0
+            // 번역이 실패해 검열 제거만 저장한 장은 실패가 아니지만 '전부 완료'로 덮지 않는다 — 번역기가 막히면 모든 장이 이렇게 끝난다(2026-11-30)
+            var untranslated = _rows.Count(r => r.Untranslated && !r.Failed);
+            var done = failed == 0 && untranslated == 0
                 ? Loc.F($"전부 완료다냥! 총 {_rows.Count}장 (ﾉ´ヮ`)ﾉ*:･ﾟ✧")
-                : Loc.F($"완료 — 성공 {_rows.Count - failed}장 / 실패 {failed}장");
+                : Loc.F($"완료 — 성공 {_rows.Count - failed}장 / 실패 {failed}장") + (untranslated > 0 ? Loc.F($" · 그 가운데 {untranslated}장은 번역에 실패해 검열 제거만 저장했다냥") : "");
             TxtStatus.Text = done;
             // 화 전체 검수(설정에서 켰을 때만, 2026-11-28): 목록의 끝난 장 전부를 한 화로 본다 — [멈추기]로 그만둘 수 있다(그때는 아래의 '멈췄다냥'으로 간다. 장들은 이미 끝나 있다)
             if (s.EnableTranslate && s.TranslateChapterReview)

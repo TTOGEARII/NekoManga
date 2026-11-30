@@ -132,7 +132,8 @@ public static class ReviewMark
 /// <param name="RegenBlocks">그 마스크에 든 블록 수 — 진행 줄에 보인다(대상 고르기가 몇 개나 SDXL로 보냈는가).</param>
 /// <param name="Width">읽은 그림의 폭(px) — 블록 좌표의 기준이다. 러너의 2차가 식자할 때 원본을 크기만 보려고 다시 디코드하지 않게 넘긴다(2026-11-28 — 쪽마다 112ms씩 두 번이었다). 0 = 모른다.</param>
 /// <param name="Height">읽은 그림의 높이(px).</param>
-public record PageTranslation(string InpaintedPath, IReadOnlyList<TextBlockInfo> Blocks, string? RegenMaskPath = null, int RegenBlocks = 0, int Width = 0, int Height = 0);
+/// <param name="Unmatched">글만 다시 지운 부름에서: 넘긴 식자 블록(보이는 것) 가운데 제 원문을 그림에서 못 찾은 수 — 그 자리의 원문이 안 지워졌을 수 있다(러너가 그 장의 경고로 남긴다). 번역한 부름은 0.</param>
+public record PageTranslation(string InpaintedPath, IReadOnlyList<TextBlockInfo> Blocks, string? RegenMaskPath = null, int RegenBlocks = 0, int Width = 0, int Height = 0, int Unmatched = 0);
 
 /// <summary>감지한 글 블록의 역할(2026-11-26): 대사 | 풍선 밖 효과음(지우고 번역으로 덮는다 — 시험 중) | 뺀다(풍선 밖 효과음을 그대로 두는 옛 동작).</summary>
 public enum BlockRole { Dialogue, Sfx, Drop }
@@ -262,10 +263,17 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="stem">작업 폴더에 남길 중간 파일 이름(확장자 없이). 비우면 원고 이름 — 러너는 결과물 이름을 넘겨 01.jpg·01.png가 서로 덮어쓰지 않게 한다.</param>
     /// <param name="nextImagePath">다음에 번역할 쪽(있으면) — 이 쪽의 지우기가 끝나면 그 쪽의 읽기 단계를 미리 돌려 둔다(번역 응답을 기다리는 시간을 쓴다, 2026-11-27 속도).</param>
     /// <param name="previous">이 원고를 전에 돌린 결과의 블록(있으면) — 사용자가 고친 글은 다시 번역한 글로 덮지 않는다(<see cref="TextBlockInfo.CarryEdits"/>).</param>
+    /// <param name="eraseFor">글만 다시 지운다(러너의 다시 렌더링 — 검열을 다시 지운 그림에서, 2026-11-29): 이미 식자 정보가 있는 쪽이라 번역기를 부르지 않고, 돌려주는 블록은 비어 있다
+    /// (식자는 넘긴 쪽이 제 식자 정보로 한다). **무엇을 지울지는 이 블록들이 정한다**(<see cref="LetteredAs"/> — 처음 돌 때 식자한 블록 = 지운 블록): 지금의 설정·이번 읽기로 다시 고르지 않는다.
+    /// 제 원문을 못 찾은 블록의 수는 <see cref="PageTranslation.Unmatched"/>로 돌려준다.</param>
+    /// <param name="order">이 쪽의 차례(0부터) — 번역은 쪽 차례대로 돌지 않는다(검토를 기다린 장은 확인한 뒤에 번역된다). 앞 쪽 문맥을 '마지막에 번역한 쪽'이 아니라 차례가 앞인 쪽에서 고르려고 받는다.</param>
     public async Task<PageTranslation> TranslatePageAsync(
         string imagePath, string workDir, IProgress<string>? status, CancellationToken ct, string? stem = null,
-        string? nextImagePath = null, IReadOnlyList<TextBlockInfo>? previous = null)
+        string? nextImagePath = null, IReadOnlyList<TextBlockInfo>? previous = null, IReadOnlyList<TextBlockInfo>? eraseFor = null, int? order = null)
     {
+        bool eraseOnly = eraseFor != null;
+        int at = order ?? _calls;   // 이 쪽의 차례 — 앞 쪽 문맥을 차례가 앞인 쪽에서 고른다(ContextBefore). 안 주면(진단·하네스) 부른 순서다
+        _calls++;
         if (!IsReady)
             throw new FileNotFoundException(Loc.T("내장 엔진 모델이 없다냥. 설정 → 구성요소에서 설치해 줘냥."));
 
@@ -291,6 +299,30 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         // 갈라낸 손글씨 획인데 읽히지 않아(OCR이 비었거나 원문 글자가 없어) 여기까지 못 온 것도 그대로 둘 것이다
         var keptAsIs = detBlocks.Where(d => d.HandLettered && !blocks.Any(k => ReferenceEquals(k.Box, d)))
             .Select(d => new Rect(d.X1, d.Y1, d.X2 - d.X1, d.Y2 - d.Y1)).ToList();
+        int unmatched = 0;
+        if (eraseOnly)
+        {
+            // 글만 다시 지우기: 지울 블록은 그 장의 식자 정보가 정한다 — 처음 돌 때 식자한 블록이 곧 지운 블록이다(손으로 넣은 블록은 원문이 없다).
+            // 지금의 설정·이번 읽기로 다시 고르면, 그 사이 '풍선 안만 번역'·글자 읽기 엔진을 바꿨거나 이번에 글이 달리(안) 읽힌 블록에서 번역이 원문 위에 식자되거나 식자하지 않은 글이 지워진다(검토 2026-11-29).
+            // 그대로 둘 자리(keptAsIs)는 처음과 같은 뜻으로: 식자 정보에 없는 글 가운데 읽힌 것과 갈라낸 손글씨 획
+            var was = eraseFor!.Where(l => !l.Added).ToList();
+            var found = new bool[was.Count];
+            var kept = new List<(DetectedBlock Box, string Text)>();
+            keptAsIs.Clear();
+            foreach (var d in detBlocks)
+            {
+                var rect = new Rect(d.X1, d.Y1, d.X2 - d.X1, d.Y2 - d.Y1);
+                string text = blocks.FirstOrDefault(k => ReferenceEquals(k.Box, d)).Text ?? "";
+                int hit = LetteredAs(rect, text, was);
+                if (hit < 0) { if (text.Length > 0 || d.HandLettered) keptAsIs.Add(rect); continue; }
+                found[hit] = true;
+                kept.Add((d, text));
+                roles.Add(BlockRole.Dialogue);
+            }
+            blocks = kept;
+            unmatched = Enumerable.Range(0, was.Count).Count(i => !found[i] && !was[i].Hidden);
+        }
+        else
         {
             var kept = new List<(DetectedBlock Box, string Text)>();
             foreach (var (b, text) in blocks)
@@ -343,13 +375,13 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         var requestClock = System.Diagnostics.Stopwatch.StartNew();
         using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var stopRequest = new CancelOnExit(requestCts);   // 지우다 예외·취소로 나가면 떠 있는 요청도 거둔다(끝난 요청에는 아무 일도 없다)
-        if (blocks.Count > 0)
+        if (blocks.Count > 0 && !eraseOnly)
         {
             status?.Report(Loc.F($"번역 중이다냥 ({blocks.Count}개 말풍선 · {engine})"));
             var translator = TranslatorOverride ?? TranslatorFactory.Create(settings);
             // 쪽 그림(고르면 — 기본 끔)은 지우기 전의 원고로 만든다. 그림을 못 쓰는 번역기(Google·DeepL)에는 만들지 않는다
             byte[]? pageImage = settings.TranslateSendImage && translator is LlmTranslator ? PageJpeg(img) : null;
-            var request = TranslateBlocksAsync(translator, blocks, roles, Glossary.Parse(settings.TranslateGlossary), new Size(img.Width, img.Height), pageImage, marks, requestCts.Token);
+            var request = TranslateBlocksAsync(translator, blocks, roles, Glossary.Parse(settings.TranslateGlossary), ContextBefore(_spoken, at, ContextLines), new Size(img.Width, img.Height), pageImage, marks, requestCts.Token);
             _ = request.ContinueWith(_ => requestClock.Stop(), TaskContinuationOptions.ExecuteSynchronously);
             if (OverlapsTranslation(roles))
             {
@@ -398,7 +430,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         int sfxSkipped = 0, regenBlocks = 0;
         // 원문 글자의 크기·획을 잰다 — 지우기 전의 그림에서, 대사 블록만(효과음은 제 자리에 맞춘 크기·굵게라 쓰지 않는다). 못 재면 0(식자가 쪽의 다른 블록 값을 따른다).
         // 실측 쪽마다 0.1~0.2초(서른 쪽 평균 0.10초) — 나란히 재도 0.09~0.15초라 차례로 잰다
-        var glyphs = await Task.Run(() => Enumerable.Range(0, blocks.Count).Select(i => roles[i] == BlockRole.Sfx || !WillErase(i) ? default
+        var glyphs = eraseOnly ? new GlyphStats[blocks.Count] : await Task.Run(() => Enumerable.Range(0, blocks.Count).Select(i => roles[i] == BlockRole.Sfx || !WillErase(i) ? default
             : SourceGlyph.Measure(img, textMask, new Rect(blocks[i].Box.X1, blocks[i].Box.Y1, blocks[i].Box.X2 - blocks[i].Box.X1, blocks[i].Box.Y2 - blocks[i].Box.Y1), blocks[i].Text)).ToArray(), ct);
         Lap("원문 글자 재기");   // loc:none
 
@@ -456,7 +488,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             laps.Add($"번역({blocks.Count}개·{engine}, 지우기와 나란히)={requestClock.ElapsedMilliseconds}ms");   // loc:none
             Lap("번역 기다림");   // loc:none
         }
-        foreach (var (i, rect, color, sfx) in lettered)
+        foreach (var (i, rect, color, sfx) in eraseOnly ? [] : lettered)   // 글만 다시 지울 때는 블록을 짓지 않는다 — 식자 정보는 넘긴 쪽에 있다
         {
             var (b, text) = blocks[i];
             var tr = i < translations.Count ? translations[i] : "";
@@ -482,13 +514,10 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 status?.Report(Loc.F($"고친 번역 {kept}줄은 그대로 둔다냥"));
             }
         }
-        // 앞 쪽 문맥(TranslateCarryContext): 이 쪽의 대사(원문→번역)를 다음 쪽의 LLM 번역에 참고로 넘긴다 — 최근 ContextLines줄만. 효과음은 넣지 않는다
-        if (settings.TranslateCarryContext)
-        {
-            foreach (var r in result)
-                if (!r.Sfx && r.Translation != r.SourceText) _recent.Add((r.SourceText, r.Translation));   // 못 옮겨 원문으로 둔 줄은 문맥에 넣지 않는다(LLM이 원문을 두라고 배운다 — 검수 2026-11-26)
-            if (_recent.Count > ContextLines) _recent.RemoveRange(0, _recent.Count - ContextLines);
-        }
+        // 앞 쪽 문맥(TranslateCarryContext): 이 쪽의 대사(원문→번역)를 제 차례에 적어 둔다 — 차례가 뒤인 쪽의 LLM 번역에 참고로 넘긴다(ContextBefore). 효과음은 넣지 않는다.
+        // 못 옮겨 원문으로 둔 줄은 문맥에 넣지 않는다(LLM이 원문을 두라고 배운다 — 검수 2026-11-26). 글만 다시 지운 부름은 번역한 것이 없다
+        if (settings.TranslateCarryContext && !eraseOnly)
+            _spoken[at] = [.. result.Where(r => !r.Sfx && r.Translation != r.SourceText).Select(r => (r.SourceText, r.Translation))];
 
 
         Directory.CreateDirectory(workDir);
@@ -504,11 +533,57 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         Lap("저장");   // loc:none
         if (Environment.GetEnvironmentVariable("NEKO_TIMING") is { Length: > 0 } timing)
             try { File.AppendAllText(timing, Path.GetFileName(imagePath) + ": " + string.Join(", ", laps) + Environment.NewLine); } catch { }
-        return new PageTranslation(outPath, result, regenPath, regenPath != null ? regenBlocks : 0, img.Cols, img.Rows);
+        return new PageTranslation(outPath, result, regenPath, regenPath != null ? regenBlocks : 0, img.Cols, img.Rows, unmatched);
     }
 
-    /// <summary>앞 쪽의 대사(원문→번역) — 한 작업(러너가 쪽마다 같은 EmbeddedTranslator를 쓴다) 안에서 다음 쪽의 LLM 번역에 문맥으로 넘긴다(TranslateCarryContext).</summary>
-    private readonly List<(string Source, string Translation)> _recent = new();
+    /// <summary>쪽마다의 대사(원문→번역), 쪽의 차례로 — 한 작업(러너가 쪽마다 같은 EmbeddedTranslator를 쓴다) 안에서 차례가 뒤인 쪽의 LLM 번역에 문맥으로 넘긴다(TranslateCarryContext).
+    /// 번역은 쪽 차례대로 돌지 않는다(2026-11-29~: 검열을 지운 뒤에 번역한다 — 검토를 기다린 3쪽이 20쪽 뒤에 번역되기도 한다). '마지막에 번역한 줄'을 넘기면 19·20쪽의 대사가
+    /// "앞 쪽의 문맥"으로 3쪽의 번역에 들어간다(검토 2026-11-29) — 그래서 쪽마다 적어 두고 차례가 앞인 쪽의 것만 고른다(<see cref="ContextBefore"/>).</summary>
+    private readonly SortedList<int, List<(string Source, string Translation)>> _spoken = new();
+    /// <summary>차례를 안 준 부름의 차례 — 부른 순서.</summary>
+    private int _calls;
+
+    /// <summary>차례가 <paramref name="order"/>보다 앞인 쪽들의 대사를 쪽 차례로 이어, 가까운 <paramref name="max"/>줄만. 차례가 뒤인 쪽은 먼저 번역돼 있어도 넣지 않는다(그 쪽 자신의 지난 대사도).</summary>
+    internal static (string Source, string Translation)[] ContextBefore(SortedList<int, List<(string Source, string Translation)>> pages, int order, int max)
+    {
+        var lines = new List<(string Source, string Translation)>();
+        foreach (var (at, said) in pages)
+        {
+            if (at >= order) break;
+            lines.AddRange(said);
+        }
+        return lines.Count > max ? [.. lines.GetRange(lines.Count - max, max)] : [.. lines];
+    }
+
+    /// <summary>감지한 블록(<paramref name="detected"/>, 읽힌 글 <paramref name="text"/> — 안 읽혔으면 "")이 식자 정보의 어느 블록의 원문인가 — 그 블록의 번호, 없으면 -1.
+    /// 글만 다시 지울 때 지울 블록을 고른다: ① 자리가 겹친다 — 겹친 넓이가 둘 가운데 작은 쪽의 절반 이상(검열을 다시 지운 그림에서 상자가 몇 px 달리 잡히거나 글이 달리 읽혀도 같은 글이다.
+    /// 모서리만 걸친 옆 풍선은 아니다), 그런 블록이 여럿이면 가장 잘 맞는 것. 손으로 옮긴 블록(ManualRect)의 자리는 원문의 자리가 아니라서 보지 않는다 ② 자리로 못 찾았으면, 손으로 옮긴 블록 가운데 읽은 글이 그 블록의 원문과 같은 것
+    /// (자리를 지킨 블록은 글로 맞추지 않는다 — 같은 글자의 효과음이 쪽에 둘 있을 수 있다). <paramref name="lettered"/>에는 손으로 넣은 블록(Added — 원문이 없다)을 빼고 넘긴다.</summary>
+    internal static int LetteredAs(Rect detected, string text, IReadOnlyList<TextBlockInfo> lettered)
+    {
+        string read = text.Trim();
+        int moved = -1, best = -1;
+        double bestFit = 0;
+        long area = (long)detected.Width * detected.Height;
+        for (int i = 0; i < lettered.Count; i++)
+        {
+            var l = lettered[i];
+            if (l.ManualRect)
+            {
+                if (moved < 0 && read.Length > 0 && l.ShownSource() == read) moved = i;
+                continue;
+            }
+            var at = new Rect(l.X1, l.Y1, l.X2 - l.X1, l.Y2 - l.Y1);
+            var both = at & detected;
+            if (both.Width <= 0 || both.Height <= 0) continue;
+            long shared = (long)both.Width * both.Height, its = (long)at.Width * at.Height;
+            if (2 * shared < Math.Min(its, area)) continue;
+            // 겹치는 블록이 여럿이면 가장 잘 맞는 것(IoU) — 큰 블록 안에 든 작은 블록의 글을 큰 블록의 것으로 맞추면 작은 블록이 '못 찾은 블록'으로 남는다(실제 쪽에서 헛경고가 났다)
+            double fit = (double)shared / (its + area - shared);
+            if (fit > bestFit) { bestFit = fit; best = i; }
+        }
+        return best >= 0 ? best : moved;
+    }
 
     /// <summary>번역기를 바꿔 끼우는 이음새(확인용, <see cref="Pipeline.PipelineRunner.DetectorOverride"/>와 같은 꼴) — 글자 지우기만 실제 원고로 확인할 때 가짜 번역기를 꽂는다
     /// (Google 비공식 끝점은 몇 장만 돌려도 429가 나 지우기 확인이 막혔다, 2026-11-26). null이면 설정대로 <see cref="TranslatorFactory.Create"/>.</summary>
@@ -536,7 +611,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <summary>대사와 효과음을 따로 번역한다(2026-11-26). 대사: 용어집 + 앞 쪽 문맥. 효과음: 용어집(원문이 그대로 한 항목) → 내장 사전(SfxDictionary) → 번역기에 효과음 지시문으로.
     /// 돌려주는 목록은 blocks와 같은 순서·길이. 못 옮긴 줄은 ""(호출부가 원문으로 둔다).</summary>
     private async Task<IReadOnlyList<string>> TranslateBlocksAsync(ITranslator translator, IReadOnlyList<(DetectedBlock Box, string Text)> blocks,
-        IReadOnlyList<BlockRole> roles, IReadOnlyList<(string Source, string Target)> glossary, Size page, byte[]? pageImage, string[] marks, CancellationToken ct)
+        IReadOnlyList<BlockRole> roles, IReadOnlyList<(string Source, string Target)> glossary, (string Source, string Translation)[] recent, Size page, byte[]? pageImage, string[] marks, CancellationToken ct)
     {
         var result = new string[blocks.Count];
         var dialogue = new List<int>();
@@ -551,7 +626,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         if (dialogue.Count > 0)
         {
             var boxes = dialogue.Select(i => new Rect(blocks[i].Box.X1, blocks[i].Box.Y1, blocks[i].Box.X2 - blocks[i].Box.X1, blocks[i].Box.Y2 - blocks[i].Box.Y1)).ToList();
-            var opts = DialogueOptions(settings, glossary, _recent.ToArray(), boxes, page, pageImage);
+            var opts = DialogueOptions(settings, glossary, recent, boxes, page, pageImage);
             var dialogueMarks = new string[dialogue.Count];
             var tr = await TranslateInReadingOrderAsync(translator, dialogue.Select(i => blocks[i].Text).ToList(), boxes, opts, settings.TranslateSource, settings.TranslateTarget, ct, marks: dialogueMarks);
             for (int k = 0; k < dialogue.Count; k++) { result[dialogue[k]] = tr[k]; marks[dialogue[k]] = dialogueMarks[k]; }
