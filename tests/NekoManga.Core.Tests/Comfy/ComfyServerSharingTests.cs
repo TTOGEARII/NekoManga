@@ -9,7 +9,8 @@ using static NekoManga.Core.Tests.PipelineTestHelpers;
 namespace NekoManga.Core.Tests;
 
 /// <summary>ComfyUI 서버 공유 — 이 앱 안의 사용자(본 작업 러너·결과 창 러너·표지 색 뽑기·엔진 켜기)가 서버 하나를 같이 쓰고,
-/// KeepComfyWarm=false면 이 앱이 띄운 서버를 마지막 사용자가 놓을 때만(놓지 못한 채 앱이 끝나면 그때) 끈다.
+/// KeepComfyWarm=false면 이 앱이 띄운 서버를 마지막 사용자가 놓을 때 끈다. 켜 두는 서버에는 마지막 작업이 놓을 때 모델을 내리라고 한다.
+/// 앱이 끝나면 NekoManga가 띄운 서버를 끈다(이 프로세스가 띄운 것 + 먼저 끝난 NekoManga가 남긴 것) — 다른 NekoManga가 떠 있으면 그대로 둔다.
 /// 다른 NekoManga 프로세스가 띄워 깨어나는 중인 서버는 하나 더 띄우지 않고 기다린다(끄지는 않는다). 엔진 끄기는 쓰는 작업이 있는지 알 수 있고, 끈 뒤 장부가 맞는다.
 /// 실제 ComfyUI는 띄우지 않는다 — 프로세스·HTTP 대신 가짜 엔진을 넣은 장부(ComfyServer.Ledger)로 규칙만 본다.</summary>
 public class ComfyServerSharingTests
@@ -475,16 +476,17 @@ public class ComfyServerSharingTests
     // ── 앱이 끝날 때 ──
 
     [Fact]
-    public async Task AppExit_StopsOurServerAJobStillHolds_ButLeavesPinnedAndOutsideServers()
+    public async Task AppExit_StopsEveryServerThisAppStarted_KeptWarmPinnedOrStillInUse_ButLeavesOutsideServers()
     {
-        // 작업 중에(또는 닫은 결과 창의 작업이 끝나기 전에) 앱을 닫으면 그 작업이 사용을 놓지 못한 채 프로세스가 끝난다 — KeepComfyWarm=false인데 이 앱이 띄운 서버가 남았다.
-        // 앱이 끝날 때 이 앱이 띄웠고 고정하지 않은 서버만 끈다: '엔진 켜기'로 켠 서버와 사용자가 따로 띄운 서버는 그대로
+        // 앱을 닫은 뒤에 엔진이 남아 메모리를 쥐고 있으면 안 된다(2026-11-28 — 이틀 전에 띄운 python이 전용 4.1GB를 쥔 채 떠 있었다).
+        // 전에는 KeepComfyWarm(기본 켬)이면 아무것도 끄지 않았고, '엔진 켜기'·미리 켜기(기본 켬)로 고정한 서버는 어느 때도 끄지 않았다.
+        // 이제 이 앱이 띄운 서버는 다 끈다 — 쓰던 작업이 아직 놓지 않았어도. 사용자가 따로 띄운 서버만 그대로
         using var t = new TempDir();
         var engine = new FakeEngine();
-        var jobSettings = Settings(t, keepWarm: false);
-        var pinnedSettings = Settings(t, keepWarm: false);
+        var jobSettings = Settings(t, keepWarm: true);
+        var pinnedSettings = Settings(t, keepWarm: true);
         pinnedSettings.ComfyPort = jobSettings.ComfyPort + 1;
-        var outsideSettings = Settings(t, keepWarm: false);
+        var outsideSettings = Settings(t, keepWarm: true);
         outsideSettings.ComfyPort = jobSettings.ComfyPort + 2;
         var job = new ComfyServer(jobSettings, engine.Ledger);
         await job.EnsureRunningAsync();   // 아직 쓰는 중 — 놓기 전에 앱이 끝난다
@@ -495,61 +497,377 @@ public class ComfyServerSharingTests
         Assert.Equal(2, engine.Procs.Count);
         var (jobProc, pinnedProc) = (engine.Procs[0], engine.Procs[1]);
 
-        engine.Ledger.AppExiting(keepWarm: false);
+        engine.Ledger.AppExiting(othersRunning: false);
 
         Assert.Equal(1, jobProc.Kills);
-        Assert.False(pinnedProc.Killed);
+        Assert.Equal(1, pinnedProc.Kills);
         Assert.True(await outsideUser.IsAliveAsync());
-        job.Release();   // 늦게 돈 정리가 있어도 다시 끄지 않는다
+        job.Release();   // 늦게 돈 정리가 있어도 다시 끄지 않고, 꺼진 서버에 모델을 내리라고 하지도 않는다
         Assert.Equal(1, jobProc.Kills);
+        Assert.Empty(engine.Unloads);
     }
 
     [Fact]
-    public async Task AppExit_KeepComfyWarm_StopsNothing()
+    public void AppExit_WhileEngineStartIsStillWakingTheServer_StopsItToo()
     {
-        // KeepComfyWarm=true면 앱이 끝나도 끄지 않는다 — 다음 실행이 그 서버를 그대로 쓴다
-        using var t = new TempDir();
-        var s = Settings(t, keepWarm: true);
-        var engine = new FakeEngine();
-        var job = new ComfyServer(s, engine.Ledger);
-        await job.EnsureRunningAsync();
-
-        engine.Ledger.AppExiting(keepWarm: true);
-
-        Assert.False(Assert.Single(engine.Procs).Killed);
-    }
-
-    [Fact]
-    public async Task AppExit_WhileEngineStartIsStillWakingTheServer_LeavesIt()
-    {
-        // '엔진 켜기'·미리 켜기가 서버를 깨우는 중에 앱을 닫아도 그 서버는 끄지 않는다 — 다 깨어난 뒤에 닫은 것과 같게(명시적으로 켜라고 한 서버)
-        using var t = new TempDir();
-        var s = Settings(t, keepWarm: false);
+        // 미리 켜기가 서버를 깨우는 1~2분 사이에 앱을 닫았다 — 깨어나는 중인 서버도 끈다. 전에는 '켜라고 한 서버'라 남겼다: 앱을 켰다 바로 닫아도 엔진이 남았다.
+        // 장부로 바로 본다('엔진 켜기'가 쥐고 깨우는 중인 상태) — 진짜 기동 고리를 돌리면 죽은 서버를 보고 진짜 comfy.log를 읽으러 간다
         var engine = new FakeEngine { RespondsAfterLaunch = false };
-        using var stop = new CancellationTokenSource();
-        var start = EngineManager.StartAsync(new ComfyServer(s, engine.Ledger), null, stop.Token);
-        var waking = Assert.Single(engine.Procs);
+        var starter = new object();
+        var waking = new FakeProcess(engine, 8188);
+        engine.Ledger.Pin(starter);
+        engine.Ledger.Hold(starter, 8188, keepWarm: true);
+        engine.Ledger.Started(8188, waking);
 
-        engine.Ledger.AppExiting(keepWarm: false);
+        engine.Ledger.AppExiting(othersRunning: false);
 
-        Assert.False(waking.Killed);
-        stop.Cancel();   // 시험 정리 — 그만둬도 고정은 남는다
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start.WaitAsync(Limit));
-        Assert.False(waking.Killed);
+        Assert.Equal(1, waking.Kills);
+        engine.Ledger.Release(starter, keepWarm: true);   // 기다리기를 그만둔 '엔진 켜기'가 늦게 놓아도 그대로
+        Assert.Equal(1, waking.Kills);
+        Assert.False(engine.Ledger.IsOurs(8188));
     }
 
     [Fact]
     public void AppExit_ThenAServerIsLaunchedAnyway_ItIsStoppedRightAway()
     {
-        // 앱이 끝나며 서버를 끈 바로 그때 다른 스레드의 작업이 서버를 띄웠다(종료와 엇갈린 기동) — 앱이 끝나면 끌 사람이 없으니 적히는 대로 끈다
+        // 앱이 끝나며 서버를 끈 바로 그때 다른 스레드의 작업·미리 켜기가 서버를 띄웠다(종료와 엇갈린 기동) — 앱이 끝나면 끌 사람이 없으니 적히는 대로 끈다. 미리 켜기가 띄운 것이어도
         var engine = new FakeEngine();
-        engine.Ledger.AppExiting(keepWarm: false);
+        engine.Ledger.AppExiting(othersRunning: false);
 
+        var starter = new object();
+        engine.Ledger.Pin(starter);
+        engine.Ledger.Hold(starter, 8188, keepWarm: true);
         var late = new FakeProcess(engine, 8188);
         engine.Ledger.Started(8188, late);
 
         Assert.True(late.Killed);
         Assert.False(engine.Ledger.IsOurs(8188));
+    }
+
+    [Fact]
+    public async Task AppExit_ThenAJobAsksForTheServer_NothingIsLaunched()
+    {
+        // 앱이 끝난 뒤에는 띄우지 않는다 — '띄우고 나서 끈다'(위)는 띄운 스레드가 살아서 장부에 적어야 한다: 프로세스가 그사이 끝나면 방금 띄운 엔진이 남는다
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine();
+        engine.Ledger.AppExiting(othersRunning: false);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new ComfyServer(s, engine.Ledger).EnsureRunningAsync());
+
+        Assert.Empty(engine.Launches);
+        Assert.Empty(engine.Procs);
+    }
+
+    [Fact]
+    public async Task AppExit_ArrivingWhileAServerIsBeingLaunched_StopsThatServer_EvenIfTheLaunchingThreadNeverComesBack()
+    {
+        // 미리 켜기가 서버를 띄우는 바로 그때 앱이 끝난다. 전에는 띄운 것을 장부에 적는 일(Started)이 띄운 스레드에 남아 있었다 — 끝내기가 먼저 지나가면('끌 것이 없다')
+        // 그 스레드가 적기 전에 프로세스가 끝나 방금 띄운 엔진이 남았다(기동 기록을 쓰기도 전이면 다음 실행도 못 찾는다 — 검토 2026-11-29).
+        // 띄우기와 적기를 끝내기와 같은 잠금에서 한다: 끝내기는 띄우기가 끝나기를 기다렸다가 그 서버를 끈다
+        using var launching = new ManualResetEventSlim();
+        using var letGo = new ManualResetEventSlim();
+        var engine = new FakeEngine { OnLaunch = () => { launching.Set(); letGo.Wait(Limit); } };
+        var launch = Task.Run(() => engine.Ledger.ClaimAsync(8188, new ProcessStartInfo { Arguments = "--port 8188" }, CancellationToken.None));
+        Assert.True(launching.Wait(Limit), "띄우기가 시작되지 않는다");
+
+        var exit = Task.Run(() => engine.Ledger.AppExiting(othersRunning: false));
+        await Task.WhenAny(exit, Task.Delay(300));   // 끝내기가 띄우기를 기다리지 않는 구현이면 여기서 이미 '끌 것이 없다'로 끝난다
+        letGo.Set();
+        await launch.WaitAsync(Limit);
+        await exit.WaitAsync(Limit);
+
+        // 띄운 스레드는 여기서 끝난 것으로 친다(Started를 부르지 않는다)
+        Assert.True(Assert.Single(engine.Procs).Killed);
+        Assert.False(engine.Ledger.IsOurs(8188));
+    }
+
+    [Fact]
+    public async Task AppExit_WhileAnotherNekoMangaIsRunning_StopsNothing()
+    {
+        // 창을 둘 띄워 쓰는 일이 잦다 — 서버를 띄운 창을 먼저 닫아도 다른 창이 그 서버로 작업 중일 수 있다(프로세스 사이에서는 누가 쓰는지 세지 않는다).
+        // 다른 NekoManga가 떠 있으면 아무것도 끄지 않는다: 작업이 쥔 서버도(KeepComfyWarm=false여도), 고정한 서버도. 마지막에 끝나는 쪽이 끈다(아래 시험)
+        using var t = new TempDir();
+        var engine = new FakeEngine();
+        var jobSettings = Settings(t, keepWarm: false);
+        var pinnedSettings = Settings(t, keepWarm: false);
+        pinnedSettings.ComfyPort = jobSettings.ComfyPort + 1;
+        var job = new ComfyServer(jobSettings, engine.Ledger);
+        await job.EnsureRunningAsync();
+        await EngineManager.StartAsync(new ComfyServer(pinnedSettings, engine.Ledger), null, CancellationToken.None);
+
+        engine.Ledger.AppExiting(othersRunning: true);
+
+        Assert.All(engine.Procs, p => Assert.False(p.Killed));
+        // 그 뒤에 적히는 서버(종료와 엇갈린 기동)도 그대로 — 끄기로 한 적이 없다
+        var late = new FakeProcess(engine, jobSettings.ComfyPort + 2);
+        engine.Ledger.Started(jobSettings.ComfyPort + 2, late);
+        Assert.False(late.Killed);
+    }
+
+    [Fact]
+    public async Task AppExit_StopsTheServerAnEarlierNekoMangaLeft()
+    {
+        // 먼저 끝난 NekoManga가 띄워 남긴 서버(강제 종료된 앱·옛 버전이 남긴 것, 창 둘 가운데 먼저 닫힌 쪽이 띄운 것) — 이 프로세스가 띄우지 않아 장부에는 없고 기동 기록으로만 알아본다.
+        // 끝날 때 그것도 끈다: NekoManga가 하나도 안 떠 있으면 NekoManga가 띄운 엔진도 없어야 한다. 안 그러면 한번 남은 엔진은 PC를 다시 켤 때까지 남는다
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine(crossProcess: true);
+        await using (var earlier = new ComfyServer(s, engine.OtherProcess())) await earlier.EnsureRunningAsync();   // 그 프로세스는 서버를 남기고 끝났다
+        var left = Assert.Single(engine.Procs);
+        await EngineManager.StartAsync(new ComfyServer(s, engine.Ledger), null, CancellationToken.None);          // 이 앱의 미리 켜기 — 떠 있는 서버를 그대로 쓴다(띄우지 않는다)
+        Assert.Single(engine.Procs);
+        Assert.False(new ComfyServer(s, engine.Ledger).WeStartedIt);
+
+        engine.Ledger.AppExiting(othersRunning: false);
+
+        Assert.Equal(1, left.Kills);
+    }
+
+    [Fact]
+    public async Task AppExit_StopsTheServerAnEarlierNekoMangaLeft_EvenIfThisAppNeverUsedIt()
+    {
+        // 엔진을 건드린 적 없는 실행(미리 켜기를 끄고 번역만 한 앱)이 마지막으로 끝나도 남은 서버를 끈다 — 창 둘 가운데 서버를 띄운 쪽이 먼저 닫히면
+        // 끄기는 남은 쪽의 몫인데(위), 남은 쪽이 그 서버를 안 썼다고 두면 아무도 끄지 않는다
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine(crossProcess: true);
+        await using (var earlier = new ComfyServer(s, engine.OtherProcess())) await earlier.EnsureRunningAsync();
+        var left = Assert.Single(engine.Procs);
+
+        engine.Ledger.AppExiting(othersRunning: false);
+
+        Assert.Equal(1, left.Kills);
+    }
+
+    [Fact]
+    public async Task AppExit_ServerAnotherNekoMangaStarted_IsLeftToTheOneStillRunning()
+    {
+        // 창 둘: 서버를 띄운 창이 아직 떠 있는데 합류한 창이 먼저 닫힌다 — 끄지 않는다(그 창이 쓰는 중일 수 있다)
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine(crossProcess: true);
+        var other = new ComfyServer(s, engine.OtherProcess());
+        await other.EnsureRunningAsync();
+        var theirs = Assert.Single(engine.Procs);
+        await EngineManager.StartAsync(new ComfyServer(s, engine.Ledger), null, CancellationToken.None);
+
+        engine.Ledger.AppExiting(othersRunning: true);
+
+        Assert.False(theirs.Killed);
+        other.Release();
+    }
+
+    // ── 작업이 끝나면 엔진이 올려 둔 모델을 내린다 ──
+
+    [Fact]
+    public async Task LastJobLetsGo_ServerKeptRunning_IsAskedToUnloadItsModels()
+    {
+        // 서버를 켜 둔 채 작업이 끝나면 엔진은 올려 둔 모델(체크포인트·ControlNet — RAM·VRAM 수 GB)을 그대로 쥐고 있었다.
+        // 마지막 작업이 놓을 때 내리라고 한다(진짜는 ComfyClient.UnloadModelsAsync — POST /free). 다른 작업이 아직 쓰면 그 작업이 놓을 때
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine();
+        var main = new ComfyServer(s, engine.Ledger);
+        var window = new ComfyServer(s, engine.Ledger);
+        await main.EnsureRunningAsync();
+        await window.EnsureRunningAsync();
+
+        main.Release();
+        Assert.Empty(engine.Unloads);   // 결과 창이 아직 쓴다
+
+        window.Release();
+        Assert.Equal(new[] { s.ComfyPort }, engine.Unloads);
+        window.Release();               // 두 번 놓아도 한 번만
+        Assert.Single(engine.Unloads);
+        Assert.False(Assert.Single(engine.Procs).Killed);
+    }
+
+    [Fact]
+    public async Task LastJobLetsGo_OfAServerWeDidNotStart_AlsoAsksItToUnload()
+    {
+        // 사용자가 따로 띄운 ComfyUI여도 이 앱의 작업이 올린 모델은 내리게 한다(끄지는 않는다)
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: false);
+        var engine = new FakeEngine();
+        engine.ExternalServerOn(s.ComfyPort);
+
+        await using (var job = new ComfyServer(s, engine.Ledger)) await job.EnsureRunningAsync();
+
+        Assert.Equal(new[] { s.ComfyPort }, engine.Unloads);
+        Assert.Empty(engine.Procs);
+    }
+
+    [Fact]
+    public async Task LastJobLetsGo_AndTheServerIsStopped_NothingIsAskedOfIt()
+    {
+        // KeepComfyWarm=false: 마지막 작업이 놓으면 서버를 끈다 — 내리라고 할 것이 없다
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: false);
+        var engine = new FakeEngine();
+
+        await using (var job = new ComfyServer(s, engine.Ledger)) await job.EnsureRunningAsync();
+
+        Assert.True(Assert.Single(engine.Procs).Killed);
+        Assert.Empty(engine.Unloads);
+    }
+
+    [Fact]
+    public async Task EngineStart_LettingGo_DoesNotAskToUnload_ButAJobOnThatServerDoes()
+    {
+        // '엔진 켜기'·미리 켜기는 깨우기만 한다 — 놓을 때 내리라고 하지 않는다(올린 것이 없다: 사용자가 그 ComfyUI에 직접 올려 둔 모델을 앱을 켤 때마다 내리지 않게).
+        // 그렇게 켜 둔 서버를 쓴 작업이 끝나면 내리게 한다
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: false);
+        var engine = new FakeEngine();
+        await EngineManager.StartAsync(new ComfyServer(s, engine.Ledger), null, CancellationToken.None);
+        Assert.Empty(engine.Unloads);
+
+        await using (var job = new ComfyServer(s, engine.Ledger)) await job.EnsureRunningAsync();
+
+        Assert.Equal(new[] { s.ComfyPort }, engine.Unloads);
+        Assert.False(Assert.Single(engine.Procs).Killed);
+    }
+
+    [Fact]
+    public async Task UnloadRequest_IsCalledOff_OnceAJobHoldsTheServerAgain()
+    {
+        // 내리라는 요청은 엔진의 줄이 빌 때까지 조금 기다렸다 간다 — 그사이 다음 작업이 서버를 쥐었으면 그만둔다(쓰기 시작한 모델을 내리면 다시 읽는다). 그 작업이 놓으면 다시 요청한다
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine();
+        await using (var job = new ComfyServer(s, engine.Ledger)) await job.EnsureRunningAsync();
+        var stillIdle = Assert.Single(engine.UnloadRequests).StillIdle;
+        Assert.True(stillIdle());
+
+        var next = new ComfyServer(s, engine.Ledger);
+        await next.EnsureRunningAsync();
+        Assert.False(stillIdle());
+
+        next.Release();
+        // 그 작업이 놓았어도 앞선 요청은 그만둔 채다 — 되살아나면 방금 끝난 작업의 유예를 건너뛰고 내린다(바로 이어지는 다음 작업이 모델을 다시 읽는다). 새 요청이 제 유예를 센다
+        Assert.False(stillIdle());
+        Assert.Equal(2, engine.UnloadRequests.Count);
+        Assert.True(engine.UnloadRequests[1].StillIdle());
+    }
+
+    [Fact]
+    public async Task UnloadRequest_IsCalledOff_WhenTheAppExits()
+    {
+        // 유예를 세는 사이 앱이 끝난다 — 끈 서버에는 보낼 곳이 없고, 끝나는 프로세스가 남의 서버에 뒤늦게 요청을 보내지도 않는다
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine();
+        engine.ExternalServerOn(s.ComfyPort);
+        await using (var job = new ComfyServer(s, engine.Ledger)) await job.EnsureRunningAsync();
+        var stillIdle = Assert.Single(engine.UnloadRequests).StillIdle;
+        Assert.True(stillIdle());
+
+        engine.Ledger.AppExiting(othersRunning: false);
+
+        Assert.False(stillIdle());
+    }
+
+    [Fact]
+    public async Task RunEnds_ServerKeptRunning_IsAskedToUnloadItsModels()
+    {
+        // 러너의 작업이 끝나면(RunAsync의 finally가 놓는다) 켜 둔 서버에 모델을 내리라고 한다 — 기본 설정(KeepComfyWarm)의 본 작업
+        using var t = new TempDir();
+        var s = ColorRunSettings(t);
+        s.KeepComfyWarm = true;
+        var engine = new FakeEngine();
+        using var runner = new PipelineRunner(s, new ComfyServer(s, engine.Ledger));
+
+        await runner.RunAsync([MissingPage(t)], new ProgressLog(), CancellationToken.None);
+
+        Assert.Equal(new[] { s.ComfyPort }, engine.Unloads);
+        Assert.False(Assert.Single(engine.Procs).Killed);
+    }
+
+    // ── 쥔 채로 쉬는 서버 ──
+
+    [Fact]
+    public async Task HoldingTheServer_IsWatchedForQuiet_UntilItIsLetGo()
+    {
+        // 쥔 동안에는 '놓고 30초 뒤'가 오지 않는다 — 결과 창은 ComfyUI 작업을 한 번 돌리면 닫힐 때까지 쥐고 있어, 창을 열어 둔 채 쉬면 모델이 그대로 남았다.
+        // 쥘 때 지켜보기를 건다(진짜는 ComfyClient.UnloadWhenQuietAsync — 이 앱이 엔진에 일을 시키지 않은 지 5분이면 POST /free). 놓으면 지켜보기도 끝난다
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine();
+        var window = new ComfyServer(s, engine.Ledger);
+
+        await window.EnsureRunningAsync();
+        var watch = Assert.Single(engine.QuietWatches);
+        Assert.Equal(s.ComfyPort, watch.Port);
+        Assert.True(watch.Held());
+
+        await window.EnsureRunningAsync();   // 다음 수동 작업 — 이미 쥐고 있다
+        Assert.Single(engine.QuietWatches);
+
+        window.Release();
+        Assert.False(watch.Held());
+    }
+
+    [Fact]
+    public async Task MainRunLetsGo_WhileTheResultWindowStillHolds_TheServerIsStillWatched()
+    {
+        // 본 작업이 놓아도 결과 창이 쥐고 있으면 내리라는 요청(놓을 때의 것)이 나가지 않는다 — 지켜보기가 이어져야 본 작업이 올린 모델이 창을 닫을 때까지 남지 않는다.
+        // 지켜보기는 하나만 살아 있다: 새로 쥘 때마다 새로 걸고 앞의 것은 그만둔다(둘이 살면 /free를 두 번 보낸다)
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine();
+        var window = new ComfyServer(s, engine.Ledger);
+        var job = new ComfyServer(s, engine.Ledger);
+
+        await window.EnsureRunningAsync();
+        await job.EnsureRunningAsync();
+        Assert.Equal(2, engine.QuietWatches.Count);
+        Assert.False(engine.QuietWatches[0].Held());
+        Assert.True(engine.QuietWatches[1].Held());
+
+        job.Release();
+        Assert.Empty(engine.Unloads);                  // 창이 아직 쥐고 있다
+        Assert.True(engine.QuietWatches[1].Held());    // 그래서 지켜보기가 이어진다
+
+        window.Release();
+        Assert.False(engine.QuietWatches[1].Held());
+        Assert.Single(engine.Unloads);                 // 이제는 놓은 쪽의 길이 맡는다
+    }
+
+    [Fact]
+    public async Task QuietWatch_OfAnEarlierHold_StaysEnded_WhenTheServerIsHeldAgain()
+    {
+        // 놓았다 다시 쥐면 새 지켜보기가 제 때부터 센다 — 앞의 것이 되살아나면 둘이 같이 본다
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine();
+        var job = new ComfyServer(s, engine.Ledger);
+        await job.EnsureRunningAsync();
+        job.Release();
+
+        await job.EnsureRunningAsync();   // 다음 작업
+
+        Assert.Equal(2, engine.QuietWatches.Count);
+        Assert.False(engine.QuietWatches[0].Held());
+        Assert.True(engine.QuietWatches[1].Held());
+    }
+
+    [Fact]
+    public async Task QuietWatch_Ends_WhenTheAppExits()
+    {
+        // 끝나는 프로세스가 엔진에 뒤늦게 요청을 보내지 않는다(이 앱이 띄운 서버는 꺼지고, 사용자가 따로 띄운 서버만 남는다)
+        using var t = new TempDir();
+        var s = Settings(t, keepWarm: true);
+        var engine = new FakeEngine();
+        engine.ExternalServerOn(s.ComfyPort);
+        var window = new ComfyServer(s, engine.Ledger);
+        await window.EnsureRunningAsync();
+        var watch = Assert.Single(engine.QuietWatches);
+        Assert.True(watch.Held());
+
+        engine.Ledger.AppExiting(othersRunning: false);
+
+        Assert.False(watch.Held());
     }
 
     // ── 다른 NekoManga 프로세스가 깨우는 중인 서버 ──
@@ -890,6 +1208,98 @@ public class ComfyServerSharingTests
         }
     }
 
+    [Fact]
+    public async Task StartRecordFile_StopLive_StopsTheRecordedServer_AndTheProcessUnderIt()
+    {
+        // 앱이 끝날 때 먼저 끝난 NekoManga가 남긴 서버를 기록으로 찾아 끈다 — 적힌 것은 cmd의 pid이고 메모리를 쥔 것은 그 아래의 python이다: 아래까지 끈다.
+        // 진짜 서버와 같은 짜임으로 본다: cmd가 아래 프로세스를 띄워 기다리고 출력을 파일로 돌린다(그 파일은 아래 프로세스까지 죽어야 혼자 열린다)
+        using var t = new TempDir();
+        var path = t.At("state", "comfy.start");
+        var log = t.At("comfy.log");
+        using var cmd = IdleCmdWithChild(log);
+        try
+        {
+            await new ComfyServer.StartFile(path).ClaimAsync(8188, () => new ComfyServer.CmdProcess(cmd), CancellationToken.None);   // 먼저 끝난 프로세스가 띄워 적었다
+            await WaitUntil(() => WrittenTo(log));   // 아래 프로세스가 떠서 제 글을 적었다 — 뜨기 전에 끄면 cmd만 죽여도 통과한다
+            Assert.False(OpensAlone(log));
+
+            new ComfyServer.StartFile(path).StopLive();   // 다른 프로세스 — 같은 파일만 같이 본다
+
+            await WaitUntil(() => cmd.HasExited && OpensAlone(log));
+        }
+        finally
+        {
+            try { cmd.StandardInput.Close(); }   // 아래 cmd가 남았으면(끄지 못했다) 입력이 끝나 스스로 끝난다
+            catch { }
+            try { if (!cmd.HasExited) cmd.Kill(entireProcessTree: true); }
+            catch { }
+        }
+    }
+
+    [Theory]
+    [InlineData("")]                        // 빈 파일
+    [InlineData("깨진 기록")]
+    [InlineData("8188 2147483647 1")]       // 없는 pid — 띄운 서버가 죽었다(PC를 다시 켰다)
+    [InlineData("8188 {pid} 1")]            // 살아 있는 pid지만 시작 시각이 다르다 — 그 pid를 물려받은 다른 프로그램이다. 끄면 남의 프로그램이 죽는다
+    public async Task StartRecordFile_StopLive_StaleOrBrokenRecord_StopsNothing(string record)
+    {
+        using var t = new TempDir();
+        var path = t.At("comfy.start");
+        var bystander = IdleCmd();
+        try
+        {
+            File.WriteAllText(path, record.Replace("{pid}", bystander.Id.ToString()));
+
+            new ComfyServer.StartFile(path).StopLive();
+
+            await Task.Delay(200);
+            Assert.False(bystander.HasExited);
+        }
+        finally
+        {
+            try { bystander.Kill(); }
+            catch { }
+        }
+    }
+
+    [Fact]
+    public async Task StartRecordFile_StopLive_WhileAnotherProcessHoldsTheRecord_GivesUpSoon()
+    {
+        // 다른 프로세스가 기록을 쥔 채 안 놓는다(띄우는 몇 ms를 넘겨 — 멈춘 프로세스·백신) — 끝나는 길을 붙잡지 않는다: 0.5초쯤 다시 열어 보고 그만둔다(그 서버는 다음에 끝나는 NekoManga가 끈다)
+        using var t = new TempDir();
+        var path = t.At("comfy.start");
+        ComfyServer.CmdProcess? cmd = null;
+        try
+        {
+            await new ComfyServer.StartFile(path).ClaimAsync(8188, () => cmd = IdleCmd(), CancellationToken.None);
+            Assert.NotNull(cmd);
+            var sw = Stopwatch.StartNew();
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                new ComfyServer.StartFile(path).StopLive();
+
+            Assert.InRange(sw.ElapsedMilliseconds, 300, 3000);
+            await Task.Delay(200);
+            Assert.False(cmd.HasExited);
+        }
+        finally
+        {
+            try { if (cmd is { HasExited: false }) cmd.Kill(); }
+            catch { }
+        }
+    }
+
+    [Fact]
+    public void StartRecordFile_StopLive_NoRecordYet_DoesNothing()
+    {
+        // 엔진을 한 번도 띄운 적 없는 PC — 기록 파일도 폴더도 없다. 끝나는 길에 만들지도 않는다
+        using var t = new TempDir();
+        var path = t.At("없는 폴더", "comfy.start");
+
+        new ComfyServer.StartFile(path).StopLive();
+
+        Assert.False(Directory.Exists(Path.GetDirectoryName(path)));
+    }
+
     // ── 엔진 끄기: 쓰는 작업이 있는가, 끈 뒤의 장부 ──
 
     [Fact]
@@ -1090,6 +1500,39 @@ public class ComfyServerSharingTests
         RedirectStandardError = true,
     })!);
 
+    /// <summary>진짜 서버와 같은 짜임의 가만히 있는 프로세스 — cmd가 아래에 프로세스 하나(진짜에서는 python)를 띄워 기다리고, 출력은 파일로 돌린다(진짜의 comfy.log).
+    /// 아래 프로세스가 살아 있는 동안은 그 파일을 혼자 열 수 없다. 다 쓰면 입력을 닫는다(아래 cmd가 끝난다).</summary>
+    private static Process IdleCmdWithChild(string outputFile) => Process.Start(new ProcessStartInfo
+    {
+        FileName = "cmd.exe",
+        Arguments = $"/c \"cmd.exe /k echo up > \"{outputFile}\" 2>&1\"",
+        UseShellExecute = false,
+        CreateNoWindow = true,
+        RedirectStandardInput = true,
+    })!;
+
+    /// <summary>파일에 적힌 것이 있는가 — 다른 프로세스가 쓰려고 쥐고 있어도 본다.</summary>
+    private static bool WrittenTo(string file)
+    {
+        try
+        {
+            using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return f.Length > 0;
+        }
+        catch (IOException) { return false; }
+    }
+
+    /// <summary>아무도 쥐고 있지 않은 파일인가 — 혼자(FileShare.None) 열어 본다.</summary>
+    private static bool OpensAlone(string file)
+    {
+        try
+        {
+            using var f = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch (IOException) { return false; }
+    }
+
     /// <summary>임시 폴더에 가짜 ComfyUI 설치(빈 python.exe·main.py)를 둔 설정 — EnsureRunningAsync는 띄우기 전에 두 파일이 있는지 본다.</summary>
     private static AppSettings Settings(TempDir t, bool keepWarm)
     {
@@ -1148,6 +1591,8 @@ public class ComfyServerSharingTests
         private readonly List<ProcessStartInfo> _launches = [];
         private readonly TimeSpan? _startLimit;
         private readonly FakeBoard? _board;
+        private readonly List<(int Port, Func<bool> StillIdle)> _unloads = [];
+        private readonly List<(int Port, Func<bool> Held)> _watches = [];
         private int _checks;
 
         public FakeEngine(TimeSpan? startLimit = null, bool crossProcess = false)
@@ -1161,11 +1606,18 @@ public class ComfyServerSharingTests
         /// <summary>같은 PC의 다른 NekoManga 프로세스의 장부 — 누가 서버를 쓰는지·띄웠는지는 서로 모르고, 서버와 기동 기록만 같이 본다.</summary>
         public ComfyServer.Ledger OtherProcess() => NewLedger();
         private ComfyServer.Ledger NewLedger() =>
-            new(IsAliveAsync, Launch, poll: TimeSpan.FromMilliseconds(5), startLimit: _startLimit, board: _board);
+            new(IsAliveAsync, Launch, poll: TimeSpan.FromMilliseconds(5), startLimit: _startLimit, board: _board,
+                unload: (port, stillIdle) => { lock (_gate) _unloads.Add((port, stillIdle)); },
+                quiet: (port, held) => { lock (_gate) _watches.Add((port, held)); });
         public bool RespondsAfterLaunch { get; init; } = true;
         public Action? OnLaunch { get; init; }
         public IReadOnlyList<FakeProcess> Procs { get { lock (_gate) return _procs.ToList(); } }
         public IReadOnlyList<ProcessStartInfo> Launches { get { lock (_gate) return _launches.ToList(); } }
+        /// <summary>모델을 내리라는 요청(포트, 아직 아무도 그 서버를 안 쓰는가) — 진짜는 ComfyClient.UnloadModelsAsync가 줄이 빌 때를 기다려 /free를 보낸다.</summary>
+        public IReadOnlyList<(int Port, Func<bool> StillIdle)> UnloadRequests { get { lock (_gate) return _unloads.ToList(); } }
+        public int[] Unloads => [.. UnloadRequests.Select(u => u.Port)];
+        /// <summary>쥔 채로 쉬는지 지켜보기(포트, 아직 쥐고 있는가 — 그 뒤로 새로 쥔 쪽이 없고) — 진짜는 ComfyClient.UnloadWhenQuietAsync가 쉰 지 5분이면 /free를 보낸다.</summary>
+        public IReadOnlyList<(int Port, Func<bool> Held)> QuietWatches { get { lock (_gate) return _watches.ToList(); } }
         /// <summary>서버가 살아 있는지 물어본 횟수 — 다른 스레드의 기동이 어디까지 왔는지 볼 때 쓴다.</summary>
         public int AliveChecks { get { lock (_gate) return _checks; } }
 
@@ -1228,7 +1680,7 @@ public class ComfyServerSharingTests
     }
 
     /// <summary>프로세스 사이의 기동 기록 가짜 — 진짜(ComfyServer.StartFile)와 같은 규칙: 적힌 서버가 살아 있으면 띄우지 않고 그것을, 아니면 띄워 적는다. 한 번에 한 프로세스만.
-    /// 남이 띄운 서버도 가짜 프로세스를 그대로 돌려준다 — 기다리던 쪽이 실수로 끄면 Kills로 드러난다.</summary>
+    /// 남이 띄운 서버도 가짜 프로세스를 그대로 돌려준다 — 기다리던 쪽이 실수로 끄면 Kills로 드러난다. 앱이 끝날 때는 적힌 서버가 살아 있으면 끈다(StopLive).</summary>
     private sealed class FakeBoard : ComfyServer.IStartBoard
     {
         private readonly object _gate = new();
@@ -1243,6 +1695,12 @@ public class ComfyServerSharingTests
                 _record = (port, p);
                 return Task.FromResult(new ComfyServer.Claimed(port, p, true));
             }
+        }
+
+        public void StopLive()
+        {
+            lock (_gate)
+                if (_record is { } r && !r.Proc.HasExited) r.Proc.Kill();
         }
     }
 

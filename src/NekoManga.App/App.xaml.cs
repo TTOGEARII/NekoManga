@@ -79,7 +79,14 @@ public partial class App : Application
             if (!Windows.OfType<Window>().Any(w => w.IsVisible)) Shutdown(1);
         };
         TaskScheduler.UnobservedTaskException += (_, e) => { LogCrash("백그라운드 작업", e.Exception); e.SetObserved(); };   // loc:none
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCrash("치명적", e.ExceptionObject as Exception);   // loc:none
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            LogCrash("치명적", e.ExceptionObject as Exception);   // loc:none
+            // 이대로 죽는 길에는 ProcessExit가 오지 않는다 — 띄운 엔진을 여기서 끈다(안 끄면 다음 NekoManga가 끝날 때까지 남는다)
+            if (e.IsTerminating)
+                try { NekoManga.Core.Comfy.ComfyServer.AppExiting(); }
+                catch { }
+        };
     }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -97,15 +104,6 @@ public partial class App : Application
         // 설정 파일을 못 읽었으면(백업에서 되살렸거나 기본값으로 시작) 말없이 넘어가지 않는다 — 못 읽은 파일을 어디에 남겼는지도 알려 준다
         if (AppSettings.LoadProblem is { } settingsProblem)
             System.Windows.MessageBox.Show(settingsProblem, Loc.T("NekoManga 설정"), MessageBoxButton.OK, MessageBoxImage.Warning);
-
-        // 앱이 끝날 때 KeepComfyWarm=false면 이 앱이 띄운 채색 엔진을 끈다('엔진 켜기'로 고정한 서버·사용자가 띄운 서버는 그대로) —
-        // 작업 중에 닫으면 작업의 정리(사용 놓기)가 돌기 전에 프로세스가 끝나 서버가 남았다. Exit 이벤트가 아니라 ProcessExit에 건다:
-        // 업데이트 적용(Velopack ApplyUpdatesAndRestart)은 Environment.Exit로 끝나 Exit 이벤트가 오지 않는다. 끄기를 기다리지 않아 종료가 늦어지지 않는다
-        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-        {
-            try { NekoManga.Core.Comfy.ComfyServer.AppExiting(Settings); }
-            catch { }
-        };
 
         // 일본 흑백 만화풍 테마 (화이트 기본 / 다크 반전) — 창이 뜨기 전에 적용해야 한다
         AppTheme.Apply(Settings.Theme);

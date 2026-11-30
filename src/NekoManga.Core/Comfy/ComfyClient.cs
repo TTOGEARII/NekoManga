@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -23,16 +24,24 @@ public class ComfyClient(string baseUrl)
     /// 넘기면 <see cref="TimeoutException"/>(사용자의 멈추기 = 취소 예외와 구별된다). 로컬 서버의 요청은 길어야 몇 초다 — 2분은 서버가 잠깐 바쁜 것(모델을 올리는 중)을 실패로 만들지 않을 만큼.</summary>
     internal TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(120);
 
-    /// <summary>요청 하나를 <see cref="RequestTimeout"/> 안에서 보낸다 — 넘기면 TimeoutException, 사용자가 멈추면(<paramref name="ct"/>) 취소 예외 그대로.</summary>
+    // 이 프로세스가 엔진에 마지막으로 일을 시킨 때(주소마다, Environment.TickCount64) — 작업의 요청(올리기·줄 넣기·끝났는지 묻기)이 지날 때마다 적는다(SendAsync).
+    // 서버를 쥔 채로 쉬는 엔진을 가리는 데 쓴다(UnloadWhenQuietAsync). 러너마다 ComfyClient를 따로 만들므로 프로세스에 하나로 둔다. 벽시계가 아니라 켜진 뒤의 시간이다(시계를 고쳐도 어긋나지 않게)
+    private static readonly ConcurrentDictionary<string, long> LastUsed = new();
+
+    /// <summary>요청 하나를 <see cref="RequestTimeout"/> 안에서 보낸다 — 넘기면 TimeoutException, 사용자가 멈추면(<paramref name="ct"/>) 취소 예외 그대로.
+    /// 작업이 엔진에 시키는 일은 모두 이 길을 지난다 — 보낼 때와 답이 온 때를 '마지막으로 일을 시킨 때'로 적는다(기다리는 동안은 /history를 2초마다 물어 끊기지 않는다).
+    /// 모델을 내리는 길의 요청(줄이 비었는지 묻기·/free)과 거두기는 이 길을 타지 않는다 — 그것까지 세면 내린 뒤에도 '방금 썼다'가 되어 한도마다 다시 내린다.</summary>
     private async Task<HttpResponseMessage> SendAsync(Func<CancellationToken, Task<HttpResponseMessage>> request, CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         limit.CancelAfter(RequestTimeout);
+        LastUsed[baseUrl] = Environment.TickCount64;
         try { return await request(limit.Token); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && limit.IsCancellationRequested)
         {
             throw new TimeoutException(Loc.F($"엔진(ComfyUI)이 {(int)RequestTimeout.TotalSeconds}초 동안 답하지 않는다냥."));
         }
+        finally { LastUsed[baseUrl] = Environment.TickCount64; }   // 답을 기다린 동안도 쓰는 중이었다(요청 하나가 2분까지 걸린다)
     }
 
     /// <summary>서버가 해당 노드 클래스를 아는지 — 커스텀 노드 설치 후 서버를 안 껐으면 모를 수 있다.</summary>
@@ -171,6 +180,109 @@ public class ComfyClient(string baseUrl)
                 item is JsonArray { Count: >= 2 } a && a[1] is JsonValue id && id.TryGetValue<string>(out var s) && s == promptId);
             if (!ours) return;
             using (await PostJsonAsync("/interrupt", new JsonObject { ["prompt_id"] = promptId }, cts.Token)) { }
+        }
+        catch { }
+    }
+
+    /// <summary>작업이 서버를 놓은 뒤 모델을 내리라고 하기까지 그대로 두는 시간. 놓자마자 내리면 곧바로 이어지는 작업이 모델을 다시 읽는다(실측 2026-11-28: 글자 자리 다시 그리기의
+    /// 첫 프롬프트까지 50초쯤) — 결과 창에서 재생성 값을 바꿔 [지우기]를 누를 때마다 러너가 바뀌며 잠깐 놓이고, 결과 창을 닫고 [고친 장 다시 렌더링]을 누르는 사이·표지 색을 뽑고 [시작]을 누르는 사이에도 놓여 있다(검토 2026-11-28).</summary>
+    internal TimeSpan UnloadGrace { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>유예 뒤에 줄이 비기를 기다리는 한도 — 우리가 멈춘 프롬프트가 끊기는 데는 보통 1초쯤이지만(실측 0.6~0.8초), 모델을 올리는 중에 멈추면 다 올릴 때까지 줄에 남는다.
+    /// 그보다 오래 차 있으면 남이 쓰는 중이다.</summary>
+    internal TimeSpan UnloadPatience { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>줄이 비었는지 다시 묻는 간격(ms) — 시험 이음새.</summary>
+    internal int UnloadPollMs { get; init; } = 1000;
+
+    /// <summary>모델을 내리는 길의 요청 하나를 기다리는 한도 — 시험 이음새.</summary>
+    internal TimeSpan UnloadRequestTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>엔진이 올려 둔 모델을 내리게 한다 — POST /free로 모델 내리기(unload_models)와 실행 캐시 비우기(free_memory)를 부탁한다. 캐시까지 비워야 한다:
+    /// 캐시가 모델을 붙들고 있으면 VRAM에서만 내려가고 RAM에는 남는다. 서버를 켜 둔 채 마지막 작업이 놓았을 때 부른다(ComfyServer의 장부) — 안 내리면 엔진이 다음 작업까지 쥐고 있다
+    /// (실측 2026-11-28, 글자 자리 다시 그리기 두 쪽 뒤: 전용 18.9GB·작업 집합 12.5GB·VRAM 2.6GB가 100초 뒤에도 그대로 → 이 요청 뒤 3~8초에 4.1GB·0.7GB·0).
+    /// <see cref="UnloadGrace"/>만큼 둔 뒤에, **줄이 비어 있을 때만** 보낸다: 차 있으면 누가 쓰는 중이다(다른 NekoManga의 작업, 브라우저에서 직접 돌리는 사용자) — 내리면 그쪽이 다음 프롬프트에서 모델을 다시 읽는다.
+    /// 우리가 멈춘 프롬프트가 끊기는 사이일 수 있어 <see cref="UnloadPatience"/>까지는 다시 본다. <paramref name="wanted"/>가 false가 되면(그사이 이 앱의 작업이 서버를 쥐었다·앱이 끝난다) 그만둔다.
+    /// 되는 데까지만: 서버가 꺼졌거나 /free를 모르는 옛 ComfyUI여도 예외를 내지 않는다. 서버가 부탁을 받았으면 true.</summary>
+    public async Task<bool> UnloadModelsAsync(Func<bool>? wanted = null)
+    {
+        await Task.Delay(UnloadGrace);
+        return await FreeWhenEmptyAsync(wanted, UnloadPatience);
+    }
+
+    // 줄이 비어 있을 때만 POST /free를 보낸다(차 있으면 patience까지 다시 본다) — 놓은 뒤의 길(UnloadModelsAsync)과 쥔 채로 쉬는 길(UnloadWhenQuietAsync)이 같이 쓴다.
+    // wanted가 false가 되면 그만둔다. 예외를 내지 않는다. 서버가 부탁을 받았으면 true
+    private async Task<bool> FreeWhenEmptyAsync(Func<bool>? wanted, TimeSpan patience)
+    {
+        try
+        {
+            var giveUp = DateTime.UtcNow + patience;
+            while (true)
+            {
+                if (wanted != null && !wanted()) return false;
+                bool empty;
+                using (var asking = new CancellationTokenSource(UnloadRequestTimeout))
+                {
+                    try
+                    {
+                        using var queue = await Http.GetAsync($"{baseUrl}/queue", asking.Token);
+                        if (!queue.IsSuccessStatusCode) return false;
+                        // 줄이 어떤지 못 읽으면 비었다고 믿지 않는다
+                        var q = JsonNode.Parse(await queue.Content.ReadAsStringAsync(asking.Token)) as JsonObject;
+                        if (q?["queue_running"] is not JsonArray running || q["queue_pending"] is not JsonArray pending) return false;
+                        empty = running.Count == 0 && pending.Count == 0;
+                    }
+                    catch (OperationCanceledException) { empty = false; }   // 이번 물음에 답이 없다(모델을 올리느라 바쁘다) — 한도까지는 다시 묻는다. 연결 오류(서버가 꺼졌다)는 바로 그만둔다
+                }
+                if (empty)
+                {
+                    // 묻는 사이 다음 작업이 쥐었을 수 있다 — 보내기 직전에 한 번 더 본다
+                    if (wanted != null && !wanted()) return false;
+                    using var sending = new CancellationTokenSource(UnloadRequestTimeout);
+                    using var free = await PostJsonAsync("/free", new JsonObject { ["unload_models"] = true, ["free_memory"] = true }, sending.Token);
+                    return free.IsSuccessStatusCode;
+                }
+                if (DateTime.UtcNow >= giveUp) return false;
+                await Task.Delay(UnloadPollMs);
+            }
+        }
+        catch { return false; }
+    }
+
+    /// <summary>서버를 쥔 채로 쉬는 엔진이 모델을 내리기까지 — 이 앱이 엔진에 일을 시키지 않은 지 이만큼이면 쥐고 있어도 내린다(<see cref="UnloadWhenQuietAsync"/>).
+    /// 놓은 뒤의 유예(<see cref="UnloadGrace"/>)보다 길게 둔다: 결과 창에서 결과를 살펴보고 값을 바꿔 다시 돌리는 사이에 내리면 그때마다 모델을 다시 읽는다(50초쯤).
+    /// 5분은 사용자가 고른 값이다(2026-11-29 — 자리를 비운 동안 메모리를 돌려받는 대신, 5분 넘게 쉬었다 다시 돌릴 때 한 번 기다린다).</summary>
+    internal TimeSpan IdleLimit { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>서버를 쥐고 있는 동안(<paramref name="held"/>) 지켜보다가, 이 앱이 엔진에 일을 시키지 않은 지 <see cref="IdleLimit"/>이 지나면 모델을 내리게 한다(줄이 비어 있을 때만 — FreeWhenEmptyAsync).
+    /// 쥔 동안에는 '놓고 <see cref="UnloadGrace"/> 뒤'(<see cref="UnloadModelsAsync"/>)가 오지 않는다: 결과 창은 ComfyUI 작업을 한 번 돌리면 닫힐 때까지 서버를 쥐고(작업마다 놓으면 KeepComfyWarm=false에서
+    /// 매번 엔진을 다시 띄운다), 검토 창을 띄워 둔 본 작업도 쥔 채로 기다린다 — 그대로 두면 창을 열어 둔 채 자리를 비운 동안 엔진이 모델(RAM·VRAM 수 GB)을 쥐고 있다.
+    /// 한도는 마지막으로 일을 시킨 때부터 센다(쥐기 전의 사용은 세지 않는다 — 쥔 때부터: 쥔 쪽은 이제 쓸 참이다). 쥔 때부터만 세면 긴 작업의 프롬프트 사이에 내린다.
+    /// 한 번 내렸으면 다시 일을 시킬 때까지 다시 보내지 않고(쉬는 동안 사용자가 브라우저에서 올린 모델을 되풀이해 내리지 않게), 못 보냈으면(남이 쓰는 중·엔진이 꺼졌다) 한도 뒤에 다시 본다.
+    /// held가 false가 되면(다 놓았다 — 놓은 쪽의 길이 맡는다 · 새로 쥔 쪽의 지켜보기가 맡는다 · 앱이 끝난다) 다음에 깰 때 끝난다. 예외를 내지 않는다.</summary>
+    public async Task UnloadWhenQuietAsync(Func<bool> held)
+    {
+        try
+        {
+            long from = Environment.TickCount64;   // 지켜보기 시작한 때
+            long done = -1;                        // 이때의 사용 뒤로는 이미 내렸다
+            long LastUse() => Math.Max(from, LastUsed.GetValueOrDefault(baseUrl));
+            while (held())
+            {
+                long last = LastUse();
+                var wait = last == done ? IdleLimit : IdleLimit - TimeSpan.FromMilliseconds(Environment.TickCount64 - last);
+                if (wait > TimeSpan.Zero)
+                {
+                    // 덜 쉬었으면 한도가 되는 때에, 이미 내렸으면 한도 뒤에 다시 본다(그사이 다시 일을 시켰는지)
+                    await Task.Delay(wait);
+                    continue;
+                }
+                // 줄은 한 번만 본다(차 있으면 한도 뒤에 다시 온다) — 한도 내내 이 앱이 시킨 일이 없으니 차 있는 줄은 남의 작업이다(다른 NekoManga·브라우저의 사용자).
+                // 놓은 뒤의 길처럼 줄이 비기를 지켜보면 그 작업의 프롬프트 사이(줄이 잠깐 빈다)에 내려, 그쪽이 다음 프롬프트에서 모델을 다시 읽는다(검토 2026-11-29).
+                // 줄을 묻고 답을 받는 사이 다시 일을 시켰거나 다 놓았으면 그만둔다 — 그 사용이 제 한도를 새로 센다
+                if (await FreeWhenEmptyAsync(() => held() && LastUse() == last, TimeSpan.Zero)) done = last;
+                else await Task.Delay(IdleLimit);
+            }
         }
         catch { }
     }

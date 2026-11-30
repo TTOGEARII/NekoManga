@@ -449,6 +449,8 @@ public partial class MainWindow
         RefreshEditedUi();   // 작업이 도는 동안에는 [고친 장 다시 렌더링]을 숨긴다
         TxtStatus.Text = skipped > 0 ? Loc.F($"완료된 {skipped}장은 건너뛰고 {pending.Count}장 작업 중이다냥...") : Loc.T("작업 중이다냥... (ฅ'ω'ฅ)");
 
+        // 작업이 끝나면 쓰고 남은 메모리를 운영체제에 돌려준다(MemoryTrim — 실제 40쪽 뒤 전용 바이트 790MB → 300MB대). 러너보다 먼저 적는다: 끝에서 러너(내장 모델)가 놓인 뒤에 모은다
+        using var work = NekoManga.Core.Runtime.MemoryTrim.App.Hold();
         using var runner = new PipelineRunner(s);
         _runner = runner;
         // 표지에서 새로 뽑은 색 태그는 살아 있는 설정에 적어 둔다(다음 작업이 다시 뽑지 않게) — 그사이 표지를 바꿨거나 이미 태그가 있으면 건드리지 않는다
@@ -507,9 +509,11 @@ public partial class MainWindow
                 // 검수는 번역기의 답을 기다린다(길면 몇 분) — 그 전에 러너를 놓는다: 내장 모델(메모리·VRAM)이 내려가고 이 작업의 ComfyUI 사용도 풀린다. 끝의 using이 한 번 더 놓아도 된다
                 runner.Dispose();
                 _runner = null;
+                work.Dispose();   // 번역·식자가 쓰고 남긴 메모리도 지금 돌려준다 — 답을 기다리는 동안 쥐고 있지 않게
                 string note;
                 try { note = await ChapterReviewAsync(_rows.Where(r => r.Done && !r.Failed).Select(OutPathOf).ToList(), s, _cts.Token); }
                 catch (OperationCanceledException) { note = Loc.T("화 전체 검수를 멈췄다냥 — 결과는 그대로다냥"); }   // 작업은 이미 끝났다 — '멈췄다냥'으로 덮지 않는다
+                NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 검수가 고친 장을 다시 식자하며 쓴 것 — 위에서 이미 놓아 끝의 using은 모으지 않는다
                 RefreshThumbsAfterReletter();
                 ShowPreview(FileList.SelectedItem as FileRow);
                 TxtStatus.Text = done + " · " + note;
@@ -712,6 +716,7 @@ public partial class MainWindow
                 }
             });
 
+            using var work = NekoManga.Core.Runtime.MemoryTrim.App.Hold();   // 끝나면 쓰고 남은 메모리를 돌려준다([시작]과 같다)
             using var runner = new PipelineRunner(s);
             var pages = edited.Select(x => (x.Row.Path, x.OutPath)).ToList();
             var options = new PipelineRunner.RedoPageOptions(DecensorAndLetterOnly: true);

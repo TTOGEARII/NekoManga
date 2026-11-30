@@ -484,6 +484,10 @@ public partial class SettingsWindow
         try
         {
             UpdateService.LaunchUninstaller();
+            // 띄운 엔진을 지금 끈다(다른 창이 떠 있어도 — 언인스톨러가 그 창들도 끝낸다). 언인스톨러가 이 프로세스를 먼저 끝내면 ProcessExit가 안 올 수 있고,
+            // 지운 뒤에는 남은 엔진을 꺼 줄 NekoManga가 없다 — python이 남아 메모리를 쥐고, 직접 지우라고 한 구성요소 폴더도 잠근다
+            try { NekoManga.Core.Comfy.ComfyServer.AppExiting(force: true); }
+            catch { }
             Application.Current.Shutdown();
         }
         catch (Exception ex)

@@ -399,6 +399,16 @@ public partial class ResultWindow
         _prefetch.Clear();
     }
 
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        // 이 창이 쥐던 그림·러너가 쓴 메모리를 운영체제에 돌려준다(MemoryTrim) — 닫기가 다 끝나 화면 스레드가 쉴 때 부탁한다: 닫히는 중에는 창과 그 그림이 아직 살아 있다.
+        // 본 작업이 도는 중이면 그 작업이 끝날 때 한다
+        // 이 창의 수동 작업·미리보기가 아직 돌고 있으면 여기서 부탁하지 않는다 — 그 작업의 끝(DisposeRunnerIfClosed)이 부탁한다: 도는 작업 밑에서 프로세스를 멈추는 수거를 돌리지 않게(검토 2026-11-29)
+        if (_busy || _previewInFlight > 0) return;
+        Dispatcher.InvokeAsync(NekoManga.Core.Runtime.MemoryTrim.App.Request, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
     /// <summary>창을 닫을 때 돌고 있던 수동 작업이 끝났다 — 그때 못 한 러너 정리(ONNX 세션 닫기, ComfyUI 사용 놓기)를 이제 한다.
     /// 놓지 않으면 KeepComfyWarm=false여도 이 창의 작업이 띄웠거나 같이 쓰던 서버가 꺼지지 않는다. 수동 작업의 finally에서 부른다.</summary>
     private void DisposeRunnerIfClosed()
@@ -408,5 +418,6 @@ public partial class ResultWindow
         _runner = null;
         _redoRunner?.Dispose();
         _redoRunner = null;
+        NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 창은 이미 닫혔다 — 이제 놓인 러너의 몫을 돌려준다
     }
 }

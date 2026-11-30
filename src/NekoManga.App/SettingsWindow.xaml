@@ -958,6 +958,9 @@
                                               Foreground="{DynamicResource NekoText}" Margin="0,8,0,0"/>
                                     <CheckBox x:Name="ChkKeepWarm" Content="작업이 끝나도 엔진을 끄지 않는다냥 (다음 작업이 빠르다냥)"
                                               Foreground="{DynamicResource NekoText}" Margin="0,6,0,0"/>
+                                    <!-- 엔진을 남겨 메모리를 쥐게 두지 않는다(2026-11-28) — 켜 두는 엔진도 작업 뒤에는 모델을 내리고, 앱이 끝나면 앱이 켠 엔진을 끈다 -->
+                                    <TextBlock Style="{StaticResource HintText}" Margin="0,6,0,0"
+                                               Text="작업이 끝나거나 엔진을 5분쯤 안 쓰면 올려 둔 모델을 내려놓고, 앱을 닫으면 앱이 켠 엔진도 같이 꺼진다냥 — 메모리를 붙잡아 두지 않는다냥."/>
                                     <DockPanel Style="{StaticResource SetRow}" Margin="0,8,0,0">
                                         <TextBlock Text="그래픽카드 종류" Style="{StaticResource SetLabel}"/>
                                         <ui:Button DockPanel.Dock="Right" Content="이 PC에 맞게 조정" Click="BtnAutoTune_Click" Padding="10,4" Margin="8,0,0,0"

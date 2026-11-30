@@ -81,7 +81,11 @@ public partial class MainWindow
                 }
             });
         }
-        finally { BtnReviewSheet.IsEnabled = true; BtnRun.IsEnabled = true; BtnViewResult.IsEnabled = true; BtnEditThis.IsEnabled = true; }
+        finally
+        {
+            BtnReviewSheet.IsEnabled = true; BtnRun.IsEnabled = true; BtnViewResult.IsEnabled = true; BtnEditThis.IsEnabled = true;
+            NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 여러 장을 다시 식자하며 쓴 메모리를 돌려준다
+        }
         TxtStatus.Text = Loc.F($"검수 표 적용: {pages}장 {blocks}블록을 고쳐 다시 식자했다냥 (결과를 못 찾은 장 {missing}, 원문이 안 맞아 건너뛴 줄 {mismatch}, 실패 {failed})")
                        + (failures.Count > 0 ? " — " + string.Join(" / ", failures) : "");
         RefreshThumbsAfterReletter();
@@ -109,6 +113,7 @@ public partial class MainWindow
             _cts = null;
             BtnReviewSheet.IsEnabled = true; BtnRun.IsEnabled = true; BtnViewResult.IsEnabled = true; BtnEditThis.IsEnabled = true;
             BtnStop.IsEnabled = false;
+            NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 고친 장을 다시 식자하며 쓴 메모리를 돌려준다
             jobDone.TrySetResult();
         }
     }

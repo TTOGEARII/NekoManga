@@ -12,6 +12,18 @@ public static class Program
         // 바로가기는 패커의 --shortcuts Desktop,StartMenuRoot 설정에 따라 자동 생성된다.
         VelopackApp.Build().Run();
 
+        // 어느 진입점으로 끝나든(창, --run 같은 창 없는 실행) NekoManga가 띄운 채색 엔진(ComfyUI)을 남기지 않는다 — 이 프로세스가 띄운 서버와 먼저 끝난 NekoManga가 남긴 서버.
+        // 사용자가 따로 띄운 ComfyUI는 그대로, 다른 NekoManga가 떠 있으면 아무것도 끄지 않는다(ComfyServer.AppExiting).
+        // Exit 이벤트가 아니라 ProcessExit에 건다: 업데이트 적용(Velopack ApplyUpdatesAndRestart)은 Environment.Exit로 끝나 Exit 이벤트가 오지 않고,
+        // 작업 중에 닫으면 작업의 정리(사용 놓기)가 돌기 전에 프로세스가 끝난다. 꺼지기를 기다리지 않아 종료가 늦어지지 않는다.
+        // '떠 있다'는 표지도 여기서 올린다 — 다른 NekoManga가 끝날 때 이 프로세스를 보고 엔진을 남겨 둔다(AppRunning)
+        NekoManga.Core.Comfy.ComfyServer.AppRunning();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try { NekoManga.Core.Comfy.ComfyServer.AppExiting(); }
+            catch { }
+        };
+
         if (args.Contains("--demo-splash"))
         {
             // 업데이트 적용 스플래시를 10초간 미리보기 (UI 작업용)

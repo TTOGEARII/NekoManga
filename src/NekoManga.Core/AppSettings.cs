@@ -115,7 +115,7 @@ public class AppSettings
     /// 내장 엔진(번역·검열 감지·기본 복원)은 ONNX DirectML이라 그래픽카드 종류와 무관하다.</summary>
     public string GpuVendor { get; set; } = "auto";
     /// <summary>앱을 켜면 채색 엔진(ComfyUI)을 미리 백그라운드로 켜 둔다 —
-    /// 첫 채색에서 1~2분 기다리는 일이 없어진다.</summary>
+    /// 첫 채색에서 1~2분 기다리는 일이 없어진다. 앱을 닫으면 그 엔진도 꺼진다(ComfyServer.AppExiting).</summary>
     public bool PrewarmComfyOnLaunch { get; set; } = true;
 
     /// <summary>컬러 표지(또는 캐릭터 컬러 일러스트) 경로. 메인 캐릭터의 머리·눈·의상 색을
@@ -396,7 +396,8 @@ public class AppSettings
     /// <summary>civitai 모델(채색 체크포인트) 다운로드용 API 키. 로그인 필요 모델 대비 (선택).</summary>
     public string CivitaiApiKey { get; set; } = "";
     public int ComfyPort { get; set; } = 8188;
-    /// <summary>작업 후 ComfyUI 서버를 유지해 다음 작업을 빠르게 시작한다.</summary>
+    /// <summary>작업 후 ComfyUI 서버를 유지해 다음 작업을 빠르게 시작한다 — 앱이 떠 있는 동안만: 앱이 끝나면 앱이 띄운 서버는 이 값과 상관없이 끈다.
+    /// 유지하는 서버에는 작업이 끝날 때 올려 둔 모델을 내리게 한다(다음 작업은 엔진을 다시 띄우는 1~2분 대신 모델을 다시 읽는 만큼만 기다린다).</summary>
     public bool KeepComfyWarm { get; set; } = true;
 
     // ── 저장/로드 ──────────────────────────────────────────────

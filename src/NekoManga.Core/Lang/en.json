@@ -365,6 +365,7 @@
   "■ 끄기": "■ Stop",
   "앱을 켤 때 엔진도 미리 켠다냥 (첫 채색 대기 없음)": "Start the engine when the app starts (no wait before the first colorization)",
   "작업이 끝나도 엔진을 끄지 않는다냥 (다음 작업이 빠르다냥)": "Keep the engine running after a job ends (the next job starts faster)",
+  "작업이 끝나거나 엔진을 5분쯤 안 쓰면 올려 둔 모델을 내려놓고, 앱을 닫으면 앱이 켠 엔진도 같이 꺼진다냥 — 메모리를 붙잡아 두지 않는다냥.": "When a job ends, or the engine has not been used for about 5 minutes, it unloads its models, and closing the app also stops the engine the app started — nothing is left holding memory.",
   "그래픽카드 종류": "Graphics card type",
   "이 PC에 맞게 조정": "Tune for this PC",
   "VRAM·RAM을 읽어 해상도·엔진 인자 등을 이 PC에 맞게 바꾼다냥. 바꾸기 전에 목록을 보여 준다냥.": "Reads the graphics card's VRAM and the RAM, then adapts the resolution, engine arguments and more to this PC. Shows the list before changing anything.",
