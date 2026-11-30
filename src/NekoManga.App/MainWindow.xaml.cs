@@ -15,6 +15,7 @@ using NekoManga.Core;
 
 namespace NekoManga.App;
 
+/// <summary>파일 목록의 한 행 (원고 경로·진행 상태·썸네일)</summary>
 public class FileRow : INotifyPropertyChanged
 {
     public required string Path { get; init; }
@@ -27,38 +28,40 @@ public class FileRow : INotifyPropertyChanged
 
     private string _stage = Loc.T("대기");
     public string Stage { get => _stage; set { _stage = value; Notify(nameof(Stage)); } }
-    /// <summary>진행 보고를 한 번이라도 받은 행 — 멈췄을 때 '멈춤'으로 바꿀 행을 가린다. 전에는 상태 글이 "대기"인지로 가렸다:
-    /// 상태 글은 화면 언어를 따라 바뀌므로(Loc) 견주는 데 쓰지 않는다. 전부 다시 돌릴 때 false로 되돌린다.</summary>
+    /// <summary>진행 보고를 한 번이라도 받은 행 (멈췄을 때 '멈춤'으로 바꿀 행 구분용)</summary>
+    /// <remarks>상태 글은 화면 언어를 따라 바뀌니 글로 견주지 말고 플래그를 쓸 것</remarks>
     public bool Started { get; set; }
-    /// <summary>이번 작업에서 실패한 행(러너가 오류를 보고) — 끝 집계가 세고 '멈춤' 표시가 건너뛴다. 전에는 상태 글이 "실패"로 시작하는지를 봤다.</summary>
+    /// <summary>이번 작업에서 실패한 행 (끝 집계가 세고 '멈춤' 표시는 건너뜀)</summary>
     public bool Failed { get; set; }
-    /// <summary>이번 작업에서 번역이 실패해 검열을 지운 그림만 저장한 행(러너의 끝 줄 <c>TranslateFailed</c>, 2026-11-30) — 실패는 아니지만 끝 집계가 따로 센다('전부 완료'로 덮지 않게).</summary>
+    /// <summary>번역이 실패해 검열 제거 그림만 저장한 행 (실패는 아니라 끝 집계가 따로 셈)</summary>
     public bool Untranslated { get; set; }
 
     private double _percent;
     public double Percent { get => _percent; set { _percent = value; Notify(nameof(Percent)); } }
 
-    /// <summary>이번 세션에서 끝난 장(러너가 Done·오류 없음으로 보고) — 멈췄다 재시작할 때 건너뛴다.
-    /// 상태 문자열로 가리면 "검열 없음 — 원본 그대로다냥"·경고 달린 완료가 빠져서 플래그로 둔다.</summary>
+    /// <summary>이번 세션에서 끝난 장 (멈췄다 재시작할 때 건너뜀)</summary>
+    /// <remarks>상태 글로 가리면 '검열 없음'·경고 달린 완료가 빠져서 플래그로 둠</remarks>
     public bool Done { get; set; }
-    /// <summary>끝난 장의 결과물 경로(사이드카 위치) — 작업 뒤 설정의 출력 폴더를 바꿔도 이 장의 결과·사이드카는 여기 있다.</summary>
+    /// <summary>끝난 장의 결과물 경로 (출력 폴더 설정이 바뀌어도 이 장은 여기)</summary>
     public string? OutPath { get; set; }
 
-    /// <summary>목록에 띄우는 작은 그림. 결과물이 있으면 결과물을, 없으면 원본을 보여준다.</summary>
+    /// <summary>목록 썸네일 (결과물이 있으면 결과물, 없으면 원본)</summary>
     private BitmapSource? _thumb;
     public BitmapSource? Thumb { get => _thumb; set { _thumb = value; Notify(nameof(Thumb)); } }
 
-    /// <summary>미리보기·수정 대상 경로 (결과물이 나오면 그쪽을 가리킨다).</summary>
+    /// <summary>미리보기·수정 대상 경로 (결과물이 나오면 그쪽을 가리킴)</summary>
     private string? _viewPath;
     public string ViewPath { get => _viewPath ?? Path; set { _viewPath = value; Notify(nameof(ViewPath)); } }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+    /// <summary>속성이 바뀐 것을 알림</summary>
     private void Notify(string n) => PropertyChanged?.Invoke(this, new(n));
 }
 
+/// <summary>메인 창: 파일 목록, 기능 토글, 작업 시작·멈춤, 결과 보기, 업데이트</summary>
 public partial class MainWindow
 {
-    /// <summary>OpenCV가 읽을 수 있는 포맷 — Core와 같은 목록.</summary>
+    /// <summary>읽을 수 있는 이미지 확장자 (Core와 같은 목록)</summary>
     private static string[] ImageExts => NekoManga.Core.ImgIo.ImageExts;
 
     private readonly ObservableCollection<FileRow> _rows = [];
@@ -72,7 +75,7 @@ public partial class MainWindow
     public MainWindow()
     {
         InitializeComponent();
-        UiText.Apply(this);   // XAML에 적힌 글을 지금 화면 언어로 — 뜨기 전에
+        UiText.Apply(this);   // XAML 글을 화면 언어로 (창이 뜨기 전에)
         Loc.Changed += OnLanguageChanged;
         FileList.ItemsSource = _rows;
 
@@ -93,10 +96,8 @@ public partial class MainWindow
 
     private bool _syncingSwitches;
 
-    /// <summary>기능 스위치와 배지를 지금 설정으로 다시 채운다 — 이 창을 만든 뒤 다른 창이 설정을 바꿨을 때.
-    /// 첫 실행에서는 이 창이 준비 창보다 먼저 만들어진다: 준비 창의 PC 맞춤 설정이 자동 채색을 꺼도 스위치는 켜진 채 보였고,
-    /// 다른 스위치를 건드리면 Feature_Changed가 세 값을 모두 스위치에서 읽어 자동 채색을 도로 켜서 저장했다.
-    /// 채우는 동안에는 Feature_Changed가 저장하지 않게 막는다 — 스위치를 하나씩 바꾸는 사이 나머지 스위치의 옛 화면 값이 설정을 덮지 않게.</summary>
+    /// <summary>기능 스위치와 배지를 지금 설정으로 다시 채움 (다른 창이 설정을 바꿨을 때)</summary>
+    /// <remarks>채우는 동안 Feature_Changed의 저장을 막음 (옛 화면 값이 설정을 덮는 것 방지)</remarks>
     internal void SyncFromSettings()
     {
         var s = App.Settings;
@@ -126,15 +127,16 @@ public partial class MainWindow
         HintDecensor.ToolTip = Loc.F($"① 찾기: {find}\n② 지우기: {fix}\n(⚙ 설정 → 검열 제거에서 바꿀 수 있다냥)");
     }
 
-    // ── 파일 추가 ──────────────────────────────────────────────
+    // 파일 추가
+    /// <summary>파일을 끌어 올리면 복사 커서를 보임 (작업 중이면 막음)</summary>
     private void Window_DragOver(object sender, DragEventArgs e)
     {
         e.Effects = _cts == null && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
-    /// <summary>작업이 도는 동안에는 목록에 원고를 더 받지 않는다(행 지우기·정렬과 같다) — 받으면 그 행은 이번 작업에 들지도 않으면서
-    /// 상태 줄이 "N장 준비됨"으로 덮이고 끝 집계("총 N장")에 섞였다(2026-11-13 점검 10번).</summary>
+    /// <summary>작업이 도는 중이면 원고를 더 받지 않고 알림 (받아도 이번 작업에 안 들어감)</summary>
+    /// <returns>작업 중이라 거절했으면 true</returns>
     private bool RefuseWhileRunning()
     {
         if (_cts == null) return false;
@@ -142,11 +144,13 @@ public partial class MainWindow
         return true;
     }
 
+    /// <summary>끌어다 놓은 파일·폴더를 목록에 더함</summary>
     private void Window_Drop(object sender, DragEventArgs e)
     {
         if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) AddPaths(paths);
     }
 
+    /// <summary>[파일 고르기] 단추: 이미지 파일을 골라 목록에 더함</summary>
     private void BtnPick_Click(object sender, RoutedEventArgs e)
     {
         if (RefuseWhileRunning()) return;
@@ -158,17 +162,19 @@ public partial class MainWindow
         if (dlg.ShowDialog() == true) AddPaths(dlg.FileNames);
     }
 
+    /// <summary>파일·폴더를 목록에 더함 (폴더는 하위까지, 앱이 만든 결과 폴더는 뺌)</summary>
+    /// <param name="paths">끌어다 놓거나 고른 경로들</param>
     private void AddPaths(IEnumerable<string> paths)
     {
         if (RefuseWhileRunning()) return;
-        var skipped = new List<string>();   // 받지 않은 파일 — 읽지 못하는 그림(.avif 등)이 섞였으면 아래에서 알린다
+        var skipped = new List<string>();   // 받지 않은 파일 (.avif 등 못 읽는 그림이면 아래에서 알림)
         var skippedDirs = new List<string>();   // 건너뛴 결과 폴더
         foreach (var p in paths)
         {
             if (Directory.Exists(p))
             {
-                // 하위 폴더까지 받되 앱이 만든 폴더(그 폴더의 결과 폴더 <이름>_neko, 사이드카 폴더 .neko, 고정한 출력 폴더)는 뺀다 — 결과 폴더는 원고 폴더 안에 생겨서,
-                // 한 번 돌린 폴더를 다시 끌어다 놓으면 결과물과 마스크 그림까지 원고로 들어왔다(2026-11-13 점검 6번). 결과 폴더를 직접 끌어다 놓으면 그 안의 결과물은 받는다
+                // 앱이 만든 폴더(<이름>_neko, .neko, 고정한 출력 폴더)는 뺌 (안 빼면 결과물·마스크 그림이 원고로 들어옴)
+                // 결과 폴더를 직접 끌어다 놓으면 그 안의 결과물은 받음
                 foreach (var f in PipelineRunner.EnumerateSourceFiles(p, App.Settings, skippedDirs))
                     if (NekoManga.Core.ImgIo.IsImageFile(f)) AddFile(f);
                     else skipped.Add(f);
@@ -179,9 +185,9 @@ public partial class MainWindow
                 else skipped.Add(p);
             }
         }
-        SortRowsByName();   // 불러온 순서(드롭·탐색기 선택 순서)와 무관하게 늘 이름 오름차순 (사용자 요청 2026-10-21)
+        SortRowsByName();   // 불러온 순서와 상관없이 늘 이름 오름차순 (사용자 결정)
         UpdateDropHint();
-        // 조용히 버리면 왜 목록에 안 들어왔는지 모른다(.avif는 전에 받았다가 작업 도중 실패했다) — 그림이 아닌 파일은 세지 않는다
+        // 못 읽는 그림(.avif 등)을 말없이 버리면 이유를 모르니 알림 (그림이 아닌 파일은 세지 않음)
         if (NekoManga.Core.ImgIo.UnreadableNotice(skipped) is { } notice)
             TxtStatus.Text = _rows.Count > 0 ? $"{TxtStatus.Text} — {notice}" : notice;
         if (skippedDirs.Count > 0)
@@ -191,15 +197,16 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>탐색기와 같은 자연 정렬(2 < 10)로 목록을 이름 오름차순 정렬. 같은 Row 객체를 재사용해 썸네일·상태를 유지한다.</summary>
+    /// <summary>정렬하며 목록을 다시 채우는 중 (미리보기가 깜빡이지 않게)</summary>
     private bool _sortingRows;
+    /// <summary>탐색기와 같은 자연 정렬(2 &lt; 10)로 이름순 정렬 (행 객체를 재사용해 썸네일·상태 유지)</summary>
     private void SortRowsByName()
     {
-        if (_cts != null || _rows.Count < 2) return;   // 작업 중엔 목록을 흔들지 않는다 (진행 표시는 이름으로 찾으므로 정렬 자체는 안전)
+        if (_cts != null || _rows.Count < 2) return;   // 작업 중엔 목록을 안 흔듦
         var sorted = _rows.OrderBy(r => r.Name, Comparer<string>.Create(StrCmpLogicalW)).ToList();
-        if (sorted.SequenceEqual(_rows)) return;
+        if (sorted.SequenceEqual(_rows)) return;   // 이미 정렬돼 있음
         var selected = FileList.SelectedItems.Cast<FileRow>().ToList();
-        _sortingRows = true;   // Clear/Add가 일으키는 선택 변경으로 미리보기가 깜빡이며 다시 디코딩되지 않게
+        _sortingRows = true;   // Clear/Add의 선택 변경으로 미리보기가 다시 디코딩되지 않게
         try
         {
             _rows.Clear();
@@ -209,6 +216,7 @@ public partial class MainWindow
         finally { _sortingRows = false; }
     }
 
+    /// <summary>목록에 파일을 더함 (이미 있으면 무시)</summary>
     private void AddFile(string path)
     {
         if (_rows.Any(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase))) return;
@@ -217,6 +225,7 @@ public partial class MainWindow
         _ = LoadThumbAsync(row);
     }
 
+    /// <summary>목록이 비었는지에 따라 드롭 안내와 목록을 바꿔 보임</summary>
     private void UpdateDropHint()
     {
         var has = _rows.Count > 0;
@@ -227,12 +236,13 @@ public partial class MainWindow
         RefreshEditedUi();   // 목록이 바뀌었다 — 지난번에 마스크만 고쳐 둔 장이 들어왔을 수 있다
     }
 
+    /// <summary>'준비됨' 상태 글</summary>
     private string IdleStatus() => _rows.Count > 0 ? Loc.F($"{_rows.Count}장 준비됐다냥 ♪") : Loc.T("준비 완료다냥 ♪");
-    /// <summary>상태 줄에 마지막으로 넣은 '준비됨' 글 — 언어가 바뀌었을 때 상태 줄이 아직 이 글이면 새 언어로 바꾼다(작업 결과·오류 같은 다른 글이면 건드리지 않는다).</summary>
+    /// <summary>상태 줄에 마지막으로 넣은 '준비됨' 글 (언어가 바뀔 때 상태 줄이 아직 이 글이면 새 언어로 바꿈)</summary>
     private string? _idleStatus;
 
-    /// <summary>화면 언어가 바뀌었다 — XAML의 글과 Bind로 넣은 글은 UiText가 바꾸고, 여기서는 그 밖에 코드가 채운 글을 새 언어로 다시 채운다.
-    /// 살아 있는 정보는 덮지 않는다: 도는 작업의 진행 글(다음 보고부터 새 언어로 온다)과 상태 줄의 작업 결과·오류는 그대로 둔다.</summary>
+    /// <summary>화면 언어가 바뀌면 코드가 채운 글(행 상태·배지·상태 줄)을 새 언어로 다시 채움</summary>
+    /// <remarks>XAML 글·Bind 글은 UiText가 바꿈. 도는 작업의 진행 글과 상태 줄의 작업 결과는 덮지 않음</remarks>
     private void OnLanguageChanged()
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(OnLanguageChanged); return; }
@@ -245,30 +255,34 @@ public partial class MainWindow
         if (FileList.SelectedItem == null) TxtPreviewName.Text = Loc.T("미리보기");
     }
 
+    /// <summary>창이 닫힐 때 언어 변경 구독을 뗌</summary>
     protected override void OnClosed(EventArgs e)
     {
-        Loc.Changed -= OnLanguageChanged;   // 정적 이벤트 — 떼지 않으면 닫힌 창이 남는다
+        Loc.Changed -= OnLanguageChanged;   // 정적 이벤트라 안 떼면 닫힌 창이 남음
         base.OnClosed(e);
     }
 
-    /// <summary>목록 썸네일을 백그라운드에서 만든다. DecodePixelHeight로 축소 디코딩해
-    /// 원고 수십 장을 올려도 메모리·시간이 튀지 않는다.
-    /// 동시 디코딩은 3장으로 제한 — 결과물 PNG(채색본 수 MB)를 수십 장 한꺼번에 풀면 스레드풀이 꽉 차
-    /// 미리보기 디코딩까지 뒤로 밀려 "완료 후 그림이 늦게 뜨는" 체감이 됐다 (2026-10-21).</summary>
+    /// <summary>썸네일 동시 디코딩 제한 (3장, 큰 PNG를 한꺼번에 풀면 미리보기 디코딩이 밀림)</summary>
     private static readonly SemaphoreSlim ThumbGate = new(3);
+    /// <summary>목록 썸네일을 백그라운드에서 축소 디코딩해 채움</summary>
+    /// <param name="row">썸네일을 채울 행</param>
     private static async Task LoadThumbAsync(FileRow row)
     {
         var path = row.ViewPath;
         await ThumbGate.WaitAsync();
         try
         {
-            if (row.ViewPath != path) return;   // 기다리는 사이 경로가 바뀌었으면(결과물로 교체) 그쪽 요청이 다시 온다
+            if (row.ViewPath != path) return;   // 기다리는 사이 경로가 바뀌었으면 그쪽 요청이 다시 옴
             var thumb = await Task.Run(() => LoadBitmap(path, 160));
             if (row.ViewPath == path) row.Thumb = thumb;
         }
         finally { ThumbGate.Release(); }
     }
 
+    /// <summary>이미지를 축소 디코딩해 읽음</summary>
+    /// <param name="path">이미지 경로</param>
+    /// <param name="decodeHeight">디코딩 높이 (0이면 원본 크기)</param>
+    /// <returns>비트맵 (파일이 없거나 못 읽으면 null)</returns>
     private static BitmapSource? LoadBitmap(string path, int decodeHeight)
     {
         try
@@ -276,7 +290,7 @@ public partial class MainWindow
             if (!File.Exists(path)) return null;
             var bmp = new BitmapImage();
             bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;      // 파일 잠금을 남기지 않는다
+            bmp.CacheOption = BitmapCacheOption.OnLoad;      // 파일 잠금을 안 남김
             bmp.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
             bmp.UriSource = new Uri(path);
             if (decodeHeight > 0) bmp.DecodePixelHeight = decodeHeight;
@@ -284,33 +298,34 @@ public partial class MainWindow
             bmp.Freeze();
             return bmp;
         }
-        catch { return null; }   // webp 등 WPF가 못 읽는 포맷은 썸네일 없이 간다
+        catch { return null; }   // WPF가 못 읽는 포맷(webp 등)은 썸네일 없음
     }
 
-    /// <summary>이 장의 결과물 경로 (없으면 원본). 검열이 없던 장은 원본이 확장자 그대로 복사된다.</summary>
+    /// <summary>이 장의 결과물 경로 (없으면 원본, 검열이 없던 장은 원본이 확장자 그대로 복사됨)</summary>
     private string ResolveViewPath(FileRow row) => PipelineRunner.ResolveResultPath(OutPathOf(row), row.Path);
 
-    /// <summary>행의 결과물 경로 — 끝난 장은 끝날 때 기억한 경로(그 뒤 출력 폴더 설정이 바뀌어도), 아니면 지금 설정으로 계산 (이름은 원고 하나로 정해진다).</summary>
+    /// <summary>행의 결과물 경로 (끝난 장은 끝날 때 기억한 경로, 아니면 지금 설정으로 계산)</summary>
     private string OutPathOf(FileRow row) =>
         row.Done && row.OutPath != null ? row.OutPath : PipelineRunner.OutputPathFor(_runPathSettings ?? App.Settings, row.Path);
 
-    /// <summary>작업 중 경로 계산에 쓰는 설정 — 러너가 쓰는 출력 폴더(시작 때 값)로 고정. 설정 창에서 출력 폴더를 바꿔도 이번 작업의 결과물은 옛 폴더에 쓰이므로.</summary>
+    /// <summary>작업 중 결과 경로 계산용 설정 (시작 때 출력 폴더로 고정)</summary>
     private NekoManga.Core.AppSettings? _runPathSettings;
 
-    /// <summary>한 장이 끝날 때마다 그 장만 결과물로 바꿔 보여 준다 — 전체가 끝날 때까지 기다리지 않는다 (2026-10-21).</summary>
+    /// <summary>끝난 장을 바로 결과물로 바꿔 보여줌 (전체가 끝나길 안 기다림)</summary>
+    /// <param name="row">끝난 행</param>
     private void ShowResultFor(FileRow row)
     {
-        // 경로가 같아도 다시 읽는다 — 결과 창이 먼저 저장해 둔 자리에 2차가 최종본을 덮어쓴 경우 중간본이 남지 않게
+        // 경로가 같아도 다시 읽음 (먼저 저장된 자리를 최종본이 덮어쓴 경우 중간본이 안 남게)
         var path = ResolveViewPath(row);
         row.ViewPath = path;
         _ = LoadThumbAsync(row);
         if (ReferenceEquals(FileList.SelectedItem, row)) ShowPreview(row);
     }
 
-    /// <summary>작업이 끝난 뒤 결과물 쪽을 보도록 경로를 바꾸고 썸네일·미리보기를 갱신한다 (진행 중 놓친 장 보정용).</summary>
+    /// <summary>작업이 끝난 뒤 끝난 장의 썸네일·미리보기를 결과물로 갱신함 (놓친 장 보정)</summary>
     private void RefreshResultViews()
     {
-        foreach (var row in _rows.Where(r => r.Done))   // 끝난 장만 — 멈춤·실패·대기 행까지 풀면 지난 세션 결과물이 이번 결과인 양 보인다
+        foreach (var row in _rows.Where(r => r.Done))   // 끝난 장만 (멈춤·실패·대기 행까지 풀면 지난 세션 결과물이 이번 결과처럼 보임)
         {
             var path = ResolveViewPath(row);
             if (path == row.ViewPath) continue;
@@ -320,15 +335,17 @@ public partial class MainWindow
         ShowPreview(FileList.SelectedItem as FileRow ?? _rows.FirstOrDefault());
     }
 
+    /// <summary>목록에서 고른 장의 큰 미리보기를 보임</summary>
     private void FileList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_sortingRows) return;
         ShowPreview(FileList.SelectedItem as FileRow);
     }
 
-    /// <summary>큰 미리보기. 디코딩은 백그라운드에서 — 결과물 PNG(2000×3000 채색본)를 UI 스레드에서 풀면 0.5~1.5초 멈춘다.
-    /// 디코딩 높이는 패널 크기에 맞춘다(기본 380px 폭 패널에 1400px을 풀던 것은 낭비). 늦게 끝난 옛 요청은 세대 번호로 버린다.</summary>
+    /// <summary>미리보기 요청 세대 번호 (늦게 끝난 옛 요청을 버리려고)</summary>
     private int _previewGen;
+    /// <summary>고른 장의 큰 미리보기를 백그라운드에서 디코딩해 보임</summary>
+    /// <param name="row">대상 행 (null이면 비움)</param>
     private async void ShowPreview(FileRow? row)
     {
         int gen = ++_previewGen;
@@ -343,6 +360,7 @@ public partial class MainWindow
         ImgPreview.Source = bmp;
     }
 
+    /// <summary>[목록 비우기] 단추: 작업 중이 아니면 목록을 비움</summary>
     private void BtnClear_Click(object sender, RoutedEventArgs e)
     {
         if (_cts != null) return;
@@ -350,10 +368,11 @@ public partial class MainWindow
         UpdateDropHint();
     }
 
+    /// <summary>탐색기와 같은 자연 정렬 비교 ("2.png"가 "10.png"보다 앞에 옴)</summary>
     [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern int StrCmpLogicalW(string a, string b);
 
-    /// <summary>탐색기와 같은 자연 정렬 — "2.png"가 "10.png"보다 앞에 온다.</summary>
+    /// <summary>[이름순 정렬] 단추: 목록을 자연 정렬 순서로 정렬함</summary>
     private void BtnSort_Click(object sender, RoutedEventArgs e)
     {
         if (_cts != null || _rows.Count < 2) return;
@@ -361,7 +380,7 @@ public partial class MainWindow
         TxtStatus.Text = Loc.T("이름순으로 정렬했다냥");
     }
 
-    /// <summary>선택한 항목을 목록에서 뺀다 (디스크의 파일은 건드리지 않는다). Delete 키와 공용.</summary>
+    /// <summary>선택한 항목을 목록에서 뺌 (디스크의 파일은 그대로, Delete 키와 공용)</summary>
     private void RemoveSelected()
     {
         if (_cts != null || FileList.SelectedItems.Count == 0) return;
@@ -372,32 +391,36 @@ public partial class MainWindow
         UpdateDropHint();
     }
 
+    /// <summary>[선택 삭제] 단추</summary>
     private void BtnRemoveSel_Click(object sender, RoutedEventArgs e) => RemoveSelected();
 
+    /// <summary>Delete 키로 선택 삭제</summary>
     private void FileList_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key == System.Windows.Input.Key.Delete) { RemoveSelected(); e.Handled = true; }
     }
 
-    // ── 실행 ──────────────────────────────────────────────────
+    // 실행
+    /// <summary>기능 스위치가 바뀌면 설정에 저장함</summary>
     private void Feature_Changed(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded || _syncingSwitches) return;
+        if (!IsLoaded || _syncingSwitches) return;   // 창이 뜨기 전이나 SyncFromSettings가 채우는 중에는 저장 안 함
         var s = App.Settings;
         s.EnableAutoColor = SwColor.IsChecked == true;
         s.EnableDecensor = SwDecensor.IsChecked == true;
         s.EnableTranslate = SwTranslate.IsChecked == true;
         try { s.Save(); }
-        catch (Exception ex) { TxtStatus.Text = Loc.F($"설정 저장 실패: {ex.Message}"); return; }   // 디스크 가득·잠김 — 스위치는 바뀐 채로 두고 알린다(다음에 저장될 때 같이 적힌다)
+        catch (Exception ex) { TxtStatus.Text = Loc.F($"설정 저장 실패: {ex.Message}"); return; }   // 디스크 가득·잠김: 스위치는 그대로 두고 알림 (다음 저장 때 같이 적힘)
         NoteSettingsApplyNextJob();
     }
 
-    /// <summary>작업은 시작할 때의 설정 사본으로 돈다 — 도는 중에 스위치·설정 창에서 바꾼 것은 다음 작업부터다. 말없이 두면 왜 안 바뀌는지 모른다.</summary>
+    /// <summary>작업 중에 설정을 바꿨으면 다음 작업부터 적용된다고 알림</summary>
     private void NoteSettingsApplyNextJob()
     {
         if (_cts != null) TxtStatus.Text = Loc.T("바꾼 설정은 다음 작업부터다냥 — 도는 작업은 시작 때 설정 그대로다냥");
     }
 
+    /// <summary>[시작] 단추: 켜진 기능으로 끝나지 않은 장을 작업함 (러너 실행, 진행 표시, 끝 집계)</summary>
     private async void BtnRun_Click(object sender, RoutedEventArgs e)
     {
         if (_rows.Count == 0)
@@ -406,11 +429,10 @@ public partial class MainWindow
             return;
         }
         if (_updating) { TxtStatus.Text = Loc.T("업데이트를 받는 중이다냥 — 곧 앱이 다시 시작된다냥"); return; }
-        // 작업은 **지금** 설정의 사본으로 돈다 — 전에는 러너가 살아 있는 설정을 장마다 읽어서, 도는 중에 스위치를 건드리면 남은 장에 바로 먹었다
-        // (검열 제거를 끄면 확인까지 한 장이 검열을 남긴 채 '완료', 켜면 검토 없이 지움 — 검토·방식은 시작 때 굳었는데도. 2026-11-13 점검 7번).
-        // 표지 색 태그 캐시는 러너가 콜백으로 알려 주면 살아 있는 설정에 적는다(아래 ColorRefTagsCached)
+        // 작업은 지금 설정의 사본으로 돎 (도는 중에 스위치를 바꿔도 남은 장에 안 먹게, 검열 제거의 검토·방식도 시작 때 값 그대로)
+        // 표지 색 태그 캐시는 러너가 콜백으로 알려 주면 살아 있는 설정에 적음 (ColorRefTagsCached)
         var s = App.Settings.ShallowClone();
-        var pathSnapshot = s;   // 결과 경로도 같은 사본으로 — 작업 중 설정 창에서 출력 폴더를 바꿔도 이 작업의 결과물은 시작 때 폴더에 쓰인다
+        var pathSnapshot = s;   // 결과 경로도 같은 사본으로 (작업 중 출력 폴더를 바꿔도 시작 때 폴더에 씀)
         if (!s.EnableAutoColor && !s.EnableDecensor && !s.EnableTranslate)
         {
             TxtStatus.Text = Loc.T("켜진 기능이 없다냥 — 위 토글을 하나 이상 켜 줘냥");
@@ -418,19 +440,19 @@ public partial class MainWindow
         }
 
         // ComfyUI가 필요한 조합인데 미설치면 바로 안내
-        bool needComfy = s.UsesComfy;   // 채색 · 재생성/커스텀 검열 제거 · 글자 자리 다시 그리기(2026-11-26)
+        bool needComfy = s.UsesComfy;   // 채색 · 재생성/커스텀 검열 제거 · 글자 자리 다시 그리기
         if (needComfy && !s.ComfyAvailable)
         {
             TxtStatus.Text = Loc.T("채색·재생성·커스텀·글자 자리 다시 그리기는 ComfyUI가 필요하다냥 — 설정 → 구성요소에서 설치해 줘냥");
             return;
         }
 
-        // 멈췄다 재시작하면 이미 끝난 장은 건너뛴다 (Done 행 — 이번 세션에서 끝난 것; "검열 없음 — 원본 그대로다냥"도 끝난 장이다)
+        // 멈췄다 재시작하면 이미 끝난 장(Done)은 건너뜀 ('검열 없음'으로 끝난 장도 포함)
         var pending = _rows.Where(r => !r.Done).ToList();
         int skipped = _rows.Count - pending.Count;
         if (pending.Count == 0)
         {
-            // 전부 끝난 목록에서 다시 [작업 시작] = 전부 다시 돌리라는 뜻(설정을 바꿔 다시 돌리는 흔한 흐름) — 결과물을 덮어쓰니 한 번 묻는다
+            // 전부 끝난 목록에서 다시 시작하면 전부 다시 돌리라는 뜻 (결과물을 덮어쓰니 한 번 물음)
             if (System.Windows.MessageBox.Show(Loc.F($"모든 장({_rows.Count}장)이 이미 완료됐다냥. 전부 다시 돌릴까냥?\n결과물과 저장된 마스크가 새 결과로 바뀐다냥."), Loc.T("다시 돌리기"),
                     System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question) != System.Windows.MessageBoxResult.Yes)
             {
@@ -440,7 +462,7 @@ public partial class MainWindow
             foreach (var r in _rows)
             {
                 r.Done = false; r.OutPath = null; r.Stage = Loc.T("대기"); r.Started = r.Failed = r.Untranslated = false; r.Percent = 0;
-                if (r.ViewPath != r.Path) { r.ViewPath = r.Path; _ = LoadThumbAsync(r); }   // 이번에 실패·멈춘 장이 지난 결과를 이번 것인 양 보이지 않게
+                if (r.ViewPath != r.Path) { r.ViewPath = r.Path; _ = LoadThumbAsync(r); }   // 실패·멈춘 장이 지난 결과를 이번 것처럼 보이지 않게
             }
             pending = _rows.ToList(); skipped = 0;
         }
@@ -451,11 +473,11 @@ public partial class MainWindow
         RefreshEditedUi();   // 작업이 도는 동안에는 [고친 장 다시 렌더링]을 숨긴다
         TxtStatus.Text = skipped > 0 ? Loc.F($"완료된 {skipped}장은 건너뛰고 {pending.Count}장 작업 중이다냥...") : Loc.T("작업 중이다냥... (ฅ'ω'ฅ)");
 
-        // 작업이 끝나면 쓰고 남은 메모리를 운영체제에 돌려준다(MemoryTrim — 실제 40쪽 뒤 전용 바이트 790MB → 300MB대). 러너보다 먼저 적는다: 끝에서 러너(내장 모델)가 놓인 뒤에 모은다
+        // 끝나면 쓰고 남은 메모리를 돌려줌 (MemoryTrim), 러너보다 먼저 선언해야 러너가 놓인 뒤에 모음
         using var work = NekoManga.Core.Runtime.MemoryTrim.App.Hold();
         using var runner = new PipelineRunner(s);
         _runner = runner;
-        // 표지에서 새로 뽑은 색 태그는 살아 있는 설정에 적어 둔다(다음 작업이 다시 뽑지 않게) — 그사이 표지를 바꿨거나 이미 태그가 있으면 건드리지 않는다
+        // 새로 뽑은 표지 색 태그를 살아 있는 설정에 적음 (다음 작업이 안 뽑게), 표지가 바뀌었거나 태그가 있으면 그대로
         runner.ColorRefTagsCached = tags => Dispatcher.BeginInvoke(() =>
         {
             var live = App.Settings;
@@ -469,7 +491,7 @@ public partial class MainWindow
 
         var progress = new Progress<PageProgress>(p =>
         {
-            // 전체 경로로 찾는다 — 이름만 보면 vol1\01.jpg·vol2\01.jpg가 한 행에 겹친다
+            // 전체 경로로 찾음 (이름만 보면 vol1의 01.jpg와 vol2의 01.jpg가 한 행에 겹침)
             var row = _rows.FirstOrDefault(r => string.Equals(r.Path, p.File, StringComparison.OrdinalIgnoreCase));
             if (row == null) return;
             row.Started = true; row.Failed = p.Error != null;
@@ -477,8 +499,8 @@ public partial class MainWindow
             row.Stage = p.Error != null ? Loc.F($"실패 — {p.Error}")
                       : p.ReviewSummary != null ? Loc.F($"검토 대기 (더블클릭해 고친다냥) · {p.ReviewSummary}")
                       : p.Stage;
-            if (p.Percent >= 0) row.Percent = p.Percent;   // 경고 보고(-1)는 진행률을 건드리지 않는다
-            if (p.Done && p.Error == null) { row.Done = true; row.OutPath = PipelineRunner.OutputPathFor(pathSnapshot, row.Path); ShowResultFor(row); }   // 끝난 장은 바로 결과물로 (경로는 이 작업의 폴더로 박제)
+            if (p.Percent >= 0) row.Percent = p.Percent;   // 경고 보고(-1)는 진행률을 안 건드림
+            if (p.Done && p.Error == null) { row.Done = true; row.OutPath = PipelineRunner.OutputPathFor(pathSnapshot, row.Path); ShowResultFor(row); }   // 끝난 장은 바로 결과물로 (경로는 이 작업의 폴더로 고정)
             RefreshWaitingUi();
         });
 
@@ -500,25 +522,25 @@ public partial class MainWindow
         try
         {
             await Task.Run(() => runner.RunAsync(files, progress, _cts.Token));
-            RefreshResultViews();         // 목록 썸네일·미리보기를 결과물로 바꿔 바로 확인할 수 있게
+            RefreshResultViews();         // 목록 썸네일·미리보기를 결과물로
             var failed = _rows.Count(r => r.Failed);
-            // 번역이 실패해 검열 제거만 저장한 장은 실패가 아니지만 '전부 완료'로 덮지 않는다 — 번역기가 막히면 모든 장이 이렇게 끝난다(2026-11-30)
+            // 번역 실패로 검열 제거만 저장한 장은 '전부 완료'로 덮지 않음 (번역기가 막히면 모든 장이 이렇게 끝남)
             var untranslated = _rows.Count(r => r.Untranslated && !r.Failed);
             var done = failed == 0 && untranslated == 0
                 ? Loc.F($"전부 완료다냥! 총 {_rows.Count}장 (ﾉ´ヮ`)ﾉ*:･ﾟ✧")
                 : Loc.F($"완료 — 성공 {_rows.Count - failed}장 / 실패 {failed}장") + (untranslated > 0 ? Loc.F($" · 그 가운데 {untranslated}장은 번역에 실패해 검열 제거만 저장했다냥") : "");
             TxtStatus.Text = done;
-            // 화 전체 검수(설정에서 켰을 때만, 2026-11-28): 목록의 끝난 장 전부를 한 화로 본다 — [멈추기]로 그만둘 수 있다(그때는 아래의 '멈췄다냥'으로 간다. 장들은 이미 끝나 있다)
+            // 화 전체 검수 (설정에서 켰을 때만): 끝난 장 전부를 한 화로 봄, [멈추기]로 그만두면 아래 catch로 감
             if (s.EnableTranslate && s.TranslateChapterReview)
             {
-                // 검수는 번역기의 답을 기다린다(길면 몇 분) — 그 전에 러너를 놓는다: 내장 모델(메모리·VRAM)이 내려가고 이 작업의 ComfyUI 사용도 풀린다. 끝의 using이 한 번 더 놓아도 된다
+                // 검수는 번역기 답을 몇 분 기다리니 먼저 러너를 놓음 (모델 메모리·VRAM, ComfyUI 사용이 풀림, 끝의 using이 또 놓아도 됨)
                 runner.Dispose();
                 _runner = null;
-                work.Dispose();   // 번역·식자가 쓰고 남긴 메모리도 지금 돌려준다 — 답을 기다리는 동안 쥐고 있지 않게
+                work.Dispose();   // 번역·식자가 쓴 메모리도 지금 돌려줌 (답을 기다리는 동안 안 쥐게)
                 string note;
                 try { note = await ChapterReviewAsync(_rows.Where(r => r.Done && !r.Failed).Select(OutPathOf).ToList(), s, _cts.Token); }
-                catch (OperationCanceledException) { note = Loc.T("화 전체 검수를 멈췄다냥 — 결과는 그대로다냥"); }   // 작업은 이미 끝났다 — '멈췄다냥'으로 덮지 않는다
-                NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 검수가 고친 장을 다시 식자하며 쓴 것 — 위에서 이미 놓아 끝의 using은 모으지 않는다
+                catch (OperationCanceledException) { note = Loc.T("화 전체 검수를 멈췄다냥 — 결과는 그대로다냥"); }   // 작업은 이미 끝났으니 '멈춤'으로 덮지 않음
+                NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 검수가 다시 식자하며 쓴 메모리 (위에서 이미 놓아 끝의 using은 안 모음)
                 RefreshThumbsAfterReletter();
                 ShowPreview(FileList.SelectedItem as FileRow);
                 TxtStatus.Text = done + " · " + note;
@@ -527,7 +549,7 @@ public partial class MainWindow
         catch (OperationCanceledException)
         {
             TxtStatus.Text = Loc.T("멈췄다냥");
-            // 진행 중이던 장이 '번역 중' 같은 상태로 남지 않게 — 끝난(완료/실패) 장만 그대로 둔다
+            // 진행 중이던 장이 '번역 중' 같은 상태로 안 남게 (끝난 장만 그대로)
             foreach (var r in _rows)
                 if (!r.Done && !r.Failed && r.Started)
                     r.Stage = Loc.T("멈춤");
@@ -535,7 +557,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             TxtStatus.Text = Loc.F($"오류: {ex.Message}");
-            // 작업 전체가 오류로 끝났다(엔진이 안 뜸·모델 없음 등) — 도는 중이던 행이 '엔진 깨우는 중 10%'로 남지 않게(멈췄을 때와 같다). 까닭은 상태 줄에 있다
+            // 작업 전체가 오류로 끝나면(엔진 안 뜸 등) 도는 중이던 행이 '엔진 깨우는 중 10%'로 안 남게
             foreach (var r in _rows)
                 if (!r.Done && !r.Failed && r.Started)
                 { r.Stage = Loc.T("멈춤 — 오류로 작업이 끝났다냥"); r.Percent = 0; }
@@ -553,19 +575,19 @@ public partial class MainWindow
         }
     }
 
-    // ── 작업 중에 닫기 (2026-11-13 점검 8번) ──
-    // 전에는 묻지 않고 닫혔다: 프로세스가 끝나도 ComfyUI에 넣어 둔 생성은 끝까지 돌았다(멈추면 거두는 것은 [멈추기]의 길에만 있다).
-    // 묻고, 멈춘 뒤(그 길이 서버의 프롬프트를 거둔다) 닫는다.
+    // 작업 중에 닫기: 묻고, 멈춘 뒤 닫음
+    // 프로세스만 끝내면 ComfyUI에 넣어 둔 생성이 끝까지 돌고, 서버 프롬프트는 [멈추기] 길에서만 거둠
     private TaskCompletionSource? _jobDone;   // 도는 작업([시작]·묶음 다시 렌더링)이 뒷정리까지 끝나면 완료된다
     private bool _closeAsking, _closeAfterStop;
 
     /// <summary>작업([시작]·묶음 다시 렌더링)이 도는 중인가 — 설정 창의 [삭제]처럼 앱을 끝내는 길이 먼저 묻는다.</summary>
     internal bool IsJobRunning => _cts != null;
 
+    /// <summary>작업이 도는 중이면 묻고, 멈춘 뒤 닫음</summary>
     protected override async void OnClosing(CancelEventArgs e)
     {
         if (_cts == null || _closeAfterStop) { base.OnClosing(e); return; }
-        e.Cancel = true;            // 첫 await 전에 — 그 뒤에 바꾸면 창은 이미 닫혔다
+        e.Cancel = true;            // 첫 await 전에 해야 함 (그 뒤엔 창이 이미 닫힘)
         if (_closeAsking) return;   // 이미 묻는 중이거나 멈추는 중
         _closeAsking = true;
         try
@@ -574,8 +596,8 @@ public partial class MainWindow
                 System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
             if (_cts == null)
             {
-                // 묻는 동안 작업이 끝났다(메시지 상자는 화면 처리를 계속 돌린다) — 멈출 것이 없다. 아직 이 닫기 요청 안(await 전)이라 '예'면 그대로 닫히게 둔다.
-                // 여기서 Close()를 다시 부르면 닫히는 중의 창을 또 닫는 것이라 WPF가 던진다(2026-11-14 검수)
+                // 묻는 동안 작업이 끝났으면 멈출 것이 없음: 아직 닫기 요청 안이라 '예'면 그대로 닫히게 둠
+                // 여기서 Close()를 또 부르면 닫히는 중의 창을 다시 닫는 것이라 WPF가 던짐
                 if (answer == System.Windows.MessageBoxResult.Yes) { e.Cancel = false; base.OnClosing(e); }
                 return;
             }
@@ -584,16 +606,17 @@ public partial class MainWindow
             _cts.Cancel();
             TxtStatus.Text = Loc.T("멈추는 중이다냥 — 곧 닫힌다냥");
             IsEnabled = false;
-            // 멈춤은 단계 경계에서 걸린다(돌기 시작한 기본 모델 추론은 끝까지 간다) — 서버의 프롬프트를 거두는 데는 1초 안쪽(실측 0.6~0.8초). 오래 걸리면 기다리지 않고 닫는다.
-            // 작업은 아직 돌고 있으니(위에서 확인) 이 기다림은 반드시 한 번 물러났다 돌아온다 — 아래 Close()는 처음의 닫기 요청 밖에서 불린다
+            // 멈춤은 단계 경계에서 걸림 (돌기 시작한 추론은 끝까지 감), 15초 안에 안 끝나면 기다리지 않고 닫음
+            // 이 await는 반드시 한 번 물러나므로 아래 Close()는 처음의 닫기 요청 밖에서 불림
             if (done != null) await Task.WhenAny(done, Task.Delay(TimeSpan.FromSeconds(15)));
-            IsEnabled = true;   // 닫기가 어떤 까닭으로든 안 되면 꺼진 창으로 남지 않게
+            IsEnabled = true;   // 닫기가 안 돼도 꺼진 창으로 안 남게
             _closeAfterStop = true;
             Close();
         }
         finally { _closeAsking = false; }
     }
 
+    /// <summary>[멈추기] 단추: 도는 작업을 취소함</summary>
     private void BtnStop_Click(object sender, RoutedEventArgs e) => _cts?.Cancel();
 
     /// <summary>검토 대기 중인 장이 있을 때만 [대기 중 전부 진행] 버튼을 보인다.</summary>
@@ -752,6 +775,7 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>[결과 폴더] 단추: 출력 폴더(없으면 마지막 결과 폴더)를 탐색기로 엶</summary>
     private void BtnOpenOutput_Click(object sender, RoutedEventArgs e)
     {
         var dir = !string.IsNullOrWhiteSpace(App.Settings.OutputRoot) ? App.Settings.OutputRoot : _lastOutputDir;
@@ -761,8 +785,8 @@ public partial class MainWindow
             TxtStatus.Text = Loc.T("아직 결과물이 없다냥");
     }
 
-    /// <summary>목록에서 고른 원고의 결과물을 띄운다. 자동 감지가 놓친 검열을 거기서 직접 지울 수 있다.
-    /// 결과 파일이 없으면(아직 안 돌렸거나 검열이 없어 원본이 그대로 나간 경우) 원본을 연다.</summary>
+    /// <summary>고른 원고의 결과 창을 엶 (결과 파일이 없으면 원본을 엶, 창에서 놓친 검열을 직접 지울 수 있음)</summary>
+    /// <param name="row">열 행 (null이면 첫 행)</param>
     private void OpenResultFor(FileRow? row)
     {
         row ??= _rows.FirstOrDefault();
@@ -771,12 +795,12 @@ public partial class MainWindow
             TxtStatus.Text = Loc.T("먼저 이미지를 올려 줘냥");
             return;
         }
-        // 업데이트를 다 받으면 앱이 곧장 다시 시작된다 — 그사이 수정 창에서 [지우기]를 돌리거나 고치던 것이 말없이 끊기지 않게
+        // 업데이트를 다 받으면 앱이 곧장 다시 시작되니 수정 창의 작업이 말없이 끊기지 않게 막음
         if (_updating) { TxtStatus.Text = Loc.T("업데이트를 받는 중이다냥 — 곧 앱이 다시 시작된다냥"); return; }
-        // 화 전체 검수가 도는 동안에는 열지 않는다(단추는 꺼 두지만 목록의 두 번 클릭은 이리로 온다) — 창에서 고친 것과 검수의 고침이 서로를 덮는다
+        // 화 전체 검수 중엔 열지 않음 (목록 더블클릭은 단추를 꺼도 여기로 옴, 창에서 고친 것과 검수의 고침이 서로 덮음)
         if (_chapterReviewing) { TxtStatus.Text = Loc.T("화 전체 검수 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
 
-        // 창 안에서 ◀ ▶로 넘겨볼 수 있게 목록 전체를 넘긴다 (결과물 경로도 함께 — .neko 사이드카 위치)
+        // 창 안에서 ◀ ▶로 넘겨 보게 목록 전체를 넘김 (결과물 경로 = .neko 사이드카 위치도 함께)
         var pages = _rows.Select(r => new ResultWindow.PageRef(r.ViewPath, OutPathOf(r), r.Path)).ToList();
         var win = new ResultWindow(pages, Math.Max(0, _rows.IndexOf(row)),
             confirmPage: f => { var ok = _runner?.ConfirmPage(f) == true; if (ok) RefreshWaitingUi(); return ok; },
@@ -794,8 +818,8 @@ public partial class MainWindow
             canRerenderEdited: true) { Owner = this };
         win.ShowDialog();
 
-        // 창에서 고친 내용이 목록에도 바로 보이게 — 창이 저장하거나 다시 돌린 행만 결과물로 다시 푼다
-        // (전 행을 풀면 아직 안 돌린 '대기' 행이 지난 세션 결과를 보여 주고, 썸네일을 전부 다시 풀면 바뀐 장의 미리보기가 뒤로 밀린다)
+        // 창에서 고친 내용이 목록에도 보이게 창이 저장하거나 다시 돌린 행만 결과물로 다시 읽음
+        // (전 행을 읽으면 '대기' 행이 지난 세션 결과를 보이고 썸네일이 밀림)
         foreach (var r in _rows)
         {
             if (!win.ChangedSources.Contains(r.Path)) continue;
@@ -809,12 +833,15 @@ public partial class MainWindow
         else RefreshEditedUi();
     }
 
+    /// <summary>[결과 보기·수정] 단추</summary>
     private void BtnViewResult_Click(object sender, RoutedEventArgs e)
         => OpenResultFor(FileList.SelectedItem as FileRow);
 
+    /// <summary>목록 더블클릭: 그 장의 결과 창을 엶</summary>
     private void FileList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         => OpenResultFor(FileList.SelectedItem as FileRow);
 
+    /// <summary>[설정] 단추: 설정 창을 열고, 닫으면 바뀐 설정을 스위치·배지에 반영함</summary>
     private void BtnSettings_Click(object sender, RoutedEventArgs e)
     {
         new SettingsWindow { Owner = this }.ShowDialog();
@@ -827,8 +854,9 @@ public partial class MainWindow
         NoteSettingsApplyNextJob();
     }
 
-    // ── 업데이트 ──────────────────────────────────────────────
-    private bool _updating;   // 업데이트를 받는 중 — 다 받으면 앱이 바로 다시 시작되므로 그사이 작업을 시작하지 못하게 한다
+    // 업데이트
+    private bool _updating;   // 업데이트를 받는 중 (다 받으면 앱이 바로 다시 시작되므로 그사이 작업을 못 시작하게)
+    /// <summary>새 버전이 있으면 [새 버전!] 단추를 보임</summary>
     private async Task CheckUpdateAsync()
     {
         try
@@ -841,13 +869,14 @@ public partial class MainWindow
                 UiText.Bind(BtnUpdate, System.Windows.Controls.ContentControl.ContentProperty, () => Loc.F($"🎀 v{version} 업데이트!"));
             }
         }
-        catch { /* 오프라인 등 — 조용히 넘어간다 */ }
+        catch { /* 오프라인 등은 무시 */ }
     }
 
+    /// <summary>[새 버전!] 단추: 받아서 적용하고 앱을 다시 시작함 (작업 중이면 거절)</summary>
     private async void BtnUpdate_Click(object sender, RoutedEventArgs e)
     {
         if (_pendingUpdate == null) return;
-        // 적용하면 앱이 곧장 꺼졌다 다시 켜진다 — 도는 작업이 말없이 끊기고 엔진의 생성은 끝까지 돈다(창 닫기와 같은 길, 2026-11-13 점검 8번)
+        // 적용하면 앱이 곧장 꺼졌다 켜져서 도는 작업이 말없이 끊기고 엔진의 생성은 끝까지 돎 (창 닫기와 같은 문제)
         if (_cts != null) { TxtStatus.Text = Loc.T("작업이 도는 중이다냥 — 업데이트는 끝난 뒤에 해 줘냥 (앱이 다시 시작된다냥)"); return; }
         BtnUpdate.IsEnabled = false;
         _updating = true;

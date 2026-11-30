@@ -5,10 +5,11 @@ using Microsoft.Win32;
 
 namespace NekoManga.Core.Runtime;
 
-/// <summary>ComfyUI 묶음(채색·재생성·자가 학습)을 설치·실행하기 전에 PC가 조건을 갖췄는지 본다 (2026-10-20).
-/// 계기: 다른 PC(GTX 1660, 옛 드라이버)에서 ComfyUI 포터블의 torch(CUDA 13 빌드)가 `c10.dll … WinError 1114`로 죽음 — CUDA 13 런타임은
-/// NVIDIA 드라이버 580 이상이 필요하고, VC++ 2015–2022 x64 런타임도 있어야 한다. 설치 창에서 미리 알려 주고 받을 수 있게 안내한다.
-/// WMI(System.Management)는 설치본에서 어셈블리 로드 크래시 전력이 있어 쓰지 않는다 — nvidia-smi 프로세스·레지스트리·GC 메모리 정보만 쓴다.</summary>
+/// <summary>ComfyUI 묶음(채색·재생성·자가 학습)을 설치·실행하기 전에 PC가 조건을 갖췄는지 점검함</summary>
+/// <remarks>
+/// torch(CUDA 13 빌드)는 NVIDIA 드라이버 580 이상과 VC++ 2015-2022 x64 런타임이 없으면 WinError 1114로 죽음 → 설치 창에서 미리 알림.
+/// WMI(System.Management)는 설치본에서 어셈블리 로드가 터진 적이 있어 안 씀 (nvidia-smi 프로세스·레지스트리·GC 메모리 정보만 씀).
+/// </remarks>
 public static class SystemCheck
 {
     public const int MinDriverMajor = 580;          // CUDA 13.x 런타임 최소 드라이버 (R580)
@@ -16,35 +17,39 @@ public static class SystemCheck
     public const string DriverUrl = "https://www.nvidia.com/Download/index.aspx?lang=kr";
     public const string VcRedistUrl = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
 
+    /// <summary>nvidia-smi가 읽은 카드 하나</summary>
     public sealed record Gpu(string Name, string Driver, int DriverMajor, int MemoryMb);
+    /// <summary>점검 항목 하나 (실패한 Blocking 항목은 설치를 막고 나머지는 경고)</summary>
     public sealed record Item(string Title, bool Ok, bool Blocking, string Detail, string? FixUrl, string? FixLabel);
-    /// <summary>GpuTooOld = 막은 까닭이 '어느 묶음으로도 채색 엔진을 못 돌리는 옛 NVIDIA 카드'(<see cref="NvidiaTooOld(IReadOnlyList{Gpu}, IReadOnlyList{string})"/>)다 —
-    /// 이때는 "위 항목을 해결한 뒤…" 같은, 따를 수 없는 뒷말을 붙이지 않는다.</summary>
+    /// <summary>점검 결과</summary>
+    /// <param name="GpuTooOld">막은 까닭이 옛 NVIDIA 카드(어느 묶음도 못 돌림)면 true. 따를 수 없는 "위 항목을 해결한 뒤…" 뒷말을 안 붙임</param>
     public sealed record Report(IReadOnlyList<Item> Items, bool GpuTooOld = false)
     {
         public bool HasBlocking => Items.Any(i => !i.Ok && i.Blocking);
         public bool HasWarning => Items.Any(i => !i.Ok && !i.Blocking);
         public string Summary => string.Join("\n", Items.Where(i => !i.Ok).Select(i => (i.Blocking ? "✖ " : "⚠ ") + i.Title + " — " + i.Detail));
 
-        /// <summary>설치 창이 막힌 항목들 아래에 붙이는 말. 너무 오래된 카드는 해결할 항목이 없으니(2026-11-11 검수: 그래도 "위 항목을 해결한 뒤 [다시 확인]…"이 붙었다)
-        /// 판정이 틀릴 수 있는 한 가지 경우 — 새 카드를 막 달아 드라이버가 아직 없는 PC — 에 할 일만 적는다.</summary>
+        /// <summary>설치 창이 막힌 항목들 아래에 붙이는 말</summary>
+        /// <remarks>너무 오래된 카드는 해결할 항목이 없어서, 판정이 틀릴 수 있는 경우(새 카드를 막 달아 드라이버가 없음)에 할 일만 적음</remarks>
         public string BlockedNote => Loc.T("번역·검열 감지·기본 복원은 영향 없이 설치된다냥. ") +
             (GpuTooOld ? Loc.T("새 그래픽카드를 방금 달았다면 드라이버를 설치한 뒤 [다시 확인]을 눌러 줘냥.") : Loc.T("위 항목을 해결한 뒤 [다시 확인]을 누르면 엔진도 이어서 받는다냥."));
 
-        /// <summary>엔진 묶음을 건너뛰고 내장 엔진만 설치했을 때 설치 창 아래 줄에 적는 말.</summary>
+        /// <summary>엔진 묶음을 건너뛰고 내장 엔진만 설치했을 때 설치 창 아래 줄에 적는 말</summary>
         public string LeftoverNote => GpuTooOld
             ? Loc.T("내장 엔진은 준비됐다냥. 이 그래픽카드로는 채색 엔진을 못 써 받지 않았다냥 — 번역·기본 검열 제거는 바로 쓸 수 있다냥.")
             : Loc.T("내장 엔진은 준비됐다냥. 채색 엔진은 위 조건을 해결한 뒤 [다시 확인] → [준비 시작!]으로 받는다냥.");
     }
 
-    /// <summary>nvidia-smi로 드라이버·GPU 이름·VRAM을 읽는다. 여러 장이면 엔진이 쓸 카드(<see cref="PickNvidiaGpu"/>). 드라이버가 없으면 null.</summary>
+    /// <summary>nvidia-smi로 드라이버·GPU 이름·VRAM을 읽음</summary>
+    /// <returns>엔진이 쓸 카드 (PickNvidiaGpu). 드라이버가 없으면 null</returns>
     public static Gpu? QueryNvidia() => PickNvidiaGpu(QueryNvidiaAll());
 
-    /// <summary>nvidia-smi가 보는 NVIDIA 카드 전부(지금 꽂혀 있는 카드). 드라이버가 없거나 nvidia-smi가 답하지 않으면 빈 목록.
-    /// 멈춘 nvidia-smi는 부를 때마다 8초를 기다리게 한다 — 한 흐름(점검 + 맞춤 설정, 로그 진단)에서는 한 번만 부르고 그 목록을 받는 오버로드
-    /// (<see cref="DetectVendor(IReadOnlyList{Gpu})"/>·<see cref="CheckForComfy(string, IReadOnlyList{Gpu})"/>·AutoTune.Build)로 넘겨 쓴다.
-    /// 2026-11-11까지 AutoTune.Build와 DiagnoseComfyLog가 두 번씩, 설치 창은 열릴 때 세 번 불렀다.
-    /// 결과를 붙잡아 두지는 않는다(캐시 없음) — 앱을 켜 둔 채 드라이버를 올리거나 카드를 바꾼 뒤의 [다시 확인]은 새로 물어야 한다.</summary>
+    /// <summary>nvidia-smi가 보는 NVIDIA 카드 전부를 읽음</summary>
+    /// <returns>꽂힌 카드 목록. 드라이버가 없거나 nvidia-smi가 답하지 않으면 빈 목록</returns>
+    /// <remarks>
+    /// 멈춘 nvidia-smi는 부를 때마다 8초를 기다리게 함 → 한 흐름(점검 + 맞춤 설정, 로그 진단)에서는 한 번만 부름
+    /// 그 목록을 받는 오버로드로 넘겨 씀. 캐시는 안 함 (드라이버를 올리거나 카드를 바꾼 뒤의 [다시 확인]은 새로 물어야 함)
+    /// </remarks>
     public static IReadOnlyList<Gpu> QueryNvidiaAll()
     {
         try
@@ -53,15 +58,17 @@ public static class SystemCheck
             { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
             using var p = Process.Start(psi);
             if (p == null) return [];
-            // 출력은 카드 한 장에 한 줄뿐이라 파이프가 차지 않는다 — 먼저 기다려야 nvidia-smi가 멈춘 경우(드라이버 크래시 뒤 흔함) 8초 타임아웃이 먹는다
+            // 출력이 짧아 파이프가 안 참 → 먼저 기다려야 멈춘 nvidia-smi(드라이버 크래시 뒤 흔함)에 8초 타임아웃이 먹음
             if (!p.WaitForExit(8000)) { try { p.Kill(); } catch { } return []; }
             return ParseNvidiaSmi(p.StandardOutput.ReadToEnd());
         }
         catch { return []; }
     }
 
-    /// <summary>nvidia-smi `--query-gpu=driver_version,name,memory.total --format=csv,noheader,nounits` 출력을 카드마다 읽는다. 꼴이 맞지 않는 줄(오류 문구 등)은 건너뛴다.
-    /// 2026-11-11: 첫 줄만 읽어서, 화면용 옛 카드가 앞 순서(PCI 순)에 있으면 같이 꽂은 새 카드를 보지 못했다.</summary>
+    /// <summary>nvidia-smi csv 출력을 카드마다 읽음</summary>
+    /// <param name="output">nvidia-smi 출력 (카드당 한 줄: 드라이버, 이름, VRAM)</param>
+    /// <returns>카드 목록. 꼴이 안 맞는 줄(오류 문구 등)은 건너뜀</returns>
+    /// <remarks>첫 줄만 읽으면 화면용 옛 카드가 앞 순서(PCI 순)일 때 같이 꽂은 새 카드를 못 봄</remarks>
     internal static IReadOnlyList<Gpu> ParseNvidiaSmi(string output)
     {
         var list = new List<Gpu>();
@@ -70,7 +77,7 @@ public static class SystemCheck
             var parts = line.Split(',').Select(s => s.Trim()).ToArray();
             if (parts.Length < 3) continue;
             int major = int.TryParse(parts[0].Split('.')[0], out var m) ? m : 0;
-            // 쉼표가 든 오류 문구나 값을 못 읽은 카드('[Unknown Error]')는 카드로 세지 않는다 — 금지 목록에 안 걸리는 이름이라 '지원 카드'로 뽑힌다
+            // 쉼표 든 오류 문구·값을 못 읽은 카드('[Unknown Error]')는 안 셈 (금지 목록에 안 걸려 '지원 카드'로 뽑히기 때문)
             if (major == 0 || parts[1].Length == 0 || parts[1].StartsWith('[')) continue;
             int mem = int.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var mm) ? mm : 0;
             list.Add(new Gpu(parts[1], parts[0], major, mem));
@@ -78,7 +85,8 @@ public static class SystemCheck
         return list;
     }
 
-    /// <summary>VC++ 2015–2022 x64 런타임 버전 (설치돼 있지 않으면 null). 레지스트리 HKLM\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64.</summary>
+    /// <summary>VC++ 2015-2022 x64 런타임 버전을 레지스트리에서 읽음</summary>
+    /// <returns>버전. 설치돼 있지 않으면 null</returns>
     public static Version? VcRuntime()
     {
         try
@@ -93,90 +101,109 @@ public static class SystemCheck
         catch { return null; }
     }
 
+    /// <summary>PC의 RAM 크기(GB)를 GC 정보로 읽음. 못 읽으면 0</summary>
     public static double RamGb()
     {
         try { return GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1073741824.0; } catch { return 0; }
     }
 
-    /// <summary>CUDA 13이 버린 세대(compute capability 7.5 미만 — 케플러·맥스웰·파스칼·볼타와 그 이전)인지 이름으로 거칠게 판정.
-    /// 옛 세대는 더 늘지 않는 닫힌 목록이라 그 이름 꼴을 빠짐없이 적고, 어느 꼴에도 걸리지 않는 이름(모르는 이름·앞으로 나올 카드)은 지원으로 본다 —
-    /// 지원 카드를 막는 쪽이 더 해롭다(멀쩡한 카드에 구형 묶음을 받거나 설치가 막힌다).</summary>
+    /// <summary>CUDA 13이 버린 세대(튜링 앞: 케플러·맥스웰·파스칼·볼타와 그 이전)인지 이름으로 거칠게 판정</summary>
+    /// <param name="name">그래픽카드 이름</param>
+    /// <returns>버린 세대면 true</returns>
+    /// <remarks>
+    /// 옛 세대는 더 안 느는 닫힌 목록이라 이름 꼴을 빠짐없이 적음
+    /// 어느 꼴에도 안 걸리면(모르는 이름·앞으로 나올 카드) 지원으로 봄: 지원 카드를 막는 쪽이 더 해로움
+    /// </remarks>
     public static bool LooksUnsupportedByCuda13(string name) => Cuda13Dropped.IsMatch(name);
 
-    // 튜링 이후(GTX 16xx, RTX 전부, MX450·MX550·MX570, NVIDIA T400·T600·T1000, Quadro T·RTX, TITAN RTX, Tesla T4, A100·H100 …)는 어느 꼴에도 걸리지 않아야 한다.
-    // 2026-11-10: 옛 목록('GTX 9'·'GTX 10'·'GT 7'·'MX1~3'·'QUADRO P/M' …)이 1세대 맥스웰(GTX 750 Ti·Quadro K2200·GeForce 940MX)과
-    // 케플러(GTX 780)를 빠뜨려, 자동 감지가 이 카드들에 CUDA 13 포터블을 고르고 'RTX 20 이상' 선택도 막지 못했다.
+    // 튜링 이후(GTX 16xx, RTX 전부, MX450·550·570, T400·600·1000, Quadro T·RTX, TITAN RTX, Tesla T4, A100·H100 등)는
+    // 어느 꼴에도 걸리면 안 됨
+    // 1세대 맥스웰(GTX 750 Ti·Quadro K2200·940MX)과 케플러(GTX 780)는 걸려야 함
     private static readonly Regex Cuda13Dropped = new(string.Join("|",
-        @"\bGTX ?(?:\d{3}|10\d\d)(?!\d)",           // 세 자리 GTX 전부(GTX 6xx·7xx·9xx, 노트북 860M·980M 포함)와 GTX 10xx — GTX 16xx(튜링)는 걸리지 않는다
-        @"\bGTX TITAN|\bTITAN [XV]",                // GTX TITAN·Black·Z·X(케플러·맥스웰), TITAN X·Xp(파스칼), TITAN V(볼타) — TITAN RTX는 지원
-        @"\bGTS? ?\d",                              // GT 710~740·GT 1030 등 — GT·GTS는 튜링부터 없다
-        @"\bGEFORCE \d",                            // 노트북 940MX·930MX·920MX·9xxM·8xxM처럼 시리즈 글자 없이 숫자가 붙는 이름
-        @"\bMX ?[1-3]\d\d(?!\d)",                   // MX110~MX350 — MX450·MX550·MX570은 지원
-        @"\bQUADRO (?:[KMP]\d|G[PV]100|\d|FX|NVS)", // Quadro K·M·P 시리즈, GP100·GV100, 페르미 Quadro 4000류, FX·NVS — Quadro T·RTX는 지원
+        @"\bGTX ?(?:\d{3}|10\d\d)(?!\d)",           // 세 자리 GTX 전부(6xx·7xx·9xx, 노트북 포함)와 GTX 10xx. GTX 16xx(튜링)는 제외
+        @"\bGTX TITAN|\bTITAN [XV]",                // GTX TITAN·Black·Z·X, TITAN X·Xp·V. TITAN RTX는 지원
+        @"\bGTS? ?\d",                              // GT 710~740·GT 1030 등 (GT·GTS는 튜링부터 없음)
+        @"\bGEFORCE \d",                            // 시리즈 글자 없이 숫자가 붙는 노트북 이름 (940MX·9xxM·8xxM)
+        @"\bMX ?[1-3]\d\d(?!\d)",                   // MX110~MX350. MX450·550·570은 지원
+        @"\bQUADRO (?:[KMP]\d|G[PV]100|\d|FX|NVS)", // Quadro K·M·P, GP100·GV100, 페르미 4000류, FX·NVS. Quadro T·RTX는 지원
         @"\bNVS \d",                                // NVS 310·510·810
-        @"\bTESLA [KMPVCS]",                        // Tesla K80·M60·P40·V100·PG503(볼타)과 페르미 C2050·M2090 — Tesla T4(튜링)·A100 등은 지원
-        @"\bGRID [KMPV]\d",                         // 가상 GPU GRID K520·M60·P40·V100 — GRID T4는 지원
-        @"\bP10[246]-\d"),                          // 채굴 카드 P102-100·P104-100·P106-100(파스칼)
+        @"\bTESLA [KMPVCS]",                        // Tesla K80·M60·P40·V100·PG503과 페르미 C2050·M2090. T4·A100 등은 지원
+        @"\bGRID [KMPV]\d",                         // 가상 GPU GRID K520·M60·P40·V100. GRID T4는 지원
+        @"\bP10[246]-\d"),                          // 채굴 카드 P102-100·P104-100·P106-100
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    /// <summary>구형 묶음(CUDA 12.6)으로도 채색 엔진을 돌릴 수 없는 세대(케플러·페르미와 그 이전)인지 이름으로 판정 (2026-11-11).
-    /// 이 세대의 드라이버는 47x(케플러)·39x(페르미)에서 끝났는데 CUDA 12.6 런타임은 드라이버 <see cref="MinDriverMajorCu126"/> 이상이 필요하고 torch 빌드도 이 세대를 뺐다.
-    /// 예전에는 'GTX 10 이하'로 묶여 "최신 드라이버로 올리세요"라는, 따를 수 없는 안내를 받았다.
-    /// <see cref="LooksUnsupportedByCuda13"/>와 반대로 **확실한 이름만** 적는다 — 여기서 틀리면 드라이버만 올리면 되는 카드(맥스웰·파스칼)에 "쓸 수 없어요"라고 말하게 된다.
-    /// 그래서 같은 번호대에 맥스웰이 섞인 이름은 뺐다: GTX 745·750·750 Ti, GTX 860M(케플러판·맥스웰판이 같은 이름), GeForce 830M~845M·910M~940M,
-    /// Quadro K620·K1200·K2200(M), NVS(810이 맥스웰). 이런 카드는 지금처럼 드라이버 버전 점검이 맡는다.
-    /// 이름만으로 끝내지도 않는다 — <see cref="NvidiaTooOld(IReadOnlyList{Gpu}, IReadOnlyList{string})"/>가 드라이버 버전과 함께 본다.</summary>
+    /// <summary>구형 묶음(CUDA 12.6)으로도 채색 엔진을 못 돌리는 세대(케플러·페르미와 그 이전)인지 이름으로 판정</summary>
+    /// <param name="name">그래픽카드 이름</param>
+    /// <returns>그 세대면 true</returns>
+    /// <remarks>
+    /// 이 세대의 드라이버는 47x(케플러)·39x(페르미)에서 끝났고, CUDA 12.6 런타임은 드라이버 MinDriverMajorCu126 이상이 필요함
+    /// torch 빌드도 이 세대를 뺌
+    /// LooksUnsupportedByCuda13와 달리 확실한 이름만 적음 (틀리면 드라이버만 올리면 되는 맥스웰·파스칼에 "쓸 수 없다"고 말하게 됨)
+    /// 그래서 맥스웰이 섞인 이름(GTX 745·750·860M, GeForce 830M~845M·910M~940M, Quadro K620·K1200·K2200, NVS)은 뺌
+    /// 그런 카드는 드라이버 버전 점검이 맡고, NvidiaTooOld도 이름만으로 끝내지 않고 드라이버 버전과 같이 봄
+    /// </remarks>
     public static bool LooksTooOldForGpuEngine(string name) => TooOldForCu126.IsMatch(name);
 
-    // 여기 걸리는 이름은 모두 Cuda13Dropped에도 걸려야 한다(테스트가 확인) — 아니면 PickNvidiaGpu가 '지원 세대'로 먼저 뽑는다.
+    // 여기 걸리는 이름은 Cuda13Dropped에도 걸려야 함 (테스트가 확인. 아니면 PickNvidiaGpu가 '지원 세대'로 먼저 뽑음)
     private static readonly Regex TooOldForCu126 = new(string.Join("|",
-        @"\bGT[XS]? ?[1-6]\d\d(?!\d)",              // GT·GTS·GTX 1xx~6xx(노트북 M·MX 포함) — 전부 케플러 이전. 네 자리(GT 1030·GTX 1060·GTX 1650)는 걸리지 않는다
-        @"\bGT ?7\d\d",                             // GT 705~740, GT 720M~755M — 케플러이거나 페르미 재탕(GT 710·730 포함)
-        @"\bGTX ?7[6-8]\d",                         // GTX 760·770·780(Ti), 760M~780M — 케플러. GTX 745·750(Ti)는 맥스웰이라 뺀다
-        @"\bGTX ?8[78]0M",                          // GTX 870M·880M — 케플러. 850M은 맥스웰, 860M은 두 가지가 같은 이름
-        @"\bGTX TITAN(?! ?X)",                      // GTX TITAN·Black·Z — 케플러. GTX TITAN X는 맥스웰
-        @"\bGEFORCE (?:[2-7]\d\d(?!\d)|8[0-2][05]M)", // 시리즈 글자 없는 GeForce 210·605·705M·710M, 800M~825M — 페르미·케플러 이전
-        @"\bQUADRO K(?:420|600|2000D?|4[02]00|5[02]00|6000|500M|[56]10M|[1-5][01]00M)(?!\d)",   // 케플러 Quadro K — K620·K1200·K2200(M)은 맥스웰
-        @"\bQUADRO (?:\d|FX)",                      // 페르미 Quadro 600·2000·4000·5000·6000, Quadro 410(케플러), FX
-        @"\bTESLA (?:K\d|[CMS][12]0\d\d)",          // Tesla K10~K80(케플러), 페르미 C2050·M2090·S2050 — Tesla M4·M10·M40·M60(맥스웰)은 숫자가 짧아 걸리지 않는다
-        @"\bGRID K\d"),                             // GRID K1·K2·K340·K520 — 케플러
+        @"\bGT[XS]? ?[1-6]\d\d(?!\d)",              // GT·GTS·GTX 1xx~6xx(노트북 포함)는 전부 케플러 이전. 네 자리(GT 1030·GTX 1060·1650)는 제외
+        @"\bGT ?7\d\d",                             // GT 705~740, 720M~755M (케플러 또는 페르미 재탕, GT 710·730 포함)
+        @"\bGTX ?7[6-8]\d",                         // GTX 760·770·780(Ti), 760M~780M (케플러). GTX 745·750(Ti)는 맥스웰이라 제외
+        @"\bGTX ?8[78]0M",                          // GTX 870M·880M (케플러). 850M은 맥스웰, 860M은 둘이 같은 이름이라 제외
+        @"\bGTX TITAN(?! ?X)",                      // GTX TITAN·Black·Z (케플러). TITAN X는 맥스웰이라 제외
+        @"\bGEFORCE (?:[2-7]\d\d(?!\d)|8[0-2][05]M)", // 시리즈 글자 없는 GeForce 210·605·705M·710M, 800M~825M (페르미·케플러)
+        @"\bQUADRO K(?:420|600|2000D?|4[02]00|5[02]00|6000|500M|[56]10M|[1-5][01]00M)(?!\d)",   // 케플러 Quadro K. K620·K1200·K2200(M)은 맥스웰이라 제외
+        @"\bQUADRO (?:\d|FX)",                      // 페르미 Quadro 600·2000·4000·5000·6000, 410(케플러), FX
+        @"\bTESLA (?:K\d|[CMS][12]0\d\d)",          // Tesla K10~K80, 페르미 C2050·M2090·S2050. M4·M10·M40·M60(맥스웰)은 숫자가 짧아 제외
+        @"\bGRID K\d"),                             // GRID K1·K2·K340·K520 (케플러)
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    /// <summary>꽂힌 NVIDIA 카드가 모두 채색 엔진을 돌릴 수 없는 옛 세대인지. smi = <see cref="QueryNvidiaAll"/>가 낸 목록 — 레지스트리의 어댑터 이름도 같이 본다.</summary>
+    /// <summary>꽂힌 NVIDIA 카드가 모두 채색 엔진을 못 돌리는 옛 세대인지 판정함</summary>
+    /// <param name="smi">QueryNvidiaAll 목록 (레지스트리의 어댑터 이름도 같이 봄)</param>
+    /// <returns>모두 옛 세대면 true</returns>
     public static bool NvidiaTooOld(IReadOnlyList<Gpu> smi) => NvidiaTooOld(smi, DisplayAdapters());
 
-    /// <summary>판정 — 하드웨어를 묻지 않는다. adapters = 레지스트리 DriverDesc 전부(<see cref="DisplayAdapters"/>).
-    /// nvidia-smi가 답했으면 그 카드들이 모두 이름이 옛 세대이고 드라이버도 <see cref="MinDriverMajorCu126"/> 미만일 때만.
-    /// 드라이버가 528 이상이면 그 드라이버가 붙은 카드는 케플러·페르미일 수 없으니(그 세대용 드라이버는 47x에서 끝났다) 이름이 어떻게 보이든 드라이버 쪽을 믿는다.
-    /// nvidia-smi가 답하지 않으면(페르미의 39x 드라이버는 nvidia-smi를 PATH에 두지 않는다) 레지스트리에 NVIDIA 이름이 있을 때만.
-    /// 어느 쪽이든 **옛 NVIDIA·인텔·AMD·가상 어댑터로 알아보지 못한 어댑터가 레지스트리에 하나라도 있으면 '너무 오래됨'이라고 하지 않는다**(<see cref="MayBeAnotherCard"/>).
-    /// 2026-11-11 검수: 옛 카드를 새 카드로 바꾼 직후에는 새 카드가 드라이버 없이 'Microsoft 기본 디스플레이 어댑터'로 잡히고 NVIDIA 이름은 뽑아낸 옛 카드의 흔적뿐이라
-    /// (GTX 770 흔적 + 기본 어댑터) "너무 오래됐어요"라고 잘못 말하고 [드라이버 받기]도 감췄다. nvidia-smi가 답해도 같다 — 옛 드라이버(47x)는 같이 꽂힌 새 카드를 보지 못한다.
-    /// 그럴 때는 예전(v1.8.2)처럼 드라이버 안내를 보인다: 새 카드라면 드라이버를 깔면 풀리고, 정말 옛 카드뿐이었다면 예전과 같은 안내를 볼 뿐이다.
-    /// 남는 한계: 뽑아낸 카드의 흔적 키와 꽂혀 있는 카드를 레지스트리로는 가를 수 없다 — 흔적 키만 남은 PC(새 카드를 옛 카드로 되돌린 경우, 목록에 없는 원격 화면 프로그램)는
-    /// 옛 카드뿐이어도 드라이버 안내를 본다. 반대로 새 카드가 아예 어댑터로 잡히지 않은 PC는 여전히 '너무 오래됨'을 본다(그래서 안내 끝에 <see cref="NewCardHint"/>와 드라이버 주소를 남긴다).</summary>
+    /// <summary>옛 세대 판정 (하드웨어를 묻지 않음)</summary>
+    /// <param name="smi">nvidia-smi가 본 카드</param>
+    /// <param name="adapters">레지스트리 DriverDesc 목록 (DisplayAdapters)</param>
+    /// <returns>'너무 오래됨'이면 true</returns>
+    /// <remarks>
+    /// nvidia-smi가 답하면 카드가 모두 이름이 옛 세대이고 드라이버가 MinDriverMajorCu126 미만일 때만
+    /// 드라이버가 그 이상이면 이름과 상관없이 드라이버를 믿음
+    /// 답하지 않으면(페르미의 39x 드라이버는 nvidia-smi를 PATH에 안 둠) 레지스트리에 NVIDIA 이름이 있을 때만
+    /// 못 알아본 어댑터가 하나라도 있으면 false (MayBeAnotherCard)
+    /// 카드를 막 바꾼 PC는 새 카드가 드라이버 없이 기본 어댑터로 잡히고 옛 카드 흔적만 남아 잘못 말하게 되기 때문
+    /// 한계: 흔적 키와 꽂힌 카드를 레지스트리로 못 가름
+    /// 새 카드가 어댑터로도 안 잡히면 '너무 오래됨'이 나오니 안내 끝에 드라이버 주소를 남김
+    /// </remarks>
     internal static bool NvidiaTooOld(IReadOnlyList<Gpu> smi, IReadOnlyList<string> adapters)
     {
         if (adapters.Any(MayBeAnotherCard)) return false;
         return smi.Count > 0 ? smi.All(g => g.DriverMajor < MinDriverMajorCu126 && LooksTooOldForGpuEngine(g.Name))
-                             : NvidiaAdapters(adapters).Count > 0;   // 옛 세대가 아닌 NVIDIA 이름은 위에서 이미 걸렀다 — 남은 NVIDIA 이름은 전부 옛 세대
+                             : NvidiaAdapters(adapters).Count > 0;   // 옛 세대가 아닌 NVIDIA 이름은 위에서 걸러서 남은 건 전부 옛 세대
     }
 
-    /// <summary>레지스트리의 이 어댑터가 '옛 NVIDIA 카드 말고 다른 그래픽카드'일 수 있는지 — 정체를 아는 것(너무 오래된 NVIDIA, 드라이버가 깔린 인텔·AMD, 가상·원격 화면)만 빼고 전부 그렇다고 본다.
-    /// 드라이버 없는 카드의 이름은 Windows 언어마다 달라('Microsoft Basic Display Adapter'·'Microsoft 기본 디스플레이 어댑터') 그 이름을 찾지 않고 아는 이름을 뺀다.
-    /// 옛 세대가 아닌 NVIDIA 이름(RTX 4070 등)도 여기 걸린다 — 꽂혀 있는데 지금 드라이버가 못 보는 카드일 수 있다.</summary>
+    /// <summary>이 어댑터가 '옛 NVIDIA 카드 말고 다른 그래픽카드'일 수 있는지</summary>
+    /// <param name="a">레지스트리 어댑터 이름</param>
+    /// <returns>정체를 아는 것(너무 오래된 NVIDIA, 드라이버가 깔린 인텔·AMD, 가상·원격 화면)만 빼고 true</returns>
+    /// <remarks>
+    /// 드라이버 없는 카드 이름은 Windows 언어마다 달라서('Microsoft Basic Display Adapter'·'Microsoft 기본 디스플레이 어댑터')
+    /// 그 이름을 찾지 않고 아는 이름을 뺌
+    /// 옛 세대가 아닌 NVIDIA 이름(RTX 4070 등)도 true (꽂혀 있는데 지금 드라이버가 못 보는 카드일 수 있음)
+    /// </remarks>
     private static bool MayBeAnotherCard(string a) =>
         !IsVirtualName(a) && !IsRemoteDisplayName(a) && !IsAmdName(a) && !a.Contains("Intel", StringComparison.OrdinalIgnoreCase) && !LooksTooOldForGpuEngine(a);
 
-    // 그래픽카드가 아닌 화면 어댑터 가운데 이름에 'Virtual'이 없는 흔한 것: 원격 데스크톱(Microsoft Remote Display Adapter), Hyper-V 화면, Citrix 등의 Indirect Display, USB 독(DisplayLink), spacedesk.
-    // IsVirtualName에 넣지 않은 까닭: 그쪽은 자동 감지·내장 AI의 VRAM 기준이 같이 쓴다 — '너무 오래됨' 판정에만 쓴다.
+    /// <summary>그래픽카드가 아닌 화면 어댑터(원격 데스크톱·Hyper-V·Indirect Display·DisplayLink·spacedesk)인지</summary>
+    /// <remarks>IsVirtualName에 안 넣은 이유: 그쪽은 자동 감지·내장 AI의 VRAM 기준도 같이 써서, '너무 오래됨' 판정에만 씀</remarks>
     private static bool IsRemoteDisplayName(string a) =>
         new[] { "Remote Display", "Hyper-V", "Indirect Display", "DisplayLink", "spacedesk" }.Any(k => a.Contains(k, StringComparison.OrdinalIgnoreCase));
 
     public const string AmdDriverUrl = "https://www.amd.com/en/support/download/drivers.html";
     public const int MinDriverMajorCu126 = 528;      // CUDA 12.6 런타임(마이너 버전 호환)의 사실상 최소 드라이버
 
-    /// <summary>레지스트리의 디스플레이 어댑터(DriverDesc) 목록 — WMI 없이 그래픽카드 이름·벤더를 본다.</summary>
+    /// <summary>레지스트리의 디스플레이 어댑터 이름(DriverDesc) 목록을 읽음 (WMI 없이 카드 이름·벤더를 봄)</summary>
+    /// <returns>어댑터 이름들. 못 읽으면 빈 목록</returns>
     public static IReadOnlyList<string> DisplayAdapters()
     {
         var list = new List<string>();
@@ -194,7 +221,9 @@ public static class SystemCheck
         return list;
     }
 
-    /// <summary>레지스트리 `HardwareInformation.qwMemorySize`로 어댑터 VRAM(MB)을 읽는다 — nvidia-smi가 없는 AMD도 된다. 모르면 0.</summary>
+    /// <summary>레지스트리 HardwareInformation.qwMemorySize로 어댑터 VRAM을 읽음 (nvidia-smi가 없는 AMD도 됨)</summary>
+    /// <param name="adapterName">어댑터 이름 (DriverDesc)</param>
+    /// <returns>VRAM (MB). 모르면 0</returns>
     public static int AdapterVramMb(string adapterName)
     {
         try
@@ -205,7 +234,7 @@ public static class SystemCheck
             {
                 using var k = cls.OpenSubKey(sub);
                 if (k?.GetValue("DriverDesc") is not string d || d != adapterName) continue;
-                // 같은 이름의 000N 키가 여럿(드라이버 재설치 흔적)일 수 있다 — 값이 없는 유령 키는 건너뛰고 계속 찾는다
+                // 같은 이름의 000N 키가 여럿일 수 있음 (드라이버 재설치 흔적) → 값 없는 유령 키는 건너뛰고 계속 찾음
                 var v = k.GetValue("HardwareInformation.qwMemorySize") ?? k.GetValue("HardwareInformation.MemorySize");
                 long bytes = v switch
                 {
@@ -222,8 +251,9 @@ public static class SystemCheck
         return 0;
     }
 
-    /// <summary>가상 어댑터를 뺀 그래픽카드 중 전용 VRAM이 가장 큰 것(MB) — 레지스트리만 읽어 빠르다. 모르면 0.
-    /// 내장 그래픽은 전용 메모리가 작게(수백 MB~1GB) 잡히므로 '내장 AI를 GPU에 올려도 되는가'의 기준으로 쓴다(Engine.OnnxEnv.GpuAllowed).</summary>
+    /// <summary>가상 어댑터를 뺀 그래픽카드 중 전용 VRAM이 가장 큰 것을 읽음 (레지스트리만 읽어 빠름)</summary>
+    /// <returns>VRAM (MB). 모르면 0</returns>
+    /// <remarks>내장 그래픽은 전용 메모리가 작게(수백 MB~1GB) 잡힘 → '내장 AI를 GPU에 올려도 되는가'의 기준 (OnnxEnv.GpuAllowed)</remarks>
     public static int BestAdapterVramMb()
     {
         int best = 0;
@@ -231,100 +261,116 @@ public static class SystemCheck
         return best;
     }
 
+    /// <summary>NVIDIA·GeForce 이름인지</summary>
     private static bool IsNvidiaName(string a) => a.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) || a.Contains("GeForce", StringComparison.OrdinalIgnoreCase);
+    /// <summary>AMD·Radeon 이름인지</summary>
     private static bool IsAmdName(string a) => a.Contains("AMD", StringComparison.OrdinalIgnoreCase) || a.Contains("Radeon", StringComparison.OrdinalIgnoreCase);
+    /// <summary>가상 어댑터(Virtual·Parsec) 이름인지</summary>
     private static bool IsVirtualName(string a) => a.Contains("Virtual", StringComparison.OrdinalIgnoreCase) || a.Contains("Parsec", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>고른 벤더("nvidia"/"nvidia-old"/"amd")에 해당하는 어댑터 이름 — 없으면 "". 사용자가 종류를 직접 골랐을 때 다른 벤더 카드 이름으로 판정하지 않게.</summary>
+    /// <summary>고른 벤더에 해당하는 어댑터 이름을 찾음</summary>
+    /// <param name="vendor">"nvidia"|"nvidia-old"|"amd"</param>
+    /// <returns>이름. 없으면 "" (사용자가 종류를 직접 골랐을 때 다른 벤더 카드 이름으로 판정하지 않게)</returns>
     public static string AdapterNameFor(string vendor) => AdapterNameFor(vendor, DisplayAdapters());
 
-    /// <summary>이미 읽어 둔 레지스트리 목록(<see cref="DisplayAdapters"/>)에서 고른다.</summary>
+    /// <summary>이미 읽어 둔 어댑터 목록(DisplayAdapters)에서 고름</summary>
     internal static string AdapterNameFor(string vendor, IReadOnlyList<string> adapters)
     {
         var list = adapters.Where(a => !IsVirtualName(a));
         return (vendor == "amd" ? list.FirstOrDefault(IsAmdName) : list.FirstOrDefault(IsNvidiaName)) ?? "";
     }
 
+    /// <summary>가상 어댑터를 뺀 NVIDIA 어댑터 이름들</summary>
     private static IReadOnlyList<string> NvidiaAdapters(IReadOnlyList<string> adapters) => adapters.Where(a => !IsVirtualName(a) && IsNvidiaName(a)).ToList();
 
-    /// <summary>그래픽카드 종류 감지: "nvidia"(RTX 20+) / "nvidia-old"(GTX 10 이하) / "amd" / "none". 판정은 <see cref="JudgeVendor"/>.</summary>
+    /// <summary>그래픽카드 종류를 감지함 (판정은 JudgeVendor)</summary>
+    /// <returns>종류("nvidia"=RTX 20+, "nvidia-old"=GTX 10 이하, "amd", "none")와 카드 이름</returns>
     public static (string Vendor, string Name) DetectVendor() => DetectVendor(QueryNvidiaAll());
 
-    /// <summary>이미 물어 둔 nvidia-smi 목록(<see cref="QueryNvidiaAll"/>)으로 감지 — 한 흐름에서 nvidia-smi를 다시 부르지 않게.</summary>
+    /// <summary>이미 물어 둔 nvidia-smi 목록으로 감지함 (한 흐름에서 nvidia-smi를 다시 안 부르려고)</summary>
+    /// <param name="smi">QueryNvidiaAll 목록</param>
     public static (string Vendor, string Name) DetectVendor(IReadOnlyList<Gpu> smi) => JudgeVendor(smi, DisplayAdapters());
 
-    /// <summary>그래픽카드 종류 판정 — 하드웨어를 묻지 않는다. smi = nvidia-smi가 본 카드(지금 꽂혀 있는 NVIDIA 카드, nvidia-smi가 없거나 답하지 않으면 빈 목록),
-    /// adapters = 레지스트리 DriverDesc 목록(<see cref="DisplayAdapters"/>). 가상 어댑터(Parsec 등)는 무시.
-    /// nvidia-smi가 답하면 그 카드들로만 보고 레지스트리는 nvidia-smi가 없을 때만 쓴다 — 레지스트리 000N 키는 뽑아낸 카드도 남긴다.
-    /// 2026-11-11: 레지스트리의 첫 NVIDIA 키 하나로 판정해서, 뽑아낸 옛 카드의 흔적이 자동 감지를 뒤집었다(예: GTX 750 Ti 흔적 + RTX 5070이면 구형 CUDA 12.6 묶음).
-    /// 여러 장이면 엔진이 쓸 카드 한 장(<see cref="PickNvidiaGpu"/>)의 세대와 이름 — 지원 세대가 한 장이라도 있으면 "nvidia".
-    /// nvidia-smi가 없을 때 NVIDIA 이름이 있어도 Radeon이 있으면 AMD로 본다(카드 교체 PC).</summary>
+    /// <summary>그래픽카드 종류를 판정함 (하드웨어를 묻지 않음)</summary>
+    /// <param name="smi">nvidia-smi가 본 카드 (없거나 답이 없으면 빈 목록)</param>
+    /// <param name="adapters">레지스트리 DriverDesc 목록 (가상 어댑터는 무시)</param>
+    /// <returns>종류와 카드 이름 (여러 장이면 엔진이 쓸 카드 PickNvidiaGpu 기준. 지원 세대가 한 장이라도 있으면 "nvidia")</returns>
+    /// <remarks>
+    /// nvidia-smi가 답하면 그 카드들로만 봄 (레지스트리 000N 키는 뽑은 카드도 남겨서 첫 키로 판정하면 옛 카드 흔적이 감지를 뒤집음).
+    /// nvidia-smi가 없을 때는 NVIDIA 이름이 있어도 Radeon이 있으면 AMD로 봄 (카드 교체 PC).
+    /// </remarks>
     internal static (string Vendor, string Name) JudgeVendor(IReadOnlyList<Gpu> smi, IReadOnlyList<string> adapters)
     {
-        if (smi.Count > 0) return NvidiaVendor(PickNvidiaGpu(smi)!.Name);
+        if (smi.Count > 0) return NvidiaVendor(PickNvidiaGpu(smi)!.Name);   // nvidia-smi가 답하면 그 카드로만 판정
         var list = adapters.Where(a => !IsVirtualName(a)).ToList();
         var nv = list.Where(IsNvidiaName).ToList();
         var amd = list.FirstOrDefault(IsAmdName);
-        if (nv.Count > 0 && amd == null) return NvidiaVendor(PickNvidia(nv)!);
-        if (amd != null) return ("amd", amd);
+        if (nv.Count > 0 && amd == null) return NvidiaVendor(PickNvidia(nv)!);   // NVIDIA 이름만 있으면 그걸로
+        if (amd != null) return ("amd", amd);   // Radeon이 있으면 AMD (NVIDIA는 카드 교체 흔적일 수 있음)
         return ("none", list.FirstOrDefault() ?? "");
     }
 
+    /// <summary>카드 이름으로 종류를 정함 (CUDA 13이 버린 세대면 "nvidia-old")</summary>
     private static (string Vendor, string Name) NvidiaVendor(string name) => (LooksUnsupportedByCuda13(name) ? "nvidia-old" : "nvidia", name);
 
-    /// <summary>NVIDIA 카드 여러 장 가운데 엔진(ComfyUI의 torch)이 쓸 카드 한 장 — 묶음 종류, 점검 창의 이름·VRAM, 맞춤 설정(AutoTune)의 VRAM이 모두 이 카드를 본다. 빈 목록이면 null.
-    /// 엔진은 장치를 고르지 않고 CUDA 0번을 쓴다: ComfyUI의 get_torch_device가 torch.cuda.current_device()이고, Windows에서는 main.py가 CUDA_VISIBLE_DEVICES=0까지 건다(0.39.0에서 확인).
-    /// 그런데 CUDA 0번은 nvidia-smi의 첫 줄이 아니다 — nvidia-smi는 PCI 버스 순으로 적고, CUDA는 기본값 CUDA_DEVICE_ORDER=FASTEST_FIRST로
-    /// "단순한 휴리스틱으로 가장 빠른 카드부터" 센다(NVIDIA CUDA 환경변수 문서. 기준은 공개돼 있지 않다 — torch 포럼에 nvidia-smi 0번 TITAN Xp가 cuda:1로 잡힌 사례).
-    /// nvidia-smi 출력으로 그 휴리스틱을 그대로 따라 할 수는 없어서 '가장 빠른 카드'를 이렇게 어림한다:
-    ///   ① 세대 등급 — CUDA 13 지원 세대(튜링 이후) → 구형 묶음(CUDA 12.6)이 도는 세대 → 어느 묶음도 못 돌리는 세대(<see cref="LooksTooOldForGpuEngine"/>) 순으로 앞세운다.
-    ///      옛 카드를 화면용·보조로 같이 꽂은 PC에서 그 카드 하나 때문에 구형 묶음을 고르거나 설치를 막지 않으려는 것.
-    ///   ② 같은 등급 안에서는 이름으로 빠르기를 견준다(<see cref="GeForceModel"/>): GeForce RTX/GTX의 시리즈(40·30·20·16…)와 등급 번호(90·80·70·60…)를 읽어
-    ///      시리즈가 같거나 새롭고 번호도 같거나 높은 카드가 이긴다(4070 > 2060, 3080 > 3060, 4090 > 3090. 둘 다 같으면 Ti·SUPER가 붙은 쪽).
-    ///   ③ 그래도 한 장으로 좁혀지지 않으면 — 워크스테이션·모르는 이름(RTX A4000 등)이 섞였거나, 같은 카드 두 장이거나, 시리즈와 번호가 엇갈릴 때(4070과 3080, 4060 Ti 16GB와 3080 10GB) —
-    ///      남은 후보 가운데 **VRAM이 작은 카드**. 어느 쪽이 빠른지 모를 때는 틀려도 해상도가 낮아질 뿐인 쪽으로 틀린다(큰 쪽으로 틀리면 메모리 부족으로 작업이 죽는다).
-    ///      VRAM도 같으면 nvidia-smi 순서로 앞 카드. VRAM을 못 읽은 카드(0)는 맨 뒤.
-    /// 2026-11-11까지는 지원 세대 가운데 nvidia-smi의 첫 줄을 골라 꽂은 슬롯에 따라 달라졌고, 그 뒤 한동안은 같은 등급에서 VRAM이 큰 카드를 골라
-    /// 느린 카드가 메모리만 큰 조합(RTX 3080 10GB + RTX 3060 12GB)에서 엔진이 쓰지 않는 12GB에 맞췄다(검수 지적).
-    /// 남는 한계: 이름으로 본 빠르기는 어림이다 — CUDA의 실제 기준과 다를 수 있고(같은 번호의 노트북용·데스크톱용, 세대를 건너뛴 조합), 엔진이 쓰는 카드를 확인하는 것은 아니다.
-    /// 그래서 화면에 보이는 카드와 엔진이 쓰는 카드가 다를 수 있다 — ③ 덕분에 그때도 조정은 대개 낮은 쪽이다. 장치를 고르는 기능은 두지 않는다.</summary>
+    /// <summary>NVIDIA 카드 여러 장 가운데 엔진(ComfyUI의 torch)이 쓸 카드 한 장을 고름</summary>
+    /// <param name="gpus">nvidia-smi가 본 카드</param>
+    /// <returns>고른 카드. 빈 목록이면 null</returns>
+    /// <remarks>
+    /// 엔진은 CUDA 0번을 쓰는데 이게 nvidia-smi 첫 줄(PCI 순)이 아님: CUDA는 기본값 FASTEST_FIRST로 빠른 카드부터 셈
+    /// 그래서 이름으로 빠르기를 어림함
+    /// ① 세대 등급: CUDA 13 지원 세대 → 구형 묶음 세대 → 어느 묶음도 못 돌리는 세대 순
+    /// ② 같은 등급은 GeForce 시리즈·번호로 견줌 (4070이 2060보다, 4090이 3090보다 앞. 같으면 Ti·SUPER 쪽)
+    /// ③ 안 갈리면(모르는 이름·같은 카드 두 장·4070과 3080처럼 엇갈림) VRAM이 작은 카드
+    /// 틀려도 해상도만 낮아지는 쪽이라서 (큰 쪽이 틀리면 메모리 부족으로 죽음). VRAM도 같으면 smi 순서, VRAM 0은 맨 뒤
+    /// 한계: 어림이라 실제 CUDA 기준과 다를 수 있음 (화면의 카드와 엔진이 쓰는 카드가 다를 수 있음). 장치 고르기 기능은 안 둠
+    /// </remarks>
     internal static Gpu? PickNvidiaGpu(IReadOnlyList<Gpu> gpus)
     {
         if (gpus.Count == 0) return null;
         int top = gpus.Max(g => EngineRank(g.Name));
         var tier = gpus.Where(g => EngineRank(g.Name) == top).Select(g => (Gpu: g, Key: GeForceKey(g.Name))).ToList();
-        // 후보 = 이름을 읽지 못한 카드 + 읽은 카드 가운데 다른 카드에 확실히 밀리지 않는 카드
+        // 후보 = 이름을 못 읽은 카드 + 다른 카드에 확실히 밀리지 않는 카드
         var candidates = tier.Where(c => c.Key is not { } k || !tier.Any(o => o.Key is { } ok && Beats(ok, k))).Select(c => c.Gpu);
-        return candidates.OrderBy(g => g.MemoryMb > 0 ? g.MemoryMb : int.MaxValue).First();   // 정렬이 안정적이라 VRAM이 같으면 nvidia-smi 순서가 남는다. 후보가 한 장이면 그 카드
+        return candidates.OrderBy(g => g.MemoryMb > 0 ? g.MemoryMb : int.MaxValue).First();   // 정렬이 안정적이라 VRAM이 같으면 smi 순서가 남음
     }
 
+    /// <summary>세대 등급 (2 = CUDA 13 지원, 1 = 구형 묶음 세대, 0 = 어느 묶음도 못 돌림)</summary>
     private static int EngineRank(string name) => !LooksUnsupportedByCuda13(name) ? 2 : LooksTooOldForGpuEngine(name) ? 0 : 1;
 
-    // 'GeForce RTX 4070 Ti SUPER'·'GeForce GTX 1660 Ti'·'GeForce GTX 980M'·'GeForce GTX 1060 6GB' 꼴만 읽는다. 번호 체계가 다른 이름(RTX A4000, RTX 4000 Ada, Quadro RTX 4000, TITAN RTX, Tesla T4)은
-    // 'GeForce'가 없어 걸리지 않는다 — 걸리면 'RTX 4000 Ada'를 40 시리즈의 00번으로 읽는다.
+    // 'GeForce RTX 4070 Ti SUPER'·'GeForce GTX 1660 Ti'·'GeForce GTX 980M' 꼴만 읽음
+    // 번호 체계가 다른 이름(RTX A4000, RTX 4000 Ada, TITAN RTX, Tesla T4)은 'GeForce'가 없어 안 걸림
+    // (걸리면 'RTX 4000 Ada'를 40 시리즈 00번으로 읽음)
     private static readonly Regex GeForceModel = new(@"\bGEFORCE (?:RTX|GTX) ?(\d{3,4})(?!\d)(?:MX?\b)?( TI\b)?( SUPER\b)?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    /// <summary>GeForce 이름에서 (시리즈, 등급 번호, Ti·SUPER) — 4070 Ti SUPER = (40, 70, 3), GTX 980 = (9, 80, 0). 읽을 수 없으면 null.</summary>
+    /// <summary>GeForce 이름에서 (시리즈, 등급 번호, Ti·SUPER) 값을 읽음</summary>
+    /// <returns>예: 4070 Ti SUPER = (40, 70, 3), GTX 980 = (9, 80, 0). 읽을 수 없으면 null</returns>
     private static (int Series, int Model, int Suffix)? GeForceKey(string name)
     {
         var m = GeForceModel.Match(name);
         if (!m.Success) return null;
         int n = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
-        return (n / 100, n % 100, (m.Groups[2].Success ? 2 : 0) + (m.Groups[3].Success ? 1 : 0));   // 무인 < SUPER < Ti < Ti SUPER
+        return (n / 100, n % 100, (m.Groups[2].Success ? 2 : 0) + (m.Groups[3].Success ? 1 : 0));   // 접미사 없음 / SUPER / Ti / Ti SUPER 순
     }
 
-    /// <summary>a가 b보다 확실히 빠르다고 볼 수 있는지 — 시리즈도 번호도 뒤지지 않고 하나는 앞설 때만. 엇갈리면(4070과 3080) 어느 쪽도 이기지 않는다.</summary>
+    /// <summary>a가 b보다 확실히 빠른지</summary>
+    /// <returns>시리즈도 번호도 뒤지지 않고 하나는 앞설 때만 true (엇갈리면 4070과 3080처럼 어느 쪽도 안 이김)</returns>
     private static bool Beats((int Series, int Model, int Suffix) a, (int Series, int Model, int Suffix) b) =>
         a.Series >= b.Series && a.Model >= b.Model && (a.Series > b.Series || a.Model > b.Model || a.Suffix > b.Suffix);
 
-    /// <summary>이름만 아는 목록(nvidia-smi가 없어 레지스트리로 볼 때)에서 고른다 — <see cref="PickNvidiaGpu"/>와 같은 규칙, VRAM을 몰라 이름으로 못 가르면 첫 이름. 빈 목록이면 null.</summary>
+    /// <summary>이름만 아는 목록(nvidia-smi가 없어 레지스트리로 볼 때)에서 카드를 고름</summary>
+    /// <returns>PickNvidiaGpu와 같은 규칙으로 고른 이름 (VRAM을 몰라 이름으로 못 가르면 첫 이름). 빈 목록이면 null</returns>
     internal static string? PickNvidia(IReadOnlyList<string> names) => PickNvidiaGpu(names.Select(n => new Gpu(n, "", 0, 0)).ToList())?.Name;
 
-    /// <summary>'RTX 20 이상'(CUDA 13 묶음)을 막을지 — nvidia-smi가 본 카드가 모두 CUDA 13이 버린 세대일 때만. 지원 카드가 한 장이라도 있으면 막지 않는다.</summary>
+    /// <summary>'RTX 20 이상'(CUDA 13 묶음) 선택을 막을지 판정함</summary>
+    /// <param name="smiNames">nvidia-smi가 본 카드 이름들</param>
+    /// <returns>카드가 모두 CUDA 13이 버린 세대일 때만 true (지원 카드가 한 장이라도 있으면 false)</returns>
     internal static bool BlocksCuda13(IReadOnlyList<string> smiNames) => smiNames.Count > 0 && smiNames.All(LooksUnsupportedByCuda13);
 
-    /// <summary>ROCm(Windows)이 지원하는 Radeon 세대인지 이름으로 거칠게 판정: RX 6000(RDNA2)·7000(RDNA3)·9000(RDNA4)·Ryzen AI Max 내장. RX 5000·Vega·내장 Vega는 미지원.</summary>
+    /// <summary>ROCm(Windows)이 지원하는 Radeon 세대인지 이름으로 거칠게 판정함</summary>
+    /// <param name="name">Radeon 이름</param>
+    /// <returns>RX 6000(RDNA2)·7000·9000·Ryzen AI Max 내장이면 true (RX 5000·Vega는 미지원)</returns>
     public static bool LooksRocmSupported(string name)
     {
         var n = name.ToUpperInvariant();
@@ -332,22 +378,27 @@ public static class SystemCheck
         return false;
     }
 
+    /// <summary>ComfyUI 묶음 조건을 점검함 (종류는 자동 감지)</summary>
     public static Report CheckForComfy() => CheckForComfy("auto");
 
-    /// <summary>ComfyUI 묶음 조건 점검. vendor = 설정 GpuVendor("auto"면 감지).</summary>
+    /// <summary>ComfyUI 묶음 조건을 점검함</summary>
+    /// <param name="vendor">설정 GpuVendor ("auto"면 감지)</param>
+    /// <returns>점검 결과</returns>
     public static Report CheckForComfy(string vendor) => CheckForComfy(vendor, QueryNvidiaAll());
 
-    /// <summary>이미 물어 둔 nvidia-smi 목록(<see cref="QueryNvidiaAll"/>)으로 점검 — 감지와 드라이버·세대 점검이 같은 카드 목록을 보고, 같은 흐름의 맞춤 설정(AutoTune.Build)도 그 목록을 쓴다.</summary>
+    /// <summary>이미 물어 둔 nvidia-smi 목록으로 점검함 (감지·드라이버·세대 점검과 맞춤 설정이 같은 목록을 봄)</summary>
+    /// <param name="smi">QueryNvidiaAll 목록</param>
     public static Report CheckForComfy(string vendor, IReadOnlyList<Gpu> smi) => CheckForComfy(vendor, smi, DisplayAdapters());
 
-    /// <summary>adapters = 레지스트리 DriverDesc 목록(<see cref="DisplayAdapters"/>) — 그래픽카드 쪽 판정은 넘겨받은 두 목록으로만 한다(VC++·RAM·AMD의 VRAM은 여기서 읽는다).</summary>
+    /// <summary>점검 본체. 그래픽카드 쪽 판정은 넘겨받은 두 목록으로만 하고 VC++·RAM·AMD의 VRAM은 여기서 읽음</summary>
+    /// <param name="adapters">레지스트리 DriverDesc 목록 (DisplayAdapters)</param>
     internal static Report CheckForComfy(string vendor, IReadOnlyList<Gpu> smi, IReadOnlyList<string> adapters)
     {
         var items = new List<Item>();
         bool tooOld = false;
         var (detected, detName) = JudgeVendor(smi, adapters);
         if (vendor == "auto") vendor = detected;
-        else detName = AdapterNameFor(vendor, adapters);   // 사용자가 종류를 직접 골랐으면 그 벤더의 어댑터 이름만 쓴다
+        else detName = AdapterNameFor(vendor, adapters);   // 종류를 직접 골랐으면 그 벤더의 어댑터 이름만 씀
         if (vendor == "amd")
         {
             bool win11 = Environment.OSVersion.Version.Build >= 22000;
@@ -385,14 +436,19 @@ public static class SystemCheck
         return new Report(items, tooOld);
     }
 
-    /// <summary>NVIDIA 쪽 점검 항목(드라이버·그래픽카드·VRAM) — 하드웨어를 묻지 않는다. old = 구형 묶음(CUDA 12.6)을 받는 경우,
-    /// smi = nvidia-smi가 본 카드, adapters = 레지스트리 DriverDesc 전부(카드 이름은 nvidia-smi가 답하지 않을 때만 여기서 고르고, '너무 오래됨' 판정은 늘 같이 본다).</summary>
+    /// <summary>NVIDIA 쪽 점검 항목(드라이버·그래픽카드·VRAM)을 만듦 (하드웨어를 묻지 않음)</summary>
+    /// <param name="old">구형 묶음(CUDA 12.6)을 받는 경우면 true</param>
+    /// <param name="smi">nvidia-smi가 본 카드</param>
+    /// <param name="adapters">레지스트리 DriverDesc 목록</param>
+    /// <returns>점검 항목들</returns>
+    /// <remarks>카드 이름은 nvidia-smi가 답하지 않을 때만 adapters에서 고르고, '너무 오래됨' 판정은 늘 둘을 같이 봄</remarks>
     internal static IReadOnlyList<Item> NvidiaItems(bool old, IReadOnlyList<Gpu> smi, IReadOnlyList<string> adapters)
     {
         var items = new List<Item>();
-        var gpu = PickNvidiaGpu(smi);   // 여러 장이면 엔진이 쓸 카드의 이름·VRAM을 보인다(드라이버는 모든 카드가 같다)
-        // 케플러·페르미와 그 이전: 어느 묶음으로도 채색 엔진이 돌지 않는다 — 드라이버·VRAM 항목을 늘어놓으면 "드라이버를 올리세요"라는, 따를 수 없는 안내가 된다(2026-11-11까지 그랬다).
-        // 할 수 없다는 것과 그래도 되는 것만 한 줄로 말한다. 드라이버 주소는 남긴다 — 새 카드를 막 달아 아직 어댑터로도 잡히지 않은 PC라면 이 판정이 틀렸고 드라이버를 깔아야 풀린다(NewCardHint)
+        var gpu = PickNvidiaGpu(smi);   // 여러 장이면 엔진이 쓸 카드의 이름·VRAM을 보임 (드라이버는 모든 카드가 같음)
+        // 케플러·페르미와 그 이전은 어느 묶음으로도 채색 엔진이 안 돎
+        // 드라이버·VRAM 항목을 늘어놓으면 따를 수 없는 "드라이버를 올리세요" 안내가 되니 한 줄로 끝냄
+        // 드라이버 주소는 남김 (새 카드를 막 달아 아직 어댑터로도 안 잡힌 PC면 이 판정이 틀린 것이고 드라이버를 깔아야 풀림)
         if (NvidiaTooOld(smi, adapters))
         {
             var name = gpu?.Name ?? PickNvidia(NvidiaAdapters(adapters)) ?? "";
@@ -411,8 +467,8 @@ public static class SystemCheck
         items.Add(new(Loc.T("NVIDIA 드라이버"), drvOk, true,
             drvOk ? Loc.F($"{gpu.Driver} (충분)") : Loc.F($"{gpu.Driver} — 엔진의 {(old ? "CUDA 12.6" : "CUDA 13")} 런타임은 {minDrv} 이상이 필요하다냥. 최신 GeForce 드라이버로 올린 뒤 재부팅하라냥."),
             drvOk ? null : DriverUrl, Loc.T("드라이버 받기")));
-        // 사용자가 'RTX 20 이상'을 골랐는데 지금 꽂힌 카드가 모두 CUDA 13이 버린 세대면 막는다 — CUDA 13 빌드가 이 세대를 지원하지 않아 설치해도 채색 엔진이 돌지 않는다
-        // (c10.dll 1114 사고는 지원 세대인 GTX 1660에 옛 드라이버를 쓴 경우로, 위 드라이버 항목이 맡는다). 지원 카드가 한 장이라도 있으면 막지 않는다
+        // 'RTX 20 이상'을 골랐는데 꽂힌 카드가 모두 CUDA 13이 버린 세대면 막음 (설치해도 채색 엔진이 안 돎)
+        // 지원 카드가 한 장이라도 있으면 안 막음 (c10.dll 1114 사고는 지원 세대 GTX 1660에 옛 드라이버를 쓴 경우라 위 드라이버 항목이 맡음)
         bool genBad = !old && BlocksCuda13(smi.Select(g => g.Name).ToList());
         items.Add(new(Loc.T("그래픽카드"), !genBad, true, genBad
             ? Loc.F($"{gpu.Name} — CUDA 13이 지원하지 않는 세대다냥. 그래픽카드 종류를 'NVIDIA GTX 10 이하 (구형)'으로 바꿔 줘냥.")
@@ -424,11 +480,15 @@ public static class SystemCheck
         return items;
     }
 
-    /// <summary>ComfyUI가 시작 직후 죽었을 때 로그 꼬리에서 흔한 원인을 읽어 사람이 할 일을 알려 준다.</summary>
+    /// <summary>ComfyUI가 시작 직후 죽었을 때 로그 꼬리에서 흔한 원인을 읽어 할 일을 알려 줌</summary>
+    /// <param name="logPath">ComfyUI 로그 파일</param>
+    /// <param name="vendor">설정 GpuVendor ("auto"면 감지)</param>
+    /// <returns>안내 글. 원인을 모르면 null</returns>
     public static string? DiagnoseComfyLog(string logPath, string vendor = "auto") => DiagnoseComfyLog(logPath, vendor, QueryNvidiaAll);
 
-    /// <summary>querySmi = nvidia-smi를 묻는 함수(<see cref="QueryNvidiaAll"/>) — torch DLL 오류일 때만, 한 번만 부른다(점검과 벤더 판정이 같은 목록을 쓴다).
-    /// adapters = 레지스트리 DriverDesc 목록(null이면 여기서 읽는다).</summary>
+    /// <summary>로그를 읽어 원인을 안내함 (nvidia-smi 조회를 함수로 받음)</summary>
+    /// <param name="querySmi">nvidia-smi를 묻는 함수. torch DLL 오류일 때만 한 번 부름 (점검과 벤더 판정이 같은 목록을 씀)</param>
+    /// <param name="adapters">레지스트리 DriverDesc 목록 (null이면 여기서 읽음)</param>
     internal static string? DiagnoseComfyLog(string logPath, string vendor, Func<IReadOnlyList<Gpu>> querySmi, IReadOnlyList<string>? adapters = null)
     {
         try
@@ -442,7 +502,8 @@ public static class SystemCheck
                 var r = CheckForComfy(vendor, smi, adapters);
                 var why = r.Items.Where(i => !i.Ok && i.Blocking).Select(i => i.Title + ": " + i.Detail).ToList();
                 bool amd = (vendor == "auto" ? JudgeVendor(smi, adapters).Vendor : vendor) == "amd";
-                // 너무 오래된 카드에 "(드라이버: …, VC++: …)"를 붙이면 받아도 소용없는 것을 받으라는 말이 된다 — 새 카드를 막 단 경우에 쓸 드라이버 주소만 남긴다
+                // 너무 오래된 카드에 드라이버·VC++ 주소를 붙이면 받아도 소용없는 것을 받으라는 말이 됨
+                // → 새 카드를 막 단 경우의 드라이버 주소만 남김
                 return Loc.T("엔진의 torch DLL을 올리지 못했다냥. ") + (why.Count > 0 ? string.Join(" / ", why)
                     : amd ? Loc.T("최신 AMD Software(Adrenalin)와 VC++ 2015–2022 x64 런타임이 필요하다냥.")
                           : Loc.F($"NVIDIA 드라이버 {MinDriverMajor} 이상과 VC++ 2015–2022 x64 런타임이 필요하다냥."))

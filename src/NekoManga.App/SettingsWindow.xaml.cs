@@ -13,12 +13,14 @@ using NekoManga.Core;
 
 namespace NekoManga.App;
 
+/// <summary>설정 창: 칸에 현재 설정을 채우고, 닫을 때 저장함</summary>
 public partial class SettingsWindow
 {
+    /// <summary>설정 값을 화면 칸에 채움</summary>
     public SettingsWindow()
     {
         InitializeComponent();
-        UiText.Apply(this);   // XAML에 적힌 글을 지금 화면 언어로 — 뜨기 전에
+        UiText.Apply(this);   // XAML 글을 현재 화면 언어로 (뜨기 전에)
         UiText.FillLanguagePicker(CmbUiLanguage);
         Loc.Changed += OnLanguageChanged;
         var s = App.Settings;
@@ -68,25 +70,25 @@ public partial class SettingsWindow
         // 고급 옵션 — 검열 제거
         LoadRegen(s);
 
-        // 엔진 — 그래픽카드 종류 (ComfyUI 포터블 빌드 선택, 2026-10-21 AMD 지원)
+        // 엔진: 그래픽카드 종류 (ComfyUI 빌드 선택)
         foreach (ComboBoxItem it in CmbGpuVendor.Items) if ((string)it.Tag == s.GpuVendor) { CmbGpuVendor.SelectedItem = it; break; }
         if (CmbGpuVendor.SelectedItem == null) CmbGpuVendor.SelectedIndex = 0;
         SelectComboByTag(CmbOnnxGpu, s.OnnxGpu);
         _ = Task.Run(() =>
         {
-            var smi = SystemCheck.QueryNvidiaAll();   // 한 번만 묻고 감지와 '너무 오래된 카드' 판정이 같은 목록을 쓴다
+            var smi = SystemCheck.QueryNvidiaAll();   // 한 번만 물어 감지와 '너무 오래된 카드' 판정이 같은 목록을 씀
             var (v, name) = SystemCheck.DetectVendor(smi);
             return (v, name, tooOld: v is "nvidia" or "nvidia-old" && SystemCheck.NvidiaTooOld(smi));
         }).ContinueWith(t =>
         {
             var (v, name, tooOld) = t.Result;
-            // 케플러·페르미는 'nvidia-old'로 감지되지만 구형 묶음도 못 돌린다 — "CUDA 12.6 빌드"라고 적으면 될 것처럼 읽힌다
+            // 케플러·페르미는 nvidia-old로 잡히지만 구형 빌드도 못 돌려서 따로 안내
             string Label() => tooOld ? Loc.T("너무 오래된 그래픽카드다냥 (채색 엔진은 못 쓴다냥 — 번역·기본 검열 제거는 CPU로 된다냥)") : v switch { "nvidia" => Loc.T("NVIDIA (RTX 20 이상 → CUDA 13 빌드)"), "nvidia-old" => Loc.T("NVIDIA 구형 (GTX 10 이하 → CUDA 12.6 빌드)"), "amd" => Loc.T("AMD Radeon (→ ROCm 빌드, Windows 11 필요)"), _ => Loc.T("전용 그래픽카드 없음") };
-            // Bind — 창을 띄운 채 언어를 바꿔도 따라가게(이 글은 창이 뜰 때 한 번만 지어진다)
+            // Bind로 넣어 창을 띄운 채 언어를 바꿔도 따라감
             Dispatcher.Invoke(() => UiText.Bind(TxtGpuDetected, System.Windows.Controls.TextBlock.TextProperty, () => Loc.T("감지됨: ") + (name.Length > 0 ? name + " — " : "") + Label()));
         });
 
-        // 고급 옵션 — 엔진·채색 워크플로
+        // 고급 옵션: 엔진·채색 워크플로
         TxtAdvPort.Text = s.ComfyPort.ToString();
         TxtAdvExtraArgs.Text = s.ComfyExtraArgs;
         TxtAdvCnLineStr.Text = s.CnLineartStrength.ToString(CultureInfo.InvariantCulture);
@@ -101,12 +103,12 @@ public partial class SettingsWindow
         SelectComboByTag(CmbSource, s.TranslateSource);
         SelectComboByTag(CmbOcrEngine, s.OcrEngine);
         SelectComboByTag(CmbTarget, s.TranslateTarget);
-        SelectComboByTag(CmbSfxMode, s.TranslateBubbleOnly ? s.SfxMode : "Dialogue");   // 풍선 밖 효과음: Keep/Replace(시험 중)/Dialogue(= 전부 대사로, TranslateBubbleOnly 끔)
+        SelectComboByTag(CmbSfxMode, s.TranslateBubbleOnly ? s.SfxMode : "Dialogue");   // Dialogue = TranslateBubbleOnly 끔 (풍선 밖 글도 전부 대사로)
         TxtGlossary.Text = s.TranslateGlossary.Replace("\n", Environment.NewLine);
         ChkCarryContext.IsChecked = s.TranslateCarryContext;
         ChkKeepEdited.IsChecked = s.TranslateKeepEdited;
         ChkChapterReview.IsChecked = s.TranslateChapterReview;
-        // 번역 지침(2026-11-27): 호칭·말투·인물 메모·작품 메모·쪽 그림 보내기(시험 중)
+        // 번역 지침: 호칭·말투·인물·작품 메모·쪽 그림 보내기
         SelectComboByTag(CmbHonorifics, s.TranslateHonorifics);
         SelectComboByTag(CmbTone, s.TranslateTone);
         TxtCharacters.Text = s.TranslateCharacters.Replace("\n", Environment.NewLine);
@@ -114,14 +116,14 @@ public partial class SettingsWindow
         ChkSendImage.IsChecked = s.TranslateSendImage;
         LoadTextRegen(s);
 
-        // 식자 글꼴: 설치된 글꼴 목록을 채우고 현재 값을 고른다 (편집 가능 — 직접 입력도 됨)
+        // 식자 글꼴: 설치된 글꼴 목록을 채우고 현재 값을 고름 (직접 입력도 됨)
         foreach (var f in System.Drawing.FontFamily.Families.Select(f => f.Name).OrderBy(n => n))
         {
             CmbLetterFont.Items.Add(f);
             CmbLetterSerifFont.Items.Add(f);
         }
         CmbLetterFont.Text = s.LetterFontFamily;
-        // 원문 글자 따라가기(2026-11-27): 크기 정하는 법·굵기·명조 글꼴
+        // 원문 글자 따라가기: 크기 정하는 법·굵기·명조 글꼴
         SelectComboByTag(CmbLetterSizeMode, s.LetterSizeMode);
         ChkLetterAutoWeight.IsChecked = s.LetterAutoWeight;
         ChkLetterAutoFamily.IsChecked = s.LetterAutoFamily;
@@ -157,9 +159,10 @@ public partial class SettingsWindow
         Closing += (_, _) => { if (!_discardOnClose) Apply(); };
     }
 
-    /// <summary>닫을 때 화면의 값을 설정에 쓰지 않는다 — 준비 창이 설정을 바꾼 뒤 이 창을 새로 띄울 때(BtnOpenSetup_Click).</summary>
+    /// <summary>true면 닫을 때 화면 값을 설정에 쓰지 않음 (준비 창이 설정을 바꾼 뒤 이 창을 다시 띄울 때)</summary>
     private bool _discardOnClose;
 
+    /// <summary>화면 칸의 값을 설정에 쓰고 저장</summary>
     private void Apply()
     {
         var s = App.Settings;
@@ -236,7 +239,7 @@ public partial class SettingsWindow
         s.GpuVendor = CmbGpuVendor.SelectedItem is ComboBoxItem gv ? (string)gv.Tag : "auto";
         s.OnnxGpu = ComboTag(CmbOnnxGpu, s.OnnxGpu);
 
-        // 고급 옵션 — 엔진·채색 워크플로
+        // 고급 옵션: 엔진·채색 워크플로
         s.ComfyPort = ParseI(TxtAdvPort.Text, s.ComfyPort, 1024, 65535);
         s.ComfyExtraArgs = TxtAdvExtraArgs.Text.Trim();
         s.CnLineartStrength = ParseD(TxtAdvCnLineStr.Text, s.CnLineartStrength, 0, 2);
@@ -253,7 +256,7 @@ public partial class SettingsWindow
         s.TranslateTarget = ComboTag(CmbTarget, s.TranslateTarget);
         var sfx = ComboTag(CmbSfxMode, s.TranslateBubbleOnly ? s.SfxMode : "Dialogue");
         s.TranslateBubbleOnly = sfx != "Dialogue";
-        if (sfx != "Dialogue") s.SfxMode = sfx;   // '대사처럼'을 골랐으면 SfxMode는 전 값 그대로(가르지 않으니 뜻이 없다)
+        if (sfx != "Dialogue") s.SfxMode = sfx;   // '대사처럼'이면 SfxMode는 이전 값 유지 (구분을 안 하니 뜻이 없음)
         s.TranslateGlossary = TxtGlossary.Text.Replace("\r\n", "\n").Trim();
         s.TranslateCarryContext = ChkCarryContext.IsChecked == true;
         s.TranslateKeepEdited = ChkKeepEdited.IsChecked == true;
@@ -292,15 +295,14 @@ public partial class SettingsWindow
         s.Save();
     }
 
-    /// <summary>숫자 칸의 범위를 입력 시점에 강제한다 (사용자 요청 10-20: min·max를 못 넘게).
-    /// 칸을 벗어날 때(LostFocus) 값을 범위 안으로 잘라 다시 적고, 숫자가 아니면 마지막 유효값으로 되돌린다.
-    /// 범위는 저장 코드(ParseI/ParseD)의 것과 같아야 한다 — 여기서 잘린 값이 그대로 저장된다.</summary>
+    /// <summary>숫자 칸을 벗어날 때 범위로 자르고, 숫자가 아니면 마지막 유효값으로 되돌림</summary>
+    /// <remarks>범위는 저장 코드(ParseI/ParseD)와 같아야 함 (여기서 자른 값이 그대로 저장됨)</remarks>
     private void BindRanges()
     {
         void R(System.Windows.Controls.TextBox tb, double min, double max, bool isInt)
         {
             string Fmt(double v) => isInt ? ((int)Math.Round(v)).ToString() : v.ToString(CultureInfo.InvariantCulture);
-            tb.ToolTip ??= $"{Fmt(min)} ~ {Fmt(max)}";   // XAML에 설명 툴팁이 있으면 그것을 둔다(범위는 칸 이름에 있다) — 전에는 늘 덮어써 설명이 안 보였다(검수 2026-11-20)
+            tb.ToolTip ??= $"{Fmt(min)} ~ {Fmt(max)}";   // XAML에 툴팁이 있으면 그대로 둠 (범위는 칸 이름 옆에 있음)
             tb.Tag = tb.Text;
             tb.LostFocus += (_, _) =>
             {
@@ -319,7 +321,7 @@ public partial class SettingsWindow
         R(TxtRegenDenoise, 0.05, 1.0, false); R(TxtRegenSteps, 1, 150, true); R(TxtRegenCfg, 0, 30, false);
         R(TxtRegenCnStr, 0, 2, false); R(TxtRegenCnEnd, 0, 1, false); R(TxtRegenCrop, 512, 2048, true); R(TxtRegenInpaintGrow, 0, 64, true); R(TxtRegenInpaintCnStr, 0, 2, false); R(TxtRegenWhiteRetries, 0, 5, true);
         R(TxtRegenRegionConf, 0.01, 0.9, false); R(TxtRegenRegionPad, 0, 1, false); R(TxtRegenRegionGrow, 0, 3, false);
-        // 번역 — 지운 자리 다시 그리기(SaveTextRegen의 범위와 같다)
+        // 번역: 지운 자리 다시 그리기 (SaveTextRegen의 범위와 같음)
         R(TxtTextRegenSteps, 1, 150, true); R(TxtTextRegenCfg, 0, 30, false); R(TxtTextRegenGrow, 0, 64, true);
         R(TxtTextRegenCnStr, 0, 2, false); R(TxtTextRegenCnEnd, 0, 1, false); R(TxtTextRegenDenoise, 0.05, 1, false); R(TxtTextRegenCrop, 512, 2048, true); R(TxtTextRegenRetries, 0, 5, true);
         // 엔진
@@ -332,13 +334,16 @@ public partial class SettingsWindow
         R(TxtSelfEpochs, 1, 50, true); R(TxtSelfLr, 0.00001, 0.01, false); R(TxtSelfFreeze, 0, 22, true); R(TxtSelfMinPages, 5, 500, true);
     }
 
+    /// <summary>글을 실수로 읽어 min~max로 자름 (못 읽으면 fallback)</summary>
     private static double ParseD(string t, double fallback, double min, double max) =>
         double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
             ? Math.Clamp(v, min, max) : fallback;
 
+    /// <summary>글을 정수로 읽어 min~max로 자름 (못 읽으면 fallback)</summary>
     private static int ParseI(string t, int fallback, int min, int max) =>
         int.TryParse(t, out var v) ? Math.Clamp(v, min, max) : fallback;
 
+    /// <summary>Content가 value인 항목을 고름 (없으면 글로 넣음)</summary>
     private static void SelectCombo(ComboBox cmb, string value)
     {
         foreach (ComboBoxItem it in cmb.Items)
@@ -346,11 +351,11 @@ public partial class SettingsWindow
         cmb.Text = value;
     }
 
-    /// <summary>편집 가능 콤보에 값을 넣는다. 저장된 값이 비어 있으면 기본 모델명을 미리 채워 준다
-    /// (직접 입력해야 해서 헷갈린다는 피드백 반영).</summary>
+    /// <summary>편집 가능 콤보에 값을 넣음 (비었으면 기본 모델명을 채움)</summary>
     private static void SetComboText(ComboBox cmb, string value, string fallback)
         => cmb.Text = string.IsNullOrWhiteSpace(value) ? fallback : value;
 
+    /// <summary>Tag가 tag인 항목을 고름 (없으면 첫 항목)</summary>
     private static void SelectComboByTag(ComboBox cmb, string tag)
     {
         foreach (ComboBoxItem it in cmb.Items)
@@ -358,8 +363,8 @@ public partial class SettingsWindow
         if (cmb.Items.Count > 0) cmb.SelectedIndex = 0;
     }
 
-    /// <summary>빈 곳 어디를 잡아도 창이 끌리게 — 제목줄이 좁아 '드래그 안 되는 곳'이 많다는
-    /// 피드백. 버튼·입력칸·탭은 마우스 다운을 자기들이 처리(Handled)하므로 여기 안 들어온다.</summary>
+    /// <summary>빈 곳을 잡아도 창이 끌리게 함</summary>
+    /// <remarks>버튼·입력칸·탭은 마우스 다운을 Handled로 처리해 여기 안 들어옴</remarks>
     protected override void OnMouseLeftButtonDown(System.Windows.Input.MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
@@ -367,19 +372,20 @@ public partial class SettingsWindow
             try { DragMove(); } catch { /* 버튼을 뗀 뒤 도착한 이벤트 */ }
     }
 
+    /// <summary>화면 언어 칸에서 고르면 바로 저장·적용</summary>
     private void UiLanguage_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (!IsLoaded) return;
-        UiText.ApplyPicked(CmbUiLanguage, save: true);   // 테마처럼 고르는 즉시 저장·적용 — 아래 OnLanguageChanged가 코드가 넣은 글을 다시 채운다
+        UiText.ApplyPicked(CmbUiLanguage, save: true);   // 테마처럼 즉시 저장·적용, 코드가 넣은 글은 OnLanguageChanged가 다시 채움
     }
 
-    /// <summary>글자 색·외곽선 색 칸 옆의 색 조각(2026-11-26 사용자 "글자색 설정할 때 색 팔레트로 설정할 수 있게") — 누르면 색 팔레트 창(ColorSwatch, 결과 창 식자 탭과 같은 것).</summary>
+    /// <summary>색 조각을 누르면 색 팔레트 창을 띄움 (결과 창 식자 탭과 같은 ColorSwatch)</summary>
     private void Swatch_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (sender is System.Windows.Controls.Border { Tag: System.Windows.Controls.TextBox box }) ColorSwatch.Pick(this, box);
     }
 
-    /// <summary>색 칸의 글이 바뀌면(손으로 적든 팔레트로 고르든) 조각을 그 색으로 — auto·빈 칸·색이 아닌 글이면 비운다.</summary>
+    /// <summary>색 칸의 글이 바뀌면 색 조각을 그 색으로 칠함 (auto·빈 칸·색이 아닌 글이면 비움)</summary>
     private void ColorBox_Changed(object sender, System.Windows.Controls.TextChangedEventArgs e)
     {
         if (SwLetterColor == null || SwLetterOutlineColor == null) return;   // InitializeComponent 도중
@@ -387,37 +393,39 @@ public partial class SettingsWindow
         ColorSwatch.Paint(SwLetterOutlineColor, TxtLetterOutlineColor);
     }
 
-    /// <summary>화면 언어가 바뀌었다 — XAML의 글은 UiText가 바꾸고, 여기서는 코드가 채운 글(요약·상태·펼침 단추)을 새 언어로 다시 채운다.</summary>
+    /// <summary>화면 언어가 바뀌면 코드가 채운 글(요약·상태·펼침 단추)을 다시 채움 (XAML 글은 UiText 담당)</summary>
     private void OnLanguageChanged()
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(OnLanguageChanged); return; }
         foreach (System.Windows.Controls.ComboBoxItem item in CmbUiLanguage.Items)
-            if ((string)item.Tag == Loc.Lang && !item.IsSelected) item.IsSelected = true;   // 설치 창에서 바꿨을 때 이 칸도 맞춘다
+            if ((string)item.Tag == Loc.Lang && !item.IsSelected) item.IsSelected = true;   // 설치 창에서 바꿨을 때 이 칸도 맞춤
         TxtAboutVersion.Text = Loc.F($"버전 v{new UpdateService().CurrentVersion}");
         RefreshDecensorUi();
         RefreshTrainStatus();
-        // 엔진 상태는 켜거나 끄는 중이 아닐 때만 다시 묻는다 — 도는 중에 물으면 '켜는 중'인 엔진의 [켜기]가 다시 눌리게 된다(둘 다 꺼져 있는 동안이 그때다)
+        // 켜거나 끄는 중(두 버튼 다 비활성)이 아닐 때만 상태를 다시 물음 → [켜기]가 다시 눌리는 것 방지
         if (BtnEngineStart.IsEnabled || BtnEngineStop.IsEnabled) _ = RefreshEngineStateAsync();
     }
 
+    /// <summary>닫히면 화면 언어 변경 구독을 뗌</summary>
     protected override void OnClosed(EventArgs e)
     {
-        Loc.Changed -= OnLanguageChanged;   // 정적 이벤트 — 떼지 않으면 닫힌 창이 남는다
+        Loc.Changed -= OnLanguageChanged;   // 정적 이벤트라 안 떼면 닫힌 창이 남음
         base.OnClosed(e);
     }
 
+    /// <summary>테마를 고르면 바로 저장하고 열린 창 전부에 적용</summary>
     private void Theme_Changed(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
         var theme = RbThemeDark.IsChecked == true ? "Dark" : "Light";
         App.Settings.Theme = theme;
         App.Settings.Save();
-        AppTheme.Apply(theme);       // 열려 있는 모든 창에 즉시 반영
+        AppTheme.Apply(theme);       // 열린 모든 창에 즉시 반영
         MangaTextures.Refresh();     // 격자·톤망점도 새 테마 색으로 (DynamicResource라 자동 갱신)
-        AppTheme.RefreshLogo();      // 로고는 스냅샷 브러시라 전환 때 새로 그린다
+        AppTheme.RefreshLogo();      // 로고는 스냅샷 브러시라 새로 그려야 함
     }
 
-    /// <summary>"#RRGGBB"만 통과시키고 아니면 fallback (빈 값 허용 = 자동).</summary>
+    /// <summary>"#RRGGBB"만 통과시킴 (아니거나 비면 fallback, 기본 "" = 자동)</summary>
     private static string NormalizeHex(string text, string fallback = "")
     {
         var t = text.Trim();
@@ -426,16 +434,19 @@ public partial class SettingsWindow
         return t.Length == 7 && t[1..].All(Uri.IsHexDigit) ? t.ToUpperInvariant() : fallback;
     }
 
+    /// <summary>콤보에서 고른 항목의 Tag (없으면 fallback)</summary>
     private static string ComboTag(ComboBox cmb, string fallback) =>
         (cmb.SelectedItem as ComboBoxItem)?.Tag as string ?? fallback;
 
+    /// <summary>콤보에서 고른 항목의 글 (없으면 입력한 글, 그것도 비면 fallback)</summary>
     private static string ComboText(ComboBox cmb, string fallback) =>
         (cmb.SelectedItem as ComboBoxItem)?.Content as string ?? (string.IsNullOrWhiteSpace(cmb.Text) ? fallback : cmb.Text);
 
+    /// <summary>번역 엔진을 바꾸면 그 엔진의 키 칸만 보임</summary>
     private void CmbTranslator_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         => UpdateTranslatorPanels();
 
-    /// <summary>선택한 엔진에 해당하는 키 입력란만 보여준다.</summary>
+    /// <summary>선택한 엔진의 키 입력란만 보임</summary>
     private void UpdateTranslatorPanels()
     {
         if (PanelDeepL == null) return; // InitializeComponent 전 호출 방지
@@ -445,6 +456,7 @@ public partial class SettingsWindow
         PanelGrok.Visibility = engine == "Grok" ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>결과물 저장 폴더 고르기</summary>
     private void BtnPickOutput_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new System.Windows.Forms.FolderBrowserDialog { Description = Loc.T("결과물 저장 폴더") };
@@ -452,26 +464,28 @@ public partial class SettingsWindow
             TxtOutputRoot.Text = dlg.SelectedPath;
     }
 
+    /// <summary>구성요소 준비 창을 띄움 (그 창이 설정을 바꿨으면 이 창을 닫고 새 값으로 다시 띄움)</summary>
     private void BtnOpenSetup_Click(object sender, RoutedEventArgs e)
     {
         Apply();
         var before = System.Text.Json.JsonSerializer.Serialize(App.Settings);
         new SetupWindow { Owner = this }.ShowDialog();
         if (System.Text.Json.JsonSerializer.Serialize(App.Settings) == before) return;
-        // 준비 창이 설정을 바꿨다(PC 맞춤 설정·그래픽카드 종류·설치 위치) — 이 창의 칸에는 옛 값이 남아 있어, 그대로 닫으면 그 값으로 덮어쓴다
-        // (6GB 카드에 맞춘 '채색 1.0MP·--lowvram'이 설정 창을 닫는 순간 사라졌다). 옛 값을 쓰지 않고 닫은 뒤 새 값으로 다시 띄운다.
+        // 준비 창이 설정을 바꿨으면 이 창의 칸은 옛 값이라 닫을 때 덮어씀 → 저장 없이 닫고 새 값으로 다시 띄움
         var owner = Owner;
         _discardOnClose = true;
         Close();
         new SettingsWindow { Owner = owner }.ShowDialog();
     }
 
+    /// <summary>GitHub 저장소를 브라우저로 염</summary>
     private void BtnGitHub_Click(object sender, RoutedEventArgs e) =>
         Process.Start(new ProcessStartInfo(UpdateService.RepoUrl) { UseShellExecute = true });
 
+    /// <summary>NekoManga 삭제 (언인스톨러를 띄우고 앱을 끝냄)</summary>
     private void BtnUninstall_Click(object sender, RoutedEventArgs e)
     {
-        // 삭제는 Application.Shutdown으로 끝난다 — 그 길은 메인 창의 '멈추고 닫을까요?'에 '아니요'라고 해도 끝난다(닫기 취소를 무시한다). 작업 중에는 먼저 막는다
+        // Shutdown은 메인 창의 '멈추고 닫을까요?' 취소를 무시하므로 작업 중이면 먼저 막음
         if (Owner is MainWindow { IsJobRunning: true })
         {
             MessageBox.Show(Loc.T("작업이 도는 중이다냥 — 끝난 뒤에 삭제해 줘냥."), "NekoManga", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -484,8 +498,8 @@ public partial class SettingsWindow
         try
         {
             UpdateService.LaunchUninstaller();
-            // 띄운 엔진을 지금 끈다(다른 창이 떠 있어도 — 언인스톨러가 그 창들도 끝낸다). 언인스톨러가 이 프로세스를 먼저 끝내면 ProcessExit가 안 올 수 있고,
-            // 지운 뒤에는 남은 엔진을 꺼 줄 NekoManga가 없다 — python이 남아 메모리를 쥐고, 직접 지우라고 한 구성요소 폴더도 잠근다
+            // 언인스톨러가 앱을 먼저 끝내면 ProcessExit가 안 올 수 있어 엔진을 지금 끔
+            // (남으면 python이 메모리를 쥐고 구성요소 폴더도 잠금)
             try { NekoManga.Core.Comfy.ComfyServer.AppExiting(force: true); }
             catch { }
             Application.Current.Shutdown();

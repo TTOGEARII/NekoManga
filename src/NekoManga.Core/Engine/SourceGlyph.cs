@@ -2,50 +2,48 @@ using OpenCvSharp;
 
 namespace NekoManga.Core.Engine;
 
-/// <summary>원문 글자를 픽셀에서 잰 값 — 식자가 원문의 글자 꼴을 따라갈 때 쓰는 근거다(<see cref="TextBlockInfo.SrcEm"/>·SrcStroke·SrcContrast에 그대로 남긴다).</summary>
-/// <param name="Em">글자 한 칸의 크기(원본 그림의 px) — 번역 글의 글자 크기로 쓴다. 0 = 못 쟀다(지어내지 않는다).</param>
-/// <param name="Stroke">고른 획 굵기 ÷ Em(2 × 넓이 ÷ 둘레) — 실측: 본문 0.05~0.085, 굵은 고딕 0.096~0.107, 아주 굵은 글 0.15. 가는 글꼴과 보통 본문은 이것으로 못 가른다(아래 Thick).</param>
-/// <param name="Thick">굵은 획의 굵기 ÷ Em(획 한가운데에서 잰 굵기들의 위 1할) — 식자의 굵기 판정이 보는 값. 실측: 가는 둥근 고딕 0.082~0.104 · 보통 본문(앤티크) 0.126~0.152 · 굵은 고딕 0.139~0.159 · 아주 굵은 글 0.22.
-/// 같은 식으로 잰 맑은 고딕은 보통 0.08~0.095 · 굵게 0.125~0.155다. 0 = 못 쟀다.</param>
-/// <param name="Contrast">세로 획의 굵기 ÷ 가로 획의 굵기 — 명조는 가로 획이 가늘어 2를 넘고 고딕은 1쯤이다. 0 = 곧은 획이 모자라 못 쟀다.</param>
+/// <summary>원문 글자를 픽셀에서 잰 값 (식자가 원문 글자 꼴을 따라갈 때 씀, <see cref="TextBlockInfo.SrcEm"/> 등에 남김)</summary>
+/// <param name="Em">글자 한 칸의 크기(원본 px), 번역 글 크기로 씀. 0 = 못 쟀음</param>
+/// <param name="Stroke">고른 획 굵기 ÷ Em. 가는 글꼴과 보통 본문은 이것으로 못 가름 (Thick 참고)</param>
+/// <param name="Thick">굵은 획의 굵기 ÷ Em (굵기 판정이 보는 값). 0 = 못 쟀음</param>
+/// <param name="Contrast">세로 획 ÷ 가로 획 굵기 (명조는 2 넘고 고딕은 1쯤). 0 = 곧은 획이 모자라 못 쟀음</param>
 internal readonly record struct GlyphStats(double Em, double Stroke, double Thick, double Contrast);
 
-/// <summary>원문 글자의 크기·획 굵기·획 대비를 블록의 픽셀에서 잰다(4단계, 2026-11-27 — 사용자 "번역 역식은 carrot와 유사하게", 식자 = 원문 글자 크기 + 굵기 + 글꼴 분위기. 규칙 A8·A9).
-/// 전에는 번역 글의 글자 수로 어림한 크기(<c>EstimateFontSize</c>)뿐이었고 식자는 그것도 쓰지 않았다(풍선에 들어가는 가장 큰 크기의 쪽 가운뎃값).
-///
-/// 재는 법: 블록에서 글자 픽셀(잉크)을 가려 줄(세로쓰기면 기둥)로 나누고 둘을 잰다 —
-///  · T = 줄의 굵기(가운뎃값). 후리가나처럼 가는 띠(가장 굵은 띠의 58% 미만)는 줄로 세지 않는다.
-///  · P = 줄들의 잉크 길이를 다 더해 글자 칸 수로 나눈 것(글자 한 칸의 길이). 칸 수는 읽은 글에서 센다(<see cref="Cells"/>).
-/// 둘이 맞으면(P ÷ T가 0.85~1.40) 크기 = min(P, 1.12 × T) — 글자를 벌려 놓은 글은 칸이 글자보다 크므로 굵기 쪽을, 줄이 후리가나와 붙어 굵게 재진 글은 칸 쪽을 따른다.
-/// 안 맞으면(글자 수를 틀리게 읽었다·줄이 서로 붙었다·바탕 무늬가 잉크로 들어왔다) **포기한다** — 그 블록은 식자할 때 쪽의 다른 블록에서 잰 값을 따른다.
-///
-/// 시제품의 실측(합성 504조각 — 글꼴 여섯·18~64px, 정답을 아는 것): 오차 가운뎃값 −1.8%(10~90%: −3.1~−0.7%), T ÷ em = 0.865.
-/// 실제 다섯 쪽 55블록: P ÷ T = 0.90~1.35(가운데 1.07), 본문 42~57px·외치는 글 90~107px·작은 글 20~34px, 포기 5 + 글자를 못 가린 것 7.
-/// 문턱을 고치면 하네스 <c>glyph</c> 모드로 실제 쪽의 값을 다시 뽑는다(<c>.claude/rules/lettering-translate.md</c>).</summary>
+/// <summary>원문 글자의 크기·획 굵기·획 대비를 블록 픽셀에서 잼 (식자가 원문 글자 꼴을 따라가게, Carrot 규칙 A8·A9, 사용자 결정)</summary>
+/// <remarks>글자 픽셀을 줄(세로쓰기면 기둥)로 나눠 T = 줄 굵기 가운뎃값(후리가나 같은 가는 띠는 뺌),
+/// P = 줄들의 잉크 길이 합 ÷ 글자 칸 수(<see cref="Cells"/>)를 잼. P ÷ T가 0.85~1.40이면 크기 = min(P, 1.12 × T)
+/// 아니면 포기 (글자 수를 틀리게 읽었거나 줄이 붙었거나 바탕이 잉크로 들어옴), 식자 때 쪽의 다른 블록 값을 따름
+/// 문턱을 고치면 하네스 glyph 모드로 실제 쪽 값을 다시 뽑음 (rules/lettering-translate.md)</remarks>
 internal static class SourceGlyph
 {
-    /// <summary>가장 굵은 띠의 이 비율에 못 미치는 띠는 줄이 아니다(후리가나·점 — 사용자의 Carrot 규칙 A8의 58%).</summary>
+    /// <summary>가장 굵은 띠의 이 비율에 못 미치는 띠는 줄이 아님 (후리가나·점, Carrot 규칙 A8의 58%)</summary>
     internal const double FuriganaShare = 0.58;
-    /// <summary>칸으로 잰 값 ÷ 줄 굵기가 이 범위 안일 때만 믿는다. 실제 55블록의 바른 값은 0.90~1.35, 틀린 읽기·붙은 줄은 0.06~0.56이었다.</summary>
+    /// <summary>칸으로 잰 값 ÷ 줄 굵기가 이 범위일 때만 믿음 (틀린 읽기·붙은 줄은 이보다 훨씬 작게 나옴)</summary>
     internal const double AgreeMin = 0.85, AgreeMax = 1.40;
-    /// <summary>줄 굵기에서 본 글자 크기의 상한 — 글자를 벌려 놓은 글(P ÷ T = 1.25)에서 칸이 아니라 글자의 크기를 따르게.</summary>
+    /// <summary>줄 굵기에서 본 글자 크기 상한 (글자를 벌려 놓은 글에서 칸이 아니라 글자 크기를 따르게)</summary>
     internal const double FaceOfPitch = 1.12;
-    /// <summary>줄 굵기 ÷ 글자 칸(합성 0.865) — 한두 글자뿐이라 칸을 셀 수 없을 때 굵기에서 크기를 낸다.</summary>
+    /// <summary>줄 굵기 ÷ 글자 칸 (한두 글자뿐이라 칸을 셀 수 없을 때 굵기에서 크기를 냄)</summary>
     internal const double ThickOfEm = 0.86;
-    /// <summary>줄의 잉크 길이가 n칸보다 모자란 양(칸) — 첫·끝 글자의 칸 여백.</summary>
+    /// <summary>줄의 잉크 길이가 n칸보다 모자란 양(칸). 첫·끝 글자의 칸 여백</summary>
     internal const double EndGap = 0.10;
-    /// <summary>줄의 길이가 굵기의 이 배가 안 되면 글자 하나짜리 띠다 — 그런 띠만 있고 블록이 세로로 길면 기둥 하나를 가로로 본 것이다.</summary>
+    /// <summary>줄 길이가 굵기의 이 배 미만이면 글자 하나짜리 띠 (세로로 긴 블록에 그런 띠뿐이면 기둥 하나)</summary>
     internal const double SingleGlyph = 1.5;
-    /// <summary>획(마스크의 속)과 그 둘레(마스크의 가장자리)의 밝기 차가 이보다 작으면 글자를 가릴 수 없다.</summary>
+    /// <summary>획(마스크 속)과 둘레(마스크 가장자리)의 밝기 차가 이보다 작으면 글자를 가릴 수 없음</summary>
     internal const int MinDifference = 25;
 
+    /// <summary>블록 안 원문 글자의 크기·획 굵기·획 대비를 잼</summary>
+    /// <param name="img">쪽 그림 (BGR)</param>
+    /// <param name="textMask">감지기의 글자 마스크 (원본 크기)</param>
+    /// <param name="block">글자 블록</param>
+    /// <param name="text">읽은 원문 (칸 수를 셈)</param>
+    /// <returns>잰 값 (못 쟀으면 기본값, 전부 0)</returns>
     public static GlyphStats Measure(Mat img, Mat textMask, Rect block, string? text)
     {
         int cells = Cells(text);
         if (cells == 0) return default;
         var area = block.Intersect(new Rect(0, 0, Math.Min(img.Cols, textMask.Cols), Math.Min(img.Rows, textMask.Rows)));
         if (area.Width < 3 || area.Height < 3) return default;
-        if (InkOf(img, textMask, area) is not { } ink) return default;
+        if (InkOf(img, textMask, area) is not { } ink) return default;   // 글자 픽셀을 못 가리면 포기
         int w = area.Width, h = area.Height;
 
         var cols = new int[w];
@@ -55,10 +53,10 @@ internal static class SourceGlyph
             if (ink[y * w + x]) { rows[y]++; cols[x]++; }
         var columnLines = Lines(cols);
         var rowLines = Lines(rows);
-        if (columnLines.Count == 0 || rowLines.Count == 0) return default;
+        if (columnLines.Count == 0 || rowLines.Count == 0) return default;   // 줄을 못 찾으면 포기
 
-        // 줄 방향(NarSplit.Find와 같은 생각): 좁은 틈으로만 떨어진 띠를 이은 뒤에도 띠가 둘 넘게 남는 쪽, 둘 다면 더 줄다운 쪽.
-        // 한쪽만 그렇더라도 그 띠들이 글자 하나짜리면(기둥 하나의 글자들·가로 한 줄의 글자들) 블록의 긴 쪽을 따른다
+        // 줄 방향 (NarSplit.Find와 같은 생각): 띠가 둘 이상 남는 쪽, 둘 다면 더 줄다운 쪽
+        // 한쪽만 그래도 그 띠가 글자 하나짜리면(기둥 하나·가로 한 줄의 글자들) 블록의 긴 쪽을 따름
         var mc = Merge(columnLines);
         var mr = Merge(rowLines);
         bool vertical;
@@ -69,7 +67,7 @@ internal static class SourceGlyph
         var lines = vertical ? columnLines : rowLines;
 
         double thickness = Median(lines.Select(b => (double)(b.End - b.Start)));
-        // 줄마다 잉크가 걸친 길이(줄 방향)와 가장 긴 글자(끊기지 않은 구간)
+        // 줄마다 잉크가 걸친 길이와 가장 긴 글자(끊기지 않은 구간)
         int total = 0, longest = 0;
         foreach (var (start, end) in lines)
         {
@@ -89,22 +87,22 @@ internal static class SourceGlyph
             }
             if (first >= 0) total += last - first + 1;
         }
-        double pitch = total / Math.Max(0.5, cells - EndGap * lines.Count);
+        double pitch = total / Math.Max(0.5, cells - EndGap * lines.Count);   // 글자 한 칸의 길이 P
 
         double em;
         if (cells >= 3)
         {
             double ratio = pitch / thickness;
-            // 칸으로 잰 값과 줄 굵기가 어긋나면 포기한다 — 글자 수가 틀렸거나(읽기가 글자를 지어냈다·빠뜨렸다) 줄이 붙었거나 바탕이 잉크로 들어온 것이다
+            // 칸 값과 줄 굵기가 어긋나면 포기 (글자 수를 틀리게 읽었거나 줄이 붙었거나 바탕이 잉크로 들어옴)
             if (ratio < AgreeMin || ratio > AgreeMax) return default;
             em = Math.Min(pitch, FaceOfPitch * thickness);
         }
         else
-            // 한두 글자: 칸을 셀 수 없다("あ…"는 두 칸으로 세지만 점이 길게 늘어선다) — 줄 굵기와 가장 긴 글자(굵기의 1.3배까지) 가운데 큰 쪽에서
+            // 한두 글자는 칸을 못 셈: 줄 굵기와 가장 긴 글자(굵기의 1.3배까지) 중 큰 쪽에서 냄
             em = Math.Max(thickness, Math.Min(longest, 1.3 * thickness)) / ThickOfEm;
-        if (em < 4) return default;
+        if (em < 4) return default;   // 4px 미만은 못 잰 것으로 봄
 
-        // 획 굵기·대비는 본문 줄의 잉크에서만(후리가나·줄 밖의 점은 뺀다)
+        // 획 굵기·대비는 본문 줄의 잉크에서만 (후리가나·줄 밖의 점은 뺌)
         var inLine = new bool[vertical ? w : h];
         foreach (var (start, end) in lines)
             for (int k = start; k < end; k++) inLine[k] = true;
@@ -115,8 +113,9 @@ internal static class SourceGlyph
         return new GlyphStats(em, StrokeWidth(body, w, h) / em, ThickStroke(body, w, h) / em, Contrast(body, w, h, Math.Max(5, (int)Math.Round(em * 0.3))));
     }
 
-    /// <summary>글이 차지하는 칸 수 — 빈칸은 빼고, 이어진 !?는 둘에 한 칸(세로쓰기는 가로로 묶어 놓는다), 두 자리 수는 한 칸(눕혀 놓는다), 그 밖은 글자마다 한 칸.
-    /// 낱말을 가리지 않는 조판 규칙이다. 실제 13쪽: 두 자리 수를 두 칸으로 세면 아홉 칸 글이 열 칸이 되어 칸이 10% 작게 재졌다.</summary>
+    /// <summary>글이 차지하는 칸 수를 셈 (빈칸 제외, 이어진 !?는 둘에 한 칸, 두 자리 수는 한 칸, 나머지는 글자마다 한 칸)</summary>
+    /// <param name="text">읽은 원문</param>
+    /// <returns>칸 수 (글이 없으면 0)</returns>
     internal static int Cells(string? text)
     {
         if (string.IsNullOrEmpty(text)) return 0;
@@ -130,14 +129,18 @@ internal static class SourceGlyph
             if (char.IsWhiteSpace(c)) { i = j; continue; }
             if (Bang(c)) { while (j < text.Length && Bang(text[j])) j++; cells += (j - i + 1) / 2; }
             else if (Digit(c)) { while (j < text.Length && Digit(text[j])) j++; cells += j - i == 2 ? 1 : j - i; }
-            else { if (char.IsHighSurrogate(c) && j < text.Length) j++; cells++; }
+            else { if (char.IsHighSurrogate(c) && j < text.Length) j++; cells++; }   // 서로게이트 쌍은 한 글자
             i = j;
         }
         return cells;
     }
 
-    /// <summary>블록 안의 글자 픽셀. 감지기의 글 마스크는 획에 3px쯤 불린 것이라, 마스크를 도로 깎은 속(획)과 가장자리(획 바로 밖)의 밝기를 견줘 글자 쪽을 정하고
-    /// 마스크 안의 밝기를 둘로 갈라(Otsu) 그쪽을 고른다. 마스크 밖 바탕을 '종이'로 삼지 않는다 — 톤·그림 위의 흰 테 두른 글에서 흰 테가 글자로 읽혔다(실제 26쪽).</summary>
+    /// <summary>블록 안의 글자 픽셀을 가림 (마스크 속(획)과 가장자리의 밝기를 견줘 글자 쪽을 정하고 Otsu로 갈라 고름)</summary>
+    /// <remarks>감지기 마스크는 획에서 3px쯤 불린 것. 마스크 밖 바탕을 종이로 삼지 않음 (흰 테 두른 글에서 흰 테가 글자로 읽힘)</remarks>
+    /// <param name="img">쪽 그림 (BGR)</param>
+    /// <param name="textMask">글자 마스크</param>
+    /// <param name="area">블록 영역</param>
+    /// <returns>글자 픽셀 표 (못 가리면 null)</returns>
     private static bool[]? InkOf(Mat img, Mat textMask, Rect area)
     {
         using var crop = new Mat(img, area);
@@ -159,20 +162,23 @@ internal static class SourceGlyph
             if (c[i] != 0) { coreSum += g[i]; coreCount++; }
             else { rimSum += g[i]; rimCount++; }
         }
-        if (coreCount + rimCount < 30 || coreCount < 10 || rimCount < 10) return null;
+        if (coreCount + rimCount < 30 || coreCount < 10 || rimCount < 10) return null;   // 마스크가 너무 작음
         double coreMean = (double)coreSum / coreCount, rimMean = (double)rimSum / rimCount;
-        if (Math.Abs(coreMean - rimMean) < MinDifference) return null;
+        if (Math.Abs(coreMean - rimMean) < MinDifference) return null;   // 속과 가장자리의 밝기 차가 작으면 글자를 못 가림
 
         int threshold = Otsu(histogram, coreCount + rimCount);
-        bool dark = coreMean < rimMean;
+        bool dark = coreMean < rimMean;   // 속이 더 어두우면 어두운 쪽이 글자
         var ink = new bool[g.Length];
         int count = 0;
         for (int i = 0; i < g.Length; i++)
             if (m[i] != 0 && (dark ? g[i] <= threshold : g[i] > threshold)) { ink[i] = true; count++; }
-        return count >= 30 ? ink : null;
+        return count >= 30 ? ink : null;   // 글자 픽셀이 너무 적으면 null
     }
 
-    /// <summary>두 무리 사이의 분산이 가장 큰 문턱(Otsu) — 문턱 이하가 어두운 무리.</summary>
+    /// <summary>두 무리 사이의 분산이 가장 큰 문턱을 구함 (Otsu)</summary>
+    /// <param name="histogram">밝기 히스토그램</param>
+    /// <param name="total">픽셀 수</param>
+    /// <returns>문턱 (이하가 어두운 무리)</returns>
     private static int Otsu(int[] histogram, int total)
     {
         double sum = 0;
@@ -193,15 +199,16 @@ internal static class SourceGlyph
         return threshold;
     }
 
-    /// <summary>잉크 수를 센 한 방향의 윤곽에서 본문 줄을 찾는다: 골(빈 자리)로 띠를 가르고 → 띠를 잉크가 있는 데까지 넓혀(글자가 적은 줄은 윤곽이 낮아 가장자리가 문턱 아래다 —
-    /// 안 넓히면 두 글자짜리 줄이 가늘게 재져 후리가나로 빠진다) 맞닿은 것은 잇고 → 가장 굵은 띠의 <see cref="FuriganaShare"/>에 못 미치는 띠를 뺀다.</summary>
+    /// <summary>한 방향 윤곽(잉크 수)에서 본문 줄을 찾음 (골로 띠를 가르고 → 넓혀 잇고 → <see cref="FuriganaShare"/> 미만 띠를 뺌)</summary>
+    /// <param name="profile">행 또는 열별 잉크 수</param>
+    /// <returns>줄들 (시작, 끝)</returns>
     private static List<(int Start, int End)> Lines(int[] profile)
     {
         var all = profile.Order().ToArray();
         var filledOnes = all.Where(v => v > 0).ToArray();
         var lines = new List<(int Start, int End)>();
         if (filledOnes.Length == 0) return lines;
-        // 빈 자리의 높이(아래 1할)와 글 자리의 높이(글자가 있는 자리들의 위 사분위) 사이 15% — NarSplit.Bands와 같은 문턱. 골이 없으면(빈 자리가 글 자리의 35%를 넘는다) 띠 하나
+        // 문턱: NarSplit.Bands와 같음 (빈 자리 높이와 글 자리 높이 사이 15%, 골이 없으면 띠 하나)
         double low = all[all.Length / 10], high = filledOnes[filledOnes.Length * 3 / 4];
         double threshold = low < high * 0.35 ? low + (high - low) * 0.15 : -1;
         int start = -1;
@@ -211,20 +218,23 @@ internal static class SourceGlyph
             if (filled && start < 0) start = i;
             else if (!filled && start >= 0)
             {
+                // 잉크 있는 데까지 넓힘 (안 넓히면 글자 적은 줄이 가늘게 재져 후리가나로 빠짐)
                 int s = start, e = i;
                 while (s > 0 && profile[s - 1] > 0) s--;
                 while (e < profile.Length && profile[e] > 0) e++;
+                // 앞 띠와 맞닿으면 이음
                 if (lines.Count > 0 && s <= lines[^1].End) lines[^1] = (lines[^1].Start, Math.Max(e, lines[^1].End));
                 else lines.Add((s, e));
                 start = -1;
-                i = Math.Max(i, e - 1);   // 넓힌 데까지는 이 띠다
+                i = Math.Max(i, e - 1);   // 넓힌 데까지는 이 띠
             }
         }
         int widest = lines.Max(b => b.End - b.Start);
         return lines.Where(b => b.End - b.Start >= FuriganaShare * widest).ToList();
     }
 
-    /// <summary>좁은 틈(굵기 가운뎃값의 ¼ 미만)으로만 떨어진 띠를 잇는다 — 가지런한 글자 칸의 글자 사이 틈이 이렇게 이어진다(줄 사이 틈은 넓어 남는다).</summary>
+    /// <summary>좁은 틈(굵기 가운뎃값의 1/4 미만)으로만 떨어진 띠를 이음 (글자 칸 사이 틈은 이어지고 줄 사이 틈은 남음)</summary>
+    /// <returns>이은 띠들 (시작, 끝)</returns>
     private static List<(int Start, int End)> Merge(List<(int Start, int End)> bands)
     {
         var merged = new List<(int Start, int End)>();
@@ -239,7 +249,8 @@ internal static class SourceGlyph
         return merged;
     }
 
-    /// <summary>띠들이 얼마나 줄다운가 — 틈이 넓고 굵기가 고를수록 크다(NarSplit.LineLikeness와 같은 식).</summary>
+    /// <summary>띠들이 얼마나 줄다운지 점수로 냄 (틈이 넓고 굵기가 고를수록 큼, NarSplit.LineLikeness와 같은 식)</summary>
+    /// <returns>클수록 줄다움</returns>
     private static double LineLikeness(List<(int Start, int End)> bands)
     {
         var thickness = bands.Select(b => (double)(b.End - b.Start)).ToList();
@@ -249,7 +260,10 @@ internal static class SourceGlyph
         return gap / median / (1 + 4 * spread);
     }
 
-    /// <summary>띠마다 (줄 방향으로 잉크가 걸친 길이 ÷ 굵기)의 가운뎃값 — 줄이면 굵기보다 훨씬 길고, 글자 하나씩이면 1쯤이다.</summary>
+    /// <summary>띠마다 (줄 방향 잉크 길이 ÷ 굵기)의 가운뎃값을 냄 (줄이면 굵기보다 훨씬 길고 글자 하나씩이면 1쯤)</summary>
+    /// <param name="bands">띠들 (시작, 끝)</param>
+    /// <param name="columns">true면 띠가 열(세로쓰기 기둥)</param>
+    /// <returns>가운뎃값 (띠가 없으면 0)</returns>
     private static double Lengthy(bool[] ink, int w, int h, List<(int Start, int End)> bands, bool columns)
     {
         var ratios = new List<double>();
@@ -269,7 +283,8 @@ internal static class SourceGlyph
         return ratios.Count == 0 ? 0 : Median(ratios);
     }
 
-    /// <summary>획 굵기(px) = 2 × 넓이 ÷ 둘레 — 길이 L·굵기 t인 획은 넓이 L·t, 둘레 2L쯤이다. 둘레 = 이웃(여덟 방향) 가운데 잉크 아닌 것이 있는 잉크 픽셀 수.</summary>
+    /// <summary>고른 획 굵기(px) = 2 × 넓이 ÷ 둘레 (둘레 = 이웃 여덟 중 잉크 아닌 것이 있는 잉크 픽셀 수)</summary>
+    /// <returns>획 굵기 (px)</returns>
     private static double StrokeWidth(bool[] ink, int w, int h)
     {
         int area = 0, edge = 0;
@@ -283,7 +298,7 @@ internal static class SourceGlyph
             for (int dx = -1; dx <= 1 && inner; dx++)
             {
                 int yy = y + dy, xx = x + dx;
-                if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;   // 블록 밖은 잉크로 친다(가장자리에서 잘린 획을 둘레로 세지 않는다)
+                if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;   // 블록 밖은 잉크로 침 (가장자리에서 잘린 획을 둘레로 안 셈)
                 inner = ink[yy * w + xx];
             }
             if (!inner) edge++;
@@ -291,9 +306,9 @@ internal static class SourceGlyph
         return 2.0 * area / Math.Max(1, edge);
     }
 
-    /// <summary>굵은 획의 굵기(px) = 획 한가운데(거리 변환의 능선 — 이웃 여덟보다 얕지 않은 잉크 픽셀)에서 잰 굵기들의 위 1할.
-    /// 붓 자국처럼 굵기가 변하는 글꼴(만화 본문의 앤티크 가나)은 고른 굵기(<see cref="StrokeWidth"/>)로는 가는 둥근 고딕과 5%밖에 차이 나지 않았지만 굵은 데끼리 견주면 21% 넘게 갈렸다
-    /// (실제 다섯 쪽, 눈으로 가른 가는 글 7·보통 7블록). 능선 픽셀이 여덟 개 안 되면 0.</summary>
+    /// <summary>굵은 획의 굵기(px) = 획 한가운데(거리 변환 능선)에서 잰 굵기들의 위 1할</summary>
+    /// <remarks>붓 자국처럼 굵기가 변하는 글꼴은 고른 굵기(<see cref="StrokeWidth"/>)로는 가는 글꼴과 안 갈려서 굵은 데끼리 견줌</remarks>
+    /// <returns>굵기 (px), 능선 픽셀이 여덟 개 안 되면 0</returns>
     private static double ThickStroke(bool[] ink, int w, int h)
     {
         var bytes = new byte[ink.Length];
@@ -307,18 +322,20 @@ internal static class SourceGlyph
         Cv2.Dilate(depth, peak, kernel);
         if (!depth.GetArray(out float[] d) || !peak.GetArray(out float[] p)) return 0;
         var ridge = new List<float>();
+        // 능선 = 이웃 여덟보다 얕지 않은 잉크 픽셀
         for (int i = 0; i < d.Length; i++)
             if (ink[i] && d[i] >= p[i] - 1e-6f) ridge.Add(d[i]);
         if (ridge.Count < 8) return 0;
         ridge.Sort();
-        // 위 1할(90번째 백분위, 사이는 곧게 잇는다)
+        // 위 1할 (90번째 백분위, 사이는 선형 보간)
         double at = 0.9 * (ridge.Count - 1);
         int lo = (int)Math.Floor(at), hi = Math.Min(ridge.Count - 1, lo + 1);
         return 2.0 * (ridge[lo] + (ridge[hi] - ridge[lo]) * (at - lo));
     }
 
-    /// <summary>획 대비 = 세로 획의 굵기 ÷ 가로 획의 굵기. 가로 획 = 가로로 <paramref name="straight"/>px 넘게 이어진 잉크(그 세로 두께를 잰다), 세로 획도 같은 식.
-    /// 곧은 획이 모자라면(구간이 여덟 개 안 된다 — 가나 몇 자뿐인 글) 0.</summary>
+    /// <summary>획 대비 = 세로 획 굵기 ÷ 가로 획 굵기 (가로 획 = 가로로 straight px 넘게 이어진 잉크, 두께는 세로로 잼)</summary>
+    /// <param name="straight">곧은 획으로 칠 최소 길이 (px)</param>
+    /// <returns>대비 (곧은 획 구간이 여덟 개 안 되면 0)</returns>
     private static double Contrast(bool[] ink, int w, int h, int straight)
     {
         var horizontal = new bool[ink.Length];
@@ -337,7 +354,7 @@ internal static class SourceGlyph
                 if (run >= straight) for (int k = y - run; k < y; k++) verticalStrokes[k * w + x] = true;
                 run = 0;
             }
-        // 가로 획의 두께 = 가로 획 지도를 세로로 훑은 구간의 길이, 세로 획의 두께 = 세로 획 지도를 가로로 훑은 구간의 길이
+        // 가로 획 두께 = 가로 획 지도를 세로로 훑은 구간 길이, 세로 획은 반대
         long across = 0, down = 0;
         int acrossRuns = 0, downRuns = 0;
         for (int x = 0; x < w; x++)
@@ -358,6 +375,7 @@ internal static class SourceGlyph
         return ((double)across / acrossRuns) / ((double)down / downRuns);
     }
 
+    /// <summary>가운뎃값 (비었으면 0)</summary>
     private static double Median(IEnumerable<double> values)
     {
         var sorted = values.Order().ToArray();

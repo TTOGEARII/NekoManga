@@ -2,60 +2,53 @@ using System.Diagnostics;
 
 namespace NekoManga.Core.Comfy;
 
-/// <summary>ComfyUI portable을 헤드리스(브라우저 없이 API 서버만)로 띄우고 내린다.
-/// 이미 다른 ComfyUI가 같은 포트에 떠 있으면 그대로 재사용한다.
-///
-/// 서버는 포트마다 하나를 이 앱 안의 모든 사용자(본 작업 러너·결과 창 러너·표지 색 뽑기)가 같이 쓴다 — EnsureRunningAsync가 이 인스턴스의
-/// 사용을 잡고(인스턴스마다 한 번) Release/DisposeAsync가 놓는다. **마지막 사용자가 놓을 때**(Ledger): KeepComfyWarm=false면 이 앱이 띄운 서버를 끄고,
-/// 켜 두는 서버(KeepComfyWarm·'엔진 켜기'로 고정한 서버·사용자가 따로 띄운 서버)에는 올려 둔 모델을 내리라고 한다(UnloadWhenIdle).
-/// 쥐고 있는 동안에도, 이 앱이 엔진에 일을 시키지 않은 지 5분이면 내리라고 한다(UnloadWhenQuiet — 결과 창은 닫힐 때까지 쥐고 있다).
-/// 예전에는 인스턴스마다 자기가 띄운 프로세스만 쥐고 따로 껐다 — 본 작업이 띄운 서버는 본 작업이 끝나는 순간 꺼져 결과 창에서 돌던
-/// [채색부터 다시]가 실패했고, 결과 창이 띄운 서버는 아무도 끄지 않아 남았다.
-///
-/// **앱이 끝나면 NekoManga가 띄운 서버를 남기지 않는다**(AppExiting, 2026-11-28) — KeepComfyWarm과 '엔진 켜기' 고정은 앱이 떠 있는 동안의 일이다.
-/// 전에는 그 둘(둘 다 기본 켬)이면 앱을 닫아도 끄지 않아, 기본 설정에서 앱을 한 번 켜면 python이 PC를 끌 때까지 메모리를 쥐고 남았다.
-///
-/// 장부는 프로세스 안에만 있다. 다른 NekoManga 프로세스(앱을 한 번 더 켰거나, 미리 켜기 중인 앱 옆에서 돈 --run)와는 띄우기와 끝날 때 끄기만 맞춘다(StartFile) —
-/// 그쪽이 띄워 깨어나는 중인 서버는 하나 더 띄우지 않고 기다렸다가 쓴다. 끝날 때는 다른 NekoManga가 떠 있으면 아무것도 끄지 않고, 마지막에 끝나는 쪽이 기록의 서버까지 끈다.
-///
-/// 알려진 한계 — 프로세스 사이에서는 누가 쓰는 중인지 세지 않는다(일부러 만들지 않았다): 서버를 띄운 프로세스가 KeepComfyWarm=false면 자기 작업이 끝날 때
-/// 그 서버를 끈다. 합류한 다른 프로세스가 작업 중이어도 알지 못하고 끄므로 그쪽 작업은 도중에 연결 오류로 실패한다.
-/// 기본 설정에서는 일어나지 않는다: KeepComfyWarm=true면 놓을 때 끄지 않고, 미리 켜기('엔진 켜기')로 띄운 서버는 고정이라 작업이 끝나도 남는다.</summary>
+/// <summary>ComfyUI portable을 헤드리스(API 서버만)로 띄우고 내림 (이미 떠 있으면 그대로 씀)</summary>
+/// <remarks>서버는 포트마다 하나를 앱 안의 모든 사용자(본 작업·결과 창·표지 색)가 같이 씀
+/// 쥐기는 EnsureRunningAsync, 놓기는 Release
+/// 마지막 사용자가 놓으면 KeepComfyWarm=false인 서버는 끄고, 켜 두는 서버는 모델만 내림
+/// 쥔 채 쉬어도 이 앱이 일을 안 시킨 지 한도가 지나면 모델을 내림 (결과 창은 닫힐 때까지 쥠)
+/// 앱이 끝나면 NekoManga가 띄운 서버는 모두 끔 (AppExiting), 사용자가 따로 띄운 서버는 그대로
+/// 장부는 프로세스 안에만 있고 다른 NekoManga와는 띄우기·끝날 때 끄기만 맞춤 (StartFile)
+/// 한계: 프로세스 사이에는 누가 쓰는 중인지 안 셈 (기본 설정에선 안 일어남)
+/// → 띄운 쪽이 KeepComfyWarm=false면 합류한 쪽 작업 중에도 끌 수 있음</remarks>
 public class ComfyServer(AppSettings settings) : IAsyncDisposable
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
     private readonly Ledger _ledger = Ledger.App;
 
-    /// <summary>시험용 — 프로세스·HTTP 대신 가짜를 넣은 장부로 공유·놓기 규칙만 본다.</summary>
+    /// <summary>시험용: 프로세스·HTTP 대신 가짜를 넣은 장부로 공유·놓기 규칙만 봄</summary>
     internal ComfyServer(AppSettings s, Ledger ledger) : this(s) => _ledger = ledger;
 
     public string BaseUrl => $"http://127.0.0.1:{settings.ComfyPort}";
-    /// <summary>지금 포트의 서버를 이 앱이 띄웠고 아직 살아 있는가 — 사용자가 따로 띄운 ComfyUI면 false다(그런 서버는 끄지 않는다).</summary>
+    /// <summary>이 포트의 서버를 이 앱이 띄웠고 아직 살아 있는지 (사용자가 띄운 서버는 false)</summary>
     public bool WeStartedIt => _ledger.IsOurs(settings.ComfyPort);
 
-    /// <summary>엔진의 로그·기동 기록을 두는 폴더 — %AppData%\NekoManga(NEKO_SETTINGS와 무관하게 늘 실제 폴더).
-    /// 진단: 환경변수 NEKO_COMFY_STATE에 폴더를 주면 그 폴더 — 사용자의 엔진을 건드리지 않고 다른 포트의 가짜 엔진으로 수명을 볼 때 쓴다.
-    /// 로그와 기록이 포트와 상관없이 하나라, 그대로는 엔진을 둘 띄울 수 없고(늦은 cmd가 comfy.log를 못 연다) 끝나는 앱이 기록의 엔진(사용자의 것)을 끈다.</summary>
+    /// <summary>엔진의 로그·기동 기록을 두는 폴더 (%AppData%\NekoManga, NEKO_SETTINGS와 무관)</summary>
+    /// <remarks>진단용: NEKO_COMFY_STATE에 폴더를 주면 그 폴더를 씀 (사용자의 엔진을 안 건드리고 가짜 엔진으로 수명을 볼 때)
+    /// 로그·기록이 포트와 상관없이 하나라, 안 바꾸면 끝나는 진단 앱이 기록에 적힌 사용자의 엔진을 끔</remarks>
     private static string StateDir => Environment.GetEnvironmentVariable("NEKO_COMFY_STATE") is { Length: > 0 } dir
-        ? Path.GetFullPath(dir)   // 상대 경로면 기록은 앱의 작업 폴더에서, 로그(cmd의 리다이렉트)는 ComfyRoot에서 풀려 서로 다른 곳을 가리킨다
+        ? Path.GetFullPath(dir)   // 상대 경로면 기록과 로그가 서로 다른 곳을 가리켜서 절대 경로로 바꿈
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NekoManga");
 
-    /// <summary>ComfyUI의 stdout/stderr가 쌓이는 로그 (노드 오류의 파이썬 트레이스백이 여기 남는다).</summary>
+    /// <summary>ComfyUI의 stdout/stderr 로그 (노드 오류의 트레이스백이 남음)</summary>
     public static string LogPath => Path.Combine(StateDir, "comfy.log");
 
-    /// <summary>프로세스 사이의 기동 기록(StartFile) — 로그 옆에 둔다. 로그가 포트와 상관없이 하나라 기록도 하나다.</summary>
+    /// <summary>프로세스 사이의 기동 기록(StartFile) 경로 (로그 옆, 포트와 상관없이 하나)</summary>
     internal static string StartRecordPath => Path.Combine(StateDir, "comfy.start");
 
     private static string WakingText => Loc.T("엔진 깨우는 중이다냥... (첫 시작은 1~2분)");
 
+    /// <summary>서버가 응답하는지</summary>
+    /// <returns>응답하면 true</returns>
     public Task<bool> IsAliveAsync() => _ledger.IsAliveAsync(BaseUrl);
 
-    /// <summary>서버가 떠 있지 않으면 시작하고 응답할 때까지 기다린다. 이 인스턴스가 서버를 쓰기 시작한 것으로 센다 — 다 쓰면 Release(DisposeAsync).</summary>
+    /// <summary>서버가 안 떠 있으면 띄우고 응답할 때까지 기다림</summary>
+    /// <remarks>이 인스턴스가 쓰기 시작한 것으로 셈 (다 쓰면 Release)</remarks>
     public async Task EnsureRunningAsync(IProgress<string>? status = null, CancellationToken ct = default)
     {
         int port = settings.ComfyPort;
         var baseUrl = $"http://127.0.0.1:{port}";
-        // 살아 있는지 보기 전에 쥔다 — 보고 나서 쥐면 그 사이 마지막 사용자가 놓아 서버가 꺼질 수 있다
+        // 먼저 쥠 (보고 나서 쥐면 그사이 마지막 사용자가 놓아 서버가 꺼질 수 있음)
         _ledger.Hold(this, port, settings.KeepComfyWarm);
         if (await _ledger.IsAliveAsync(baseUrl)) return;
 
@@ -67,37 +60,29 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
 
         status?.Report(WakingText);
 
-        // 한 포트에 서버는 하나 — 다른 사용자가 띄우는 중이면(앱 시작 때의 미리 켜기 등) 기다렸다가 그것을 쓴다.
-        // 둘 다 띄우면 늦은 cmd는 먼저 뜬 cmd가 쥔 comfy.log(포트와 상관없이 하나)를 열지 못해 python을 띄우기도 전에 곧바로 exit 1로 끝나
-        // 그 작업이 '시작하자마자 종료'로 실패하고, 장부에 죽은 쪽이 적히면 살아 있는 서버를 아무도 끄지 못한다
+        // 한 포트에 서버는 하나: 다른 사용자가 띄우는 중이면 기다렸다가 그것을 씀
+        // 둘 다 띄우면 늦은 cmd가 comfy.log를 못 열어 exit 1로 죽고, 죽은 쪽이 장부에 적히면 산 서버를 못 끔
         var gate = _ledger.StartGate(port);
-        var asked = DateTime.UtcNow;   // 기다리는 한도는 관문 앞에서 보낸 시간까지 센다 — 끝내 응답하지 않는 서버를 여럿이 차례로 한도만큼씩 기다리지 않게
+        var asked = DateTime.UtcNow;   // 한도는 관문 앞 대기 시간부터 셈 (응답 없는 서버를 여럿이 차례로 기다리지 않게)
         await gate.WaitAsync(ct);
         try
         {
-            if (await _ledger.IsAliveAsync(baseUrl)) return;
+            if (await _ledger.IsAliveAsync(baseUrl)) return;   // 기다리는 사이 다른 사용자가 띄웠을 수 있음
 
-            // 띄운 쪽이 기다리기를 그만둔(취소·시간 초과) 우리 서버가 아직 깨어나는 중이면 새로 띄우지 않고 그것을 기다린다 — 하나 더 띄우면 위처럼 곧바로 죽는다.
-            // 그 프로세스가 죽었을 때만 새로 띄운다
+            // 우리 서버가 아직 깨어나는 중이면 새로 안 띄우고 기다림 (죽었을 때만 새로 띄움)
             var proc = _ledger.LiveProc(port);
-            bool ours = proc != null;   // false = 다른 NekoManga 프로세스가 띄운 서버 — 지켜보며 기다리기만 한다(장부에 적지 않으니 이 프로세스는 끄지 않는다)
+            bool ours = proc != null;   // false면 남이 띄운 서버: 기다리기만 하고 안 끔
             var deadline = asked + _ledger.StartLimit;
-            bool toldWaitingForOther = false;   // 상태 문구가 '다른 NekoManga가 깨우는 중…'으로 바뀌어 있다
+            bool toldWaitingForOther = false;   // 상태 문구가 '다른 NekoManga가 깨우는 중'으로 바뀐 상태
             while (true)
             {
-                if (proc == null)
+                if (proc == null)   // 기다릴 서버가 아직 없음
                 {
-                    // 출력은 cmd로 **로그 파일**에 리다이렉트한다 — RedirectStandardOutput(익명 파이프)을 쓰면 안 된다.
-                    // 파이프의 읽는 쪽은 우리 프로세스가 쥐고 있어서, KeepComfyWarm으로 서버를 남긴 채 앱이 종료되면
-                    // 고아가 된 ComfyUI의 stdout/stderr가 끊긴 파이프를 가리킨다. 다음 실행이 그 서버를 재사용하면
-                    // 진행바(tqdm)를 쓰는 순간 파이썬이 OSError를 던져 **KSampler 노드에서 "[Errno 22] Invalid argument"**로
-                    // 터진다 (실제 발생 — 단계마다 출력하는 노드가 KSampler라 늘 거기서 보인다).
-                    // 파일 핸들은 부모와 무관하므로 앱을 닫아도 서버가 멀쩡하고, 로그도 남아 진단이 된다.
+                    // 출력은 cmd로 로그 파일에 리다이렉트함 (RedirectStandardOutput 파이프는 안 됨)
+                    // 앱이 끝나면 남은 서버의 stdout 파이프가 끊겨, 재사용 시 KSampler가 "[Errno 22] Invalid argument"로 터짐
                     var extraArgs = string.IsNullOrWhiteSpace(settings.ComfyExtraArgs) ? "" : " " + settings.ComfyExtraArgs.Trim();
                     var cmdline = $"\"{python}\" -s \"{main}\" --port {port} --disable-auto-launch{extraArgs}";
-                    // 띄우기는 프로세스 사이에서도 한 번에 하나(ClaimAsync) — 다른 NekoManga 프로세스가 띄워 아직 깨어나는 중인 서버가 있으면 띄우지 않고 그것을 기다린다.
-                    // 장부가 프로세스 안에만 있어 예전에는 둘째 프로세스가 하나 더 띄웠고, 그 cmd는 위와 같이 comfy.log를 못 열어 곧바로 exit 1로 죽었다
-                    // (앱을 켜고 1~2분 안에 한 번 더 켜거나 --run을 돌리면 '시작하자마자 종료 (exit 1)')
+                    // 띄우기는 프로세스 사이에서도 한 번에 하나 (ClaimAsync): 다른 프로세스가 깨우는 중인 서버가 있으면 그것을 기다림
                     var claim = await _ledger.ClaimAsync(port, new ProcessStartInfo
                     {
                         FileName = "cmd.exe",
@@ -105,11 +90,10 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
                         WorkingDirectory = root,
                         UseShellExecute = false,
                         CreateNoWindow = true,
-                        // 파일로 돌린 출력은 시스템 코드 페이지(cp949·cp932)로 인코딩된다 — 노드가 이모지를 찍으면 UnicodeEncodeError로 그 노드의 로드가 실패한다
-                        // (2026-11-18 실측: LayerStyle의 안내 글에서 IMPORT FAILED). 출력만 UTF-8로 묶는다
+                        // 파일 출력은 cp949 등이라 노드가 이모지를 찍으면 UnicodeEncodeError로 로드 실패 → UTF-8로 고정
                         Environment = { ["PYTHONIOENCODING"] = "utf-8" },
                     }, ct);
-                    // 살아 있는 서버가 다른 포트의 것이면 기다려도 이 포트로는 오지 않고, 하나 더 띄워도 그 서버가 쥔 comfy.log 때문에 곧바로 죽는다 — 까닭을 바로 알린다
+                    // 다른 포트의 서버가 살아 있으면 이 포트로는 못 띄움 (그 서버가 comfy.log를 쥠) → 바로 알림
                     if (claim.Port != port)
                         throw new InvalidOperationException(
                             Loc.F($"포트 {claim.Port}에 띄운 ComfyUI가 돌고 있어 포트 {port}로는 하나 더 못 띄운다냥 — 앱이 띄우는 ComfyUI는 한 번에 하나다냥. ") +
@@ -118,32 +102,31 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
                     ours = claim.Ours;
                     if (ours)
                     {
-                        _ledger.Started(port, proc);   // 바로 적는다 — 응답을 기다리다 취소·시간 초과로 끝나도 다음 사용자가 그 서버를 기다리고, 마지막 사용자가 놓을 때 끌 수 있게
-                        deadline = DateTime.UtcNow + _ledger.StartLimit;   // 새로 띄웠으면 한도도 지금부터
-                        // 남의 서버를 기다리다 그것이 죽어 이제 우리가 띄웠다 — 상태 문구를 처음 것으로 되돌린다(그대로 두면 깨어나는 1~2분 내내 없는 '다른 NekoManga'를 기다린다고 한다)
+                        _ledger.Started(port, proc);   // 바로 적음 (기다리다 실패해도 다음 사용자가 기다리고 마지막 사용자가 끌 수 있게)
+                        deadline = DateTime.UtcNow + _ledger.StartLimit;   // 새로 띄웠으니 한도도 지금부터
+                        // 남의 서버가 죽어 우리가 띄운 경우 상태 문구를 되돌림
                         if (toldWaitingForOther) status?.Report(WakingText);
                         toldWaitingForOther = false;
                     }
                     else
                     {
-                        status?.Report(Loc.T("다른 NekoManga가 깨우는 엔진을 기다리는 중이다냥..."));   // 한도는 그대로(처음 물은 때부터) — 남의 서버라고 더 오래 기다리지 않는다
+                        status?.Report(Loc.T("다른 NekoManga가 깨우는 엔진을 기다리는 중이다냥..."));   // 한도는 그대로 (남의 서버라고 더 오래 기다리지 않음)
                         toldWaitingForOther = true;
                     }
                 }
                 if (DateTime.UtcNow >= deadline)
                     throw new TimeoutException(ours
                         ? Loc.T("ComfyUI 서버가 제한 시간 안에 응답하지 않았다냥.")
-                        // 남의 서버를 한도까지 기다리다 끝났다 — 무엇을 기다렸는지와 볼 곳을 알린다(예전에는 이 자리에서 하나 더 띄우다 곧바로 exit 1 + 로그 진단으로 끝났다).
-                        // 로그 진단(DiagnoseComfyLog)은 붙이지 못한다: 살아 있는 서버의 cmd가 comfy.log를 쓰기로 쥐고 있어 File.ReadAllText가 공유 위반으로 실패한다
-                        // (2026-11-11 실측 — cmd 리다이렉트가 쥔 파일은 FileShare.ReadWrite로 열어야 읽힌다)
+                        // 남의 서버를 한도까지 기다린 경우: 기다린 대상과 볼 곳을 알림
+                        // 로그 진단(DiagnoseComfyLog)은 못 붙임: 산 서버가 쥔 comfy.log는 FileShare.ReadWrite로 열어야 읽힘
                         : Loc.T("다른 NekoManga가 깨우던 엔진이 제한 시간 안에 응답하지 않았다냥 — 아직 깨는 중이거나 멈췄을 수 있다냥. ") +
                           Loc.F($"조금 뒤 다시 해 보고, 계속 그러면 설정 → 엔진의 [끄기]로 끈 뒤 다시 하라냥. 로그: {LogPath}"));
                 ct.ThrowIfCancellationRequested();
                 if (proc.HasExited)
                 {
-                    // 다른 프로세스가 띄우던 서버가 죽었다(기동 실패, 그쪽 작업이 끝나며 끔) — 이제는 띄울 수 있으니 처음부터 다시 본다(같은 프로세스 안의 LiveProc 규칙과 같다)
+                    // 다른 프로세스가 띄우던 서버가 죽음 → 이제 띄울 수 있으니 처음부터 다시 봄
                     if (!ours) { proc = null; continue; }
-                    // 흔한 원인(드라이버·VC++ 런타임·VRAM)은 로그에서 읽어 바로 할 일을 알려 준다 (2026-10-20, 다른 PC의 c10.dll 1114 사고)
+                    // 흔한 원인(드라이버·VC++ 런타임·VRAM)은 로그에서 읽어 할 일을 알려 줌
                     var hint = Runtime.SystemCheck.DiagnoseComfyLog(LogPath, settings.GpuVendor);
                     throw new InvalidOperationException(
                         Loc.F($"ComfyUI가 시작하자마자 꺼졌다냥 (exit {proc.ExitCode}). ") + (hint != null ? hint + " " : "") + Loc.F($"로그: {LogPath}"));
@@ -155,43 +138,46 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
         finally { gate.Release(); }
     }
 
-    /// <summary>'엔진 켜기'(EngineManager.StartAsync) — 이 인스턴스가 쥐는 서버를 KeepComfyWarm과 무관하게 EngineManager.Stop 전까지(앱이 떠 있는 동안) 둔다.
-    /// EnsureRunningAsync 전에 불러 둔다: 놓을 때(기다리다 실패했어도) 그 서버에 고정이 남는다.</summary>
+    /// <summary>'엔진 켜기'용: 이 인스턴스가 쥔 서버를 EngineManager.Stop 전까지 둠 (KeepComfyWarm과 무관)</summary>
+    /// <remarks>EnsureRunningAsync 전에 부름 (기다리다 실패했어도 놓을 때 고정이 남음)</remarks>
     internal void Pin() => _ledger.Pin(this);
 
-    /// <summary>NekoManga 프로세스가 끝난다 — 이 프로세스가 띄운 서버를 끈다: KeepComfyWarm이어도, '엔진 켜기'·미리 켜기로 고정했어도, 쓰던 작업이 아직 놓지 않았어도
-    /// (작업 중에 앱을 닫으면 그 작업의 Release가 돌기 전에 프로세스가 끝난다). 먼저 끝난 NekoManga가 남긴 서버(기동 기록 — 강제 종료된 앱·옛 버전이 남긴 것)도 끈다.
-    /// 사용자가 따로 띄운 ComfyUI는 그대로 두고, 다른 NekoManga가 떠 있으면 아무것도 끄지 않는다(Ledger.AppExiting). 꺼지기를 기다리지 않는다(종료를 늦추지 않게 —
-    /// 기록 파일을 누가 쥐고 있을 때만 0.5초까지 다시 열어 본다). 여러 번 불러도 된다(삭제 단추 → 종료).
-    /// 전에는 KeepComfyWarm(기본 켬)이면 아무것도 끄지 않고 고정한 서버(미리 켜기 — 기본 켬)는 늘 남겼다: 서버는 cmd로 떨어져 있어 앱을 닫아도 남았다
-    /// (2026-11-28 실측 — 이틀 전에 띄운 엔진이 전용 4.1GB를 쥔 채 떠 있었다. 작업할 때는 작업 집합 13.4GB까지).
-    /// force — 앱을 지운다(설정 창의 삭제): 언인스톨러가 다른 창들도 끝내므로 다른 NekoManga가 떠 있어도 끈다. 지운 뒤에는 남은 엔진을 꺼 줄 NekoManga가 없다.</summary>
+    /// <summary>NekoManga 프로세스가 끝남: 이 프로세스와 먼저 끝난 NekoManga가 띄운 서버를 끔</summary>
+    /// <param name="force">true면 다른 NekoManga가 떠 있어도 끔 (앱을 지울 때, 지운 뒤엔 꺼 줄 쪽이 없음)</param>
+    /// <remarks>KeepComfyWarm·'엔진 켜기' 고정·작업이 안 놓은 것과 상관없이 끔 (닫으면 Release가 돌기 전에 프로세스가 끝남)
+    /// 먼저 끝난 쪽이 남긴 서버는 기동 기록으로 찾음. 사용자가 따로 띄운 ComfyUI는 그대로
+    /// 다른 NekoManga가 떠 있으면 아무것도 안 끔 (Ledger.AppExiting). 꺼지기를 기다리지 않음 (종료를 늦추지 않게)
+    /// 여러 번 불러도 됨</remarks>
     public static void AppExiting(bool force = false)
     {
-        // 제 표지를 먼저 내리고 남을 본다 — 같이 끝나는 다른 NekoManga가 이쪽을 '떠 있다'고 세지 않게(Presence)
+        // 제 표지를 먼저 내리고 남을 봄 (같이 끝나는 다른 NekoManga가 서로 '떠 있다'고 세지 않게)
         AppPresence.Leave();
         Ledger.App.AppExiting(othersRunning: !force && AppPresence.OthersPresent());
     }
 
-    /// <summary>NekoManga 프로세스가 떴다 — 다른 NekoManga가 끝날 때 이 프로세스를 보고 엔진을 남겨 둔다(Presence). 진입점(Program.Main)이 맨 먼저 부른다.
-    /// 부르지 않는 프로세스(엔진을 안 쓰는 도구)는 세이지 않는다.</summary>
+    /// <summary>NekoManga 프로세스가 떴음을 알림 (진입점 Program.Main이 맨 먼저 부름)</summary>
+    /// <remarks>다른 NekoManga가 끝날 때 이 표지를 보고 엔진을 남겨 둠
+    /// 안 부르는 프로세스(엔진을 안 쓰는 도구)는 안 셈</remarks>
     public static void AppRunning() => AppPresence.Announce();
 
-    // 표지의 범위 = 엔진의 기록을 두는 폴더: NEKO_COMFY_STATE로 기록을 따로 쓰는 진단 실행과 사용자의 앱은 서로의 엔진을 모르니 서로 세지 않는다
+    // 표지의 범위는 엔진 기록 폴더 (NEKO_COMFY_STATE로 따로 쓰는 진단 실행과 사용자의 앱은 서로 안 셈)
     private static readonly Presence AppPresence = new(
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(StateDir.ToUpperInvariant())))[..16]);
 
-    /// <summary>이 인스턴스의 사용을 놓는다 — 여러 번 불러도 한 번만 놓고, 놓은 뒤에도 EnsureRunningAsync로 다시 쥘 수 있다.
-    /// 이 앱이 띄운 서버를 마지막 사용자가 놓았고 KeepComfyWarm=false이며 '엔진 켜기'로 고정한 것도 아니면 그때 끈다. 사용자가 따로 띄운 서버는 끄지 않는다.
-    /// 끄지 않는 서버에는, 마지막 작업이 놓았으면 올려 둔 모델을 내리라고 한다(UnloadWhenIdle).</summary>
+    /// <summary>이 인스턴스의 사용을 놓음 (여러 번 불러도 한 번만 놓음)</summary>
+    /// <remarks>놓은 뒤에도 EnsureRunningAsync로 다시 쥘 수 있음
+    /// 마지막 사용자가 놓았고 KeepComfyWarm=false이며 고정이 아니면 이 앱이 띄운 서버를 끔 (사용자가 띄운 서버는 안 끔)
+    /// 안 끄는 서버는 마지막 작업이 놓았을 때 모델을 내리게 함 (UnloadWhenIdle)</remarks>
     public void Release() => _ledger.Release(this, settings.KeepComfyWarm);
 
+    /// <summary>사용을 놓음 (Release)</summary>
     public ValueTask DisposeAsync()
     {
         Release();
         return ValueTask.CompletedTask;
     }
 
+    /// <summary>서버가 /system_stats에 응답하는지</summary>
     private static async Task<bool> PingAsync(string baseUrl)
     {
         try
@@ -202,40 +188,46 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
         catch { return false; }
     }
 
-    // 로그 폴더를 만들고 cmd를 띄운다 — python 출력은 cmd가 그 파일로 보낸다(EnsureRunningAsync 주석)
+    /// <summary>로그 폴더를 만들고 cmd를 띄움 (python 출력은 cmd가 로그 파일로 보냄)</summary>
     private static IServerProcess StartCmd(ProcessStartInfo psi)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
         return new CmdProcess(Process.Start(psi)!);
     }
 
-    // 서버를 켜 둔 채 마지막 작업이 놓았다 — 엔진이 올려 둔 모델(체크포인트·ControlNet: RAM·VRAM 수 GB)을 내리게 한다. 기다리지 않는다: 놓는 쪽은 작업의 끝·창 닫기다.
-    // 놓인 채로 30초쯤 둔 뒤(곧바로 이어지는 작업이 모델을 다시 읽지 않게) 줄이 빌 때를 기다렸다 보내고, 그사이 누가 서버를 쥐었으면(stillIdle이 false) 그만둔다(ComfyClient.UnloadModelsAsync)
+    /// <summary>켜 둔 서버의 모델(RAM·VRAM 수 GB)을 내리게 함 (마지막 작업이 놓았을 때, 기다리지 않음)</summary>
+    /// <param name="stillIdle">false가 되면(그사이 누가 쥠) 그만둠</param>
+    /// <remarks>유예(UnloadGrace) 뒤 줄이 비면 보냄 (곧 이어지는 작업이 모델을 다시 읽지 않게)</remarks>
     private static void UnloadWhenIdle(int port, Func<bool> stillIdle) =>
         _ = Task.Run(() => new ComfyClient($"http://127.0.0.1:{port}").UnloadModelsAsync(stillIdle));
 
-    // 서버를 쥔 채로 쉬는 동안에도 엔진이 모델을 쥐고 있지 않게 지켜본다 — 이 앱이 엔진에 일을 시키지 않은 지 5분이면 내리게 한다(ComfyClient.UnloadWhenQuietAsync, 2026-11-29).
-    // 결과 창은 ComfyUI 작업을 한 번 돌리면 닫힐 때까지 쥐고 있어(러너를 놓지 않는다) 놓을 때의 요청(UnloadWhenIdle)만으로는 창을 열어 둔 동안 모델이 남았다. held가 false가 되면 그만둔다
+    /// <summary>서버를 쥔 채 쉬면 IdleLimit 뒤 모델을 내리게 지켜봄</summary>
+    /// <param name="held">false가 되면 그만둠</param>
+    /// <remarks>결과 창은 닫힐 때까지 서버를 쥐어서 놓을 때의 요청(UnloadWhenIdle)만으로는 모델이 남음</remarks>
     private static void UnloadWhenQuiet(int port, Func<bool> held) =>
         _ = Task.Run(() => new ComfyClient($"http://127.0.0.1:{port}").UnloadWhenQuietAsync(held));
 
-    /// <summary>'이 NekoManga가 떠 있다'는 표지 — 프로세스마다 이름 있는 커널 객체 하나(이름에 범위와 pid). 프로세스가 죽으면 OS가 치우므로 낡은 표지가 남지 않는다.
-    /// 끝나는 앱은 **제 표지를 먼저 내리고** 남들의 표지를 본다(AppExiting): 창 둘을 한꺼번에 닫아도 나중에 보는 쪽에는 먼저 본 쪽의 표지가 이미 없어, 적어도 하나는 혼자임을 알고 엔진을 끈다.
-    /// 처음에는 실행 파일 이름이 같은 프로세스를 셌다 — 둘이 같이 끝나면 끝나는 중인 서로를 '아직 떠 있다'고 보고 둘 다 끄지 않았고, 다른 이름으로 도는 것(dotnet NekoManga.dll·하네스)은 못 셌다(검토 2026-11-28).
-    /// 표지를 모르는 옛 버전(v1.19.0까지)은 세지 못한다 — 옛 버전과 새 버전을 같이 띄워 두고 새 버전을 닫으면 엔진이 꺼진다(옛 버전의 작업은 실패한다).</summary>
+    /// <summary>'이 NekoManga가 떠 있다'는 표지 (프로세스마다 이름 있는 커널 객체 하나, 이름에 범위와 pid)</summary>
+    /// <param name="scope">표지의 범위 (엔진 기록 폴더)</param>
+    /// <remarks>프로세스가 죽으면 OS가 치워서 낡은 표지가 안 남음
+    /// 끝나는 앱은 제 표지를 먼저 내리고 남의 표지를 봄 (둘을 한꺼번에 닫아도 하나는 혼자임을 알고 엔진을 끔)
+    /// 표지를 모르는 옛 버전은 못 셈 → 옛 버전과 같이 띄우고 새 버전을 닫으면 엔진이 꺼짐</remarks>
     internal sealed class Presence(string scope)
     {
-        private Mutex? _mine;   // 쥐지 않는다 — 있는지만 본다
+        private Mutex? _mine;   // 이름만 만들고 쥐지 않음 (다른 프로세스는 있는지만 봄)
 
+        /// <summary>pid의 표지 이름 (이름 있는 커널 객체)</summary>
         private string Name(int pid) => $@"Local\NekoManga.alive.{scope}.{pid}";
 
-        /// <summary>이 프로세스가 떠 있다고 알린다(시험은 다른 앱의 자리에 세울 프로세스의 pid를 준다).</summary>
+        /// <summary>이 프로세스가 떠 있다고 알림</summary>
+        /// <param name="pid">시험에서 다른 앱 자리에 세울 프로세스의 pid</param>
         public void Announce(int? pid = null)
         {
             try { _mine ??= new Mutex(false, Name(pid ?? Environment.ProcessId)); }
-            catch { /* 못 알리면 세이지 않을 뿐이다 */ }
+            catch { /* 못 알리면 세어지지 않을 뿐 */ }
         }
 
+        /// <summary>표지를 내림</summary>
         public void Leave()
         {
             try { _mine?.Dispose(); }
@@ -243,7 +235,9 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
             _mine = null;
         }
 
-        /// <summary>표지를 든 다른 프로세스가 있는가 — 살아 있는 프로세스의 표지만 센다. 못 보면 없는 것으로 친다(엔진을 남기지 않는 쪽으로).</summary>
+        /// <summary>표지를 든 다른 프로세스가 있는지 (살아 있는 프로세스의 표지만 셈)</summary>
+        /// <param name="self">시험에서 제 pid 대신 줄 값</param>
+        /// <returns>있으면 true (못 보면 없는 것으로 쳐서 엔진을 끄는 쪽으로)</returns>
         public bool OthersPresent(int? self = null)
         {
             int me = self ?? Environment.ProcessId;
@@ -269,67 +263,74 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
         }
     }
 
-    /// <summary>이 앱이 띄운 서버 프로세스(cmd → python). 시험에서는 가짜를 넣는다.</summary>
+    /// <summary>이 앱이 띄운 서버 프로세스 (cmd → python), 시험에서는 가짜를 넣음</summary>
     internal interface IServerProcess
     {
         bool HasExited { get; }
         int ExitCode { get; }
+        /// <summary>프로세스 나무째 죽임</summary>
         void Kill();
     }
 
+    /// <summary>이 앱이 띄운 cmd 프로세스</summary>
     internal sealed class CmdProcess(Process p) : IServerProcess
     {
         public bool HasExited => p.HasExited;
         public int ExitCode => p.ExitCode;
         public void Kill() => p.Kill(entireProcessTree: true);
         public int Id => p.Id;
-        /// <summary>프로세스가 시작한 시각(UTC ticks) — pid와 함께 적어 두면 다른 프로세스가 '그 프로세스가 아직 살아 있는지'를 pid 재사용에 속지 않고 가린다.</summary>
+        /// <summary>프로세스 시작 시각 (UTC ticks), pid와 함께 적어 두면 pid 재사용에 안 속음</summary>
         public long StartedUtc => p.StartTime.ToUniversalTime().Ticks;
     }
 
-    /// <summary>다른 NekoManga 프로세스가 띄운 서버(cmd) — 살아 있는지만 본다. 기다리는 쪽은 끄지 않는다(끄는 것은 앱이 끝날 때의 StartFile.StopLive뿐이다).</summary>
+    /// <summary>다른 NekoManga가 띄운 서버(cmd): 살아 있는지만 봄</summary>
+    /// <remarks>기다리는 쪽은 안 끔 (끄는 것은 앱이 끝날 때의 StartFile.StopLive뿐)</remarks>
     private sealed class WatchedProcess(Process p) : IServerProcess
     {
         public bool HasExited { get { try { return p.HasExited; } catch { return true; } } }
         public int ExitCode => 0;
-        public void Kill() { }
+        public void Kill() { }   // 남의 서버라 끄지 않음
     }
 
-    /// <summary>ClaimAsync의 답 — 기다릴 서버 프로세스와 그 서버의 포트. Ours=false면 다른 프로세스가 먼저 띄운 것이다(띄우지 않았다).</summary>
+    /// <summary>ClaimAsync의 답: 기다릴 서버 프로세스와 포트 (Ours=false면 다른 프로세스가 먼저 띄운 것)</summary>
     internal readonly record struct Claimed(int Port, IServerProcess Proc, bool Ours);
 
-    /// <summary>프로세스 사이의 기동 조율 — 시험에서는 가짜를 넣는다.</summary>
+    /// <summary>프로세스 사이의 기동 조율 (시험에서는 가짜를 넣음)</summary>
     internal interface IStartBoard
     {
-        /// <summary>프로세스 사이에서 한 번에 하나만: 누가 띄운 서버가 살아 있으면(깨어나는 중이어도) 띄우지 않고 그것을, 없으면 launch로 띄워 적고 그것을 돌려준다.</summary>
+        /// <summary>서버 하나만 띄움: 산 서버가 있으면(깨어나는 중이어도) 그것을, 없으면 띄워서 기록하고 돌려줌</summary>
         Task<Claimed> ClaimAsync(int port, Func<IServerProcess> launch, CancellationToken ct);
 
-        /// <summary>앱이 끝난다 — 적힌 서버가 살아 있으면 끈다(cmd와 그 아래의 python까지). 이 프로세스가 띄우지 않은 NekoManga의 서버를 끄는 길은 이것뿐이다.</summary>
+        /// <summary>앱이 끝남: 적힌 서버가 살아 있으면 끔 (cmd와 그 아래 python까지)</summary>
+        /// <remarks>이 프로세스가 안 띄운 NekoManga의 서버를 끄는 길은 이것뿐</remarks>
         void StopLive();
     }
 
-    /// <summary>프로세스 사이의 기동 기록 — 파일 하나(StartRecordPath)에 "포트 cmd의 pid 시작 시각"을 적는다.
-    /// 죽은 프로세스가 잠금을 남기지 않게 두 가지로 한다:
-    /// ① 관문은 이 파일을 혼자 여는 것(FileShare.None)이다 — 쥔 프로세스가 죽으면 OS가 핸들을 닫는다. 쥐는 것은 읽고·띄우고·적는 몇 ms뿐이라, 서버가 깨어나는 1~2분 동안은 아무도 쥐고 있지 않다.
-    /// ② 기록은 적힌 cmd가 **지금 살아 있을 때만** 믿는다(pid + 시작 시각). 띄운 앱이 죽어도 cmd·python은 남아 계속 깨어나므로 기록은 맞고(그 서버를 기다린다),
-    ///    서버가 죽으면(기동 실패·엔진 끄기·PC 재시작) 기록은 저절로 낡아 다음 프로세스가 새로 띄운다. 살아만 있고 끝내 응답하지 않으면 기다리는 쪽이 자기 한도에서 시간 초과로 끝난다.
-    /// 이 기록을 모르는 옛 버전이 띄운 서버는 알아보지 못한다(예전처럼 하나 더 띄우다 실패한다).
-    /// 앱이 끝날 때는 이 기록으로 먼저 끝난 NekoManga가 남긴 서버를 찾아 끈다(StopLive) — 사용자가 따로 띄운 ComfyUI는 기록에 없어 건드리지 않는다.
-    /// 알려진 한계 — 기록에 ComfyRoot가 없다: 포트는 같고 ComfyRoot가 다른 두 프로세스(설정 파일을 따로 쓰는 개발용 구성에서만 생긴다)는 한 서버에 합류하고,
-    /// 그 서버와 폴더가 다른 쪽은 쪽마다 결과 그림을 자기 ComfyRoot의 출력 폴더(ComfyUI\output)에서 찾다가 실패한다.</summary>
+    /// <summary>프로세스 사이의 기동 기록: 파일 하나(StartRecordPath)에 "포트 cmd의 pid 시작 시각"을 적음</summary>
+    /// <remarks>죽은 프로세스가 잠금을 안 남기게 한 장치 둘
+    /// ① 관문은 이 파일을 혼자 여는 것 (FileShare.None): 쥔 프로세스가 죽으면 OS가 핸들을 닫음
+    /// ② 적힌 cmd가 지금 살아 있을 때만 기록을 믿음 (pid + 시작 시각): 서버가 죽으면 기록이 저절로 낡음
+    /// 이 기록을 모르는 옛 버전이 띄운 서버는 못 알아봄
+    /// 앱이 끝날 때 이 기록으로 먼저 끝난 NekoManga의 서버를 끔 (StopLive), 사용자가 띄운 ComfyUI는 안 건드림
+    /// 한계: 기록에 ComfyRoot가 없어서 포트는 같고 ComfyRoot가 다른 두 프로세스는 한 서버에 합류함 (개발용 구성)
+    /// → 폴더가 다른 쪽은 결과 그림을 못 찾음</remarks>
     internal sealed class StartFile(string path) : IStartBoard
     {
+        /// <summary>기록을 혼자 열어 산 서버가 적혀 있으면 그것을, 없으면 띄워서 적음</summary>
+        /// <returns>기다릴 서버 (Ours=false면 남이 띄운 것)</returns>
         public async Task<Claimed> ClaimAsync(int port, Func<IServerProcess> launch, CancellationToken ct)
         {
             using var file = await OpenAloneAsync(ct);
+            // 기록에 산 서버가 있으면 띄우지 않고 그것을 돌려줌
             if (file != null && ReadLive(file) is { } live) return new Claimed(live.Port, new WatchedProcess(live.Proc), false);
+            // 없으면 띄워서 적음 (파일을 못 열었으면 적지 않고 띄우기만 함)
             var proc = launch();
             if (file != null) Write(file, port, proc);
             return new Claimed(port, proc, true);
         }
 
-        /// <summary>적힌 서버(cmd)가 살아 있으면 끈다 — 프로세스 나무째로: 적힌 것은 cmd이고 메모리를 쥔 것은 그 아래의 python이다.
-        /// 끝나는 길이라 오래 기다리지 않는다: 다른 프로세스가 파일을 쥐고 있으면(띄우는 몇 ms) 0.5초까지만 다시 열고, 기록이 없으면 만들지도 않는다.</summary>
+        /// <summary>적힌 서버(cmd)가 살아 있으면 프로세스 나무째로 끔 (메모리를 쥔 것은 아래의 python)</summary>
+        /// <remarks>끝나는 길이라 오래 안 기다림 (파일을 쥔 쪽이 있으면 0.5초까지만 다시 열고, 기록이 없으면 만들지 않음)</remarks>
         public void StopLive()
         {
             using var file = OpenAlone(TimeSpan.FromMilliseconds(500));
@@ -337,17 +338,20 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
             using (live.Proc)
             {
                 try { live.Proc.Kill(entireProcessTree: true); }
-                catch { /* 그사이 끝났거나 권한이 다르다(관리자로 띄운 앱의 서버) */ }
+                catch { /* 그사이 끝났거나 권한이 다름 (관리자로 띄운 앱의 서버) */ }
             }
         }
 
+        /// <summary>기록 파일을 혼자 엶</summary>
+        /// <param name="patience">다른 프로세스가 쥐고 있을 때 다시 시도하는 한도</param>
+        /// <returns>기록이 없거나 한도까지 못 열면 null</returns>
         private FileStream? OpenAlone(TimeSpan patience)
         {
             var giveUp = DateTime.UtcNow + patience;
             while (true)
             {
                 try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None); }
-                catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
+                catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }   // 기록이 없으면 null
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     if (DateTime.UtcNow >= giveUp) return null;
@@ -356,7 +360,8 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
             }
         }
 
-        // 다른 프로세스가 쥐고 있으면(몇 ms) 놓을 때까지 다시 연다. 5초가 지나도 못 열면 다른 사정(권한·백신)이다 — null을 돌려주고 조율 없이 예전처럼 띄운다
+        /// <summary>기록 파일을 혼자 엶 (다른 프로세스가 쥐고 있으면 놓을 때까지 다시 시도)</summary>
+        /// <returns>5초가 지나도 못 열면 null (권한·백신 등이라 조율 없이 띄움)</returns>
         private async Task<FileStream?> OpenAloneAsync(CancellationToken ct)
         {
             var giveUp = DateTime.UtcNow + TimeSpan.FromSeconds(5);
@@ -375,8 +380,9 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
             }
         }
 
-        // 적힌 서버(cmd)가 살아 있으면 그 포트와 프로세스 — 읽지 못하거나, 그 pid가 없거나, 시작 시각이 다르면(pid를 물려받은 다른 프로세스) 낡은 기록이라 null.
-        // 끝날 때 끄는 것(StopLive)도 이 판정을 그대로 쓴다: 시작 시각까지 맞아야 그 서버다(pid만 보고 끄면 남의 프로그램을 죽인다)
+        /// <summary>적힌 서버(cmd)가 살아 있으면 그 포트와 프로세스를 읽음</summary>
+        /// <returns>낡은 기록(읽기 실패·pid 없음·시작 시각이 다름)이면 null</returns>
+        /// <remarks>StopLive도 이 판정을 씀: 시작 시각까지 맞아야 그 서버 (pid만 보고 끄면 남의 프로그램을 죽임)</remarks>
         private static (int Port, Process Proc)? ReadLive(FileStream f)
         {
             try
@@ -390,9 +396,10 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
                 if (p.HasExited || p.StartTime.ToUniversalTime().Ticks != started) { p.Dispose(); return null; }
                 return (port, p);
             }
-            catch { return null; }   // 권한이 달라(관리자로 띄운 앱) 들여다보지 못하는 프로세스도 여기 — 알아보지 못하면 예전처럼 띄운다
+            catch { return null; }   // 권한이 달라 못 보는 프로세스도 여기 (알아보지 못하면 새로 띄움)
         }
 
+        /// <summary>기록 파일에 "포트 pid 시작시각"을 적음</summary>
         private static void Write(FileStream f, int port, IServerProcess proc)
         {
             try
@@ -402,14 +409,16 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
                 f.Position = 0;
                 f.Write(System.Text.Encoding.ASCII.GetBytes($"{port} {cmd.Id} {cmd.StartedUtc}"));
             }
-            catch { /* 적지 못하면 다른 프로세스가 이 서버를 알아보지 못할 뿐이다(예전 동작) */ }
+            catch { /* 못 적으면 다른 프로세스가 이 서버를 못 알아볼 뿐 */ }
         }
     }
 
-    /// <summary>이 앱 프로세스 안의 ComfyUI 서버 장부 — 포트마다 사용자 수, 이 앱이 띄운 서버 프로세스, '엔진 켜기' 고정 여부.
-    /// 러너·도우미마다 ComfyServer 인스턴스가 따로여도 장부는 하나(App)라서 마지막 사용자를 안다. 러너는 저마다 다른 스레드(Task.Run)에서 돌므로 잠금 안에서만 고친다.
-    /// 서버가 살아 있는지 보는 법과 띄우는 법, 켜 둔 서버에 모델을 내리라고 하는 법(unload — 포트, 아직 아무도 안 쓰는가),
-    /// 쥔 채로 쉬는 서버를 지켜보는 법(quiet — 포트, 아직 쥐고 있는가)도 여기 둔다 — 시험은 프로세스·HTTP 대신 가짜를 넣은 장부로 규칙만 본다.</summary>
+    /// <summary>이 앱 프로세스 안의 ComfyUI 서버 장부 (포트마다 사용자 수·띄운 서버·'엔진 켜기' 고정)</summary>
+    /// <param name="board">프로세스 사이의 기동 기록 (없으면 조율 없이 띄움)</param>
+    /// <param name="unload">켜 둔 서버에 모델을 내리라는 요청 (포트, 아직 아무도 안 쓰는지)</param>
+    /// <param name="quiet">쥔 채 쉬는 서버를 지켜보는 요청 (포트, 아직 쥐고 있는지)</param>
+    /// <remarks>러너·도우미마다 ComfyServer가 따로여도 장부는 하나(App)라 마지막 사용자를 앎
+    /// 러너가 여러 스레드(Task.Run)에서 도니 잠금 안에서만 고침. 시험은 프로세스·HTTP 대신 가짜를 넣은 장부로 규칙만 봄</remarks>
     internal sealed class Ledger(Func<string, Task<bool>> isAlive, Func<ProcessStartInfo, IServerProcess> launch, TimeSpan? poll = null, TimeSpan? startLimit = null,
         IStartBoard? board = null, Action<int, Func<bool>>? unload = null, Action<int, Func<bool>>? quiet = null)
     {
@@ -418,46 +427,48 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
         private sealed class Slot
         {
             public int Users;
-            public int Holds;              // 지금까지 쥔 횟수 — 모델을 내리라는 요청이 유예를 세는 사이 누가 쥐었는지(쥐었다 놓았어도), 지켜보기를 건 뒤로 새로 쥔 쪽이 있는지 가린다
-            public IServerProcess? Proc;   // 이 앱이 띄운 서버 — 사용자가 따로 띄웠거나 먼저 끝난 NekoManga가 남긴 서버면 null(남긴 서버는 앱이 끝날 때 기동 기록으로 끈다)
-            public bool Pinned;            // '엔진 켜기'로 켰다 — 사용자가 다 놓아도 EngineManager.Stop 전까지 둔다(앱이 끝나면 끈다)
+            public int Holds;              // 지금까지 쥔 횟수 (유예 중·지켜보는 중에 새로 쥔 쪽이 있는지 가림)
+            public IServerProcess? Proc;   // 이 앱이 띄운 서버 (사용자가 띄웠거나 남이 남긴 서버면 null)
+            public bool Pinned;            // '엔진 켜기'로 켬 (다 놓아도 EngineManager.Stop 전까지 둠, 앱이 끝나면 끔)
             public readonly SemaphoreSlim StartGate = new(1, 1);
         }
 
         private readonly object _lock = new();
         private readonly Dictionary<int, Slot> _slots = [];
-        private readonly Dictionary<object, int> _holders = [];   // 사용을 쥔 인스턴스 → 그 포트 (한 인스턴스는 한 번만 센다)
-        private readonly HashSet<object> _pinners = [];           // '엔진 켜기' 인스턴스 — 쥔 동안은 그 포트의 서버를 고정된 것으로 보고, 놓을 때 고정을 남긴다
-        private bool _appExited;                                  // 앱이 끝나며 서버를 껐다 — 그 뒤에 적히는 서버도 곧바로 끈다
+        private readonly Dictionary<object, int> _holders = [];   // 사용을 쥔 인스턴스 → 포트 (인스턴스당 한 번만 셈)
+        private readonly HashSet<object> _pinners = [];           // '엔진 켜기' 인스턴스 (쥔 동안 그 서버를 고정으로 봄, 놓을 때 고정을 남김)
+        private bool _appExited;                                  // 앱이 끝나며 서버를 껐음 (그 뒤에 적히는 서버도 바로 끔)
 
-        /// <summary>서버를 띄운 뒤 응답을 다시 볼 때까지 쉬는 간격.</summary>
+        /// <summary>띄운 서버의 응답을 다시 보는 간격</summary>
         public TimeSpan Poll { get; } = poll ?? TimeSpan.FromMilliseconds(1500);
-        /// <summary>서버를 띄운(깨어나는 중인 서버를 기다리기 시작한) 뒤 응답을 기다리는 한도.</summary>
+        /// <summary>서버를 띄운(또는 깨어나는 중인 서버를 기다리기 시작한) 뒤 응답을 기다리는 한도</summary>
         public TimeSpan StartLimit { get; } = startLimit ?? TimeSpan.FromMinutes(4);
 
+        /// <summary>서버가 응답하는지</summary>
         public Task<bool> IsAliveAsync(string baseUrl) => isAlive(baseUrl);
 
-        /// <summary>port에 서버를 띄운다 — 프로세스 사이에서도 한 번에 하나만(IStartBoard). 다른 프로세스가 띄운 서버가 살아 있으면 띄우지 않고 그것을 돌려준다(Ours=false, Port는 그 서버의 것).
-        /// 기동 기록을 넣지 않은 장부(시험)는 그냥 띄운다.</summary>
+        /// <summary>port에 서버를 띄움 (프로세스 사이에서도 한 번에 하나만, IStartBoard)</summary>
+        /// <returns>산 서버가 있으면 그것 (Ours=false, Port는 그 서버의 것), 없으면 새로 띄운 것</returns>
+        /// <remarks>기동 기록이 없는 장부(시험)는 그냥 띄움</remarks>
         public Task<Claimed> ClaimAsync(int port, ProcessStartInfo psi, CancellationToken ct) =>
             board == null ? Task.FromResult(new Claimed(port, Launch(port, psi), true)) : board.ClaimAsync(port, () => Launch(port, psi), ct);
 
-        // 띄우고 장부에 적는 것을 '앱이 끝난다'(AppExiting)와 같은 잠금에서 한다 — 끝난 뒤에는 띄우지 않고, 띄우는 중에 끝내기가 오면 끝내기가 기다렸다가 그 서버를 끈다.
-        // 전에는 띄운 것을 적는 일(Started)이 띄운 스레드에 남아 있었다: 끝내기가 먼저 지나가고('끌 것이 없다') 그 스레드가 적기 전에 프로세스가 끝나면 방금 띄운 엔진이 남았다
-        // (기동 기록을 쓰기 전이면 다음 실행도 못 찾는다 — 앱을 켜자마자 닫을 때 미리 켜기와 엇갈리는 수십 ms. 검토 2026-11-29).
-        // 기록 파일을 쥔 채(StartFile.ClaimAsync) 이 잠금을 기다리는 사이 끝내기가 잠금을 쥐고 기록 파일을 기다려도 서로 물리지 않는다: 끝내기는 0.5초 뒤 물러난다(StopLive)
+        /// <summary>서버를 띄우고 장부에 적음 (AppExiting과 같은 잠금 안에서)</summary>
+        /// <remarks>끝난 뒤에는 안 띄우고, 띄우는 중에 끝내기가 오면 끝내기가 기다렸다가 그 서버를 끔 (엔진이 남는 것을 막음)
+        /// 기록 파일을 쥔 채 이 잠금을 기다려도 교착이 안 남 (끝내기는 0.5초 뒤 물러남, StopLive)</remarks>
         private IServerProcess Launch(int port, ProcessStartInfo psi)
         {
             lock (_lock)
             {
-                if (_appExited) throw new OperationCanceledException();   // 앱이 끝나는 중이다 — 띄우면 꺼 줄 것이 없다
+                if (_appExited) throw new OperationCanceledException();   // 앱이 끝나는 중 (띄우면 꺼 줄 사람이 없음)
                 var proc = launch(psi);
                 SlotOf(port).Proc = proc;
                 return proc;
             }
         }
 
-        /// <summary>user가 port의 서버를 쓰기 시작한다. 이미 쥐고 있으면 그대로 — 설정에서 포트를 바꿔 다른 포트를 쥐고 있었으면 그쪽은 놓는다.</summary>
+        /// <summary>user가 port의 서버를 쓰기 시작함 (이미 쥐었으면 그대로, 다른 포트를 쥐었으면 그쪽은 놓음)</summary>
+        /// <param name="user">사용자 (ComfyServer 인스턴스)</param>
         public void Hold(object user, int port, bool keepWarm)
         {
             lock (_lock)
@@ -471,13 +482,13 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
                 var s = SlotOf(port);
                 s.Users++;
                 int holds = ++s.Holds;
-                // 쥐고 있는 동안에는 놓을 때의 요청(Drop)이 오지 않는다 — 쥔 채로 쉬는 서버가 모델을 쥐고 있지 않게 지켜보게 한다.
-                // 새로 쥘 때마다 새로 걸고 앞의 것은 그만두게 한다(StillHeld) — 지켜보기는 하나만 살아 있다
+                // 쥔 동안은 놓을 때의 요청(Drop)이 안 오니 따로 지켜보게 함
+                // 새로 쥘 때마다 새로 걸고 앞의 것은 StillHeld로 그만두게 해서 지켜보기는 하나만 삶
                 quiet?.Invoke(port, () => StillHeld(port, holds));
             }
         }
 
-        /// <summary>user의 사용을 놓는다 — 쥐고 있지 않으면 아무 일도 없다(여러 번 불러도 안전).</summary>
+        /// <summary>user의 사용을 놓음 (쥐고 있지 않으면 아무 일 없음, 여러 번 불러도 안전)</summary>
         public void Release(object user, bool keepWarm)
         {
             lock (_lock)
@@ -487,7 +498,8 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
             }
         }
 
-        /// <summary>이 앱이 port에 서버를 띄웠다. 새 프로세스라 '엔진 켜기' 고정은 풀린다 — 고정은 켤 때 떠 있던 그 서버에 붙는다.</summary>
+        /// <summary>이 앱이 port에 서버를 띄웠음을 적음 (새 프로세스라 '엔진 켜기' 고정은 풀림)</summary>
+        /// <remarks>고정은 켤 때 떠 있던 서버에 붙음</remarks>
         public void Started(int port, IServerProcess proc)
         {
             lock (_lock)
@@ -495,13 +507,14 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
                 var s = SlotOf(port);
                 s.Proc = proc;
                 s.Pinned = false;
-                // 앱이 끝나며 서버를 끈 뒤에 띄웠다(종료와 엇갈린 기동) — 그대로 두면 앱이 끝난 뒤 끌 사람이 없다
+                // 종료와 엇갈려 끝난 뒤에 띄웠으면 바로 끔 (아니면 끌 사람이 없음)
                 if (_appExited) Kill(s);
             }
         }
 
-        /// <summary>user를 '엔진 켜기'로 적는다 — 놓을 때 그 포트의 서버(깨어나는 중인 것 포함)에 고정을 남긴다: 사용자가 다 놓아도, KeepComfyWarm=false여도 끄지 않는다
-        /// (앱이 끝날 때는 끈다). 쥐기 전에 불러 둔다(이미 쥐고 있으면 지금 서버를 바로 고정한다). 깨우기만 하는 사용자라 놓을 때 모델을 내리라고 하지 않는다.</summary>
+        /// <summary>user를 '엔진 켜기'로 적음 (놓을 때 그 포트의 서버에 고정을 남김)</summary>
+        /// <remarks>고정이면 다 놓아도, KeepComfyWarm=false여도 안 끔 (앱이 끝날 때는 끔)
+        /// 쥐기 전에 불러 둠 (이미 쥐고 있으면 지금 서버를 바로 고정). 깨우기만 하는 사용자라 놓을 때 모델은 안 내림</remarks>
         public void Pin(object user)
         {
             lock (_lock)
@@ -511,10 +524,9 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
             }
         }
 
-        /// <summary>앱이 끝난다 — 이 앱이 띄운 서버를 모두 끈다: 고정했어도('엔진 켜기'·미리 켜기 — 깨우는 중이어도), KeepComfyWarm이어도, 쓰던 사용자가 아직 놓지 않았어도(앱이 끝나면 놓을 수 없다).
-        /// 먼저 끝난 NekoManga가 띄워 남긴 서버도 끈다(기동 기록의 서버 — 이 프로세스가 띄우지 않아 장부에는 없다. 이 앱이 쓰지 않았어도: 마지막에 끝나는 쪽이 안 끄면 아무도 끄지 않는다).
-        /// 사용자가 따로 띄운 서버는 그대로. othersRunning — 다른 NekoManga가 떠 있다: 아무것도 끄지 않는다. 그쪽이 같은 서버를 쓰고 있을 수 있고
-        /// (프로세스 사이에서는 누가 쓰는지 세지 않는다), 마지막에 끝나는 쪽이 끈다.</summary>
+        /// <summary>앱이 끝남: 이 앱이 띄운 서버를 모두 끔 (고정·KeepComfyWarm·안 놓은 사용자와 상관없이)</summary>
+        /// <param name="othersRunning">다른 NekoManga가 떠 있으면 true (아무것도 안 끔, 마지막에 끝나는 쪽이 끔)</param>
+        /// <remarks>먼저 끝난 NekoManga가 남긴 서버(기동 기록)도 끔. 사용자가 따로 띄운 서버는 그대로</remarks>
         public void AppExiting(bool othersRunning)
         {
             lock (_lock)
@@ -527,64 +539,69 @@ public class ComfyServer(AppSettings settings) : IAsyncDisposable
             }
         }
 
+        /// <summary>port의 서버를 띄우는 관문 (한 번에 하나)</summary>
         public SemaphoreSlim StartGate(int port) { lock (_lock) return SlotOf(port).StartGate; }
+        /// <summary>이 앱이 띄운 서버가 port에 살아 있는지</summary>
         public bool IsOurs(int port) { lock (_lock) return _slots.TryGetValue(port, out var s) && s.Proc is { HasExited: false }; }
-        /// <summary>이 앱이 port에 띄운 서버 프로세스가 살아 있으면 그것 — 아직 응답하기 전(깨어나는 중)이어도. 없거나 죽었으면 null.</summary>
+        /// <summary>이 앱이 port에 띄운 서버 프로세스 (깨어나는 중이어도), 없거나 죽었으면 null</summary>
         public IServerProcess? LiveProc(int port) { lock (_lock) return _slots.TryGetValue(port, out var s) && s.Proc is { HasExited: false } p ? p : null; }
+        /// <summary>port의 서버를 쥔 사용자 수</summary>
         public int UsersOf(int port) { lock (_lock) return _slots.TryGetValue(port, out var s) ? s.Users : 0; }
 
-        /// <summary>지금 서버를 쥐고 있는 작업 수(본 작업·결과 창·표지 색 뽑기) — '엔진 켜기'가 깨우느라 쥔 것은 작업이 아니라 세지 않는다.
-        /// 포트를 가리지 않는다: 엔진 끄기(EngineManager.Stop)는 ComfyRoot의 python을 포트와 상관없이 모두 죽인다.</summary>
+        /// <summary>지금 서버를 쥐고 있는 작업 수 (본 작업·결과 창·표지 색 뽑기, '엔진 켜기'가 깨우느라 쥔 것은 안 셈)</summary>
+        /// <remarks>포트를 안 가림 (엔진 끄기가 ComfyRoot의 python을 포트와 상관없이 모두 죽이므로)</remarks>
         public int JobsUsing { get { lock (_lock) return _holders.Keys.Count(u => !_pinners.Contains(u)); } }
 
-        /// <summary>'엔진 끄기'(EngineManager.Stop)가 ComfyRoot의 python을 죽였다 — 이 앱이 띄운 서버를 모두 내린 것으로 적는다(cmd가 남아 있으면 끈다).
-        /// '엔진 켜기' 고정은 따로 풀지 않는다 — 고정은 이 앱이 띄운 서버가 적혀 있을 때만 보고(Drop), 다음에 띄우는 서버는 Started가 고정 없이 적는다.
-        /// python이 죽으면 cmd도 곧 끝나지만, 그 사이에는(설정에서 ComfyRoot를 바꿔 옛 폴더의 서버가 살아남았으면 계속) 장부가 그 프로세스를 '깨어나는 중인 우리 서버'로 보아
-        /// 다음 기동이 새로 띄우지 않고 그것을 기다리다 실패한다. 쥐고 있는 사용자는 그대로 둔다 — 그 작업이 끝나며 놓고(끌 서버가 없으니 놓기만 한다), 그 전에 다시 쓰면 새 서버를 띄운다.</summary>
+        /// <summary>'엔진 끄기'가 python을 죽인 뒤 장부에서 이 앱이 띄운 서버를 모두 내림 (cmd가 남았으면 끔)</summary>
+        /// <remarks>'엔진 켜기' 고정은 안 풂 (고정은 띄운 서버가 적혀 있을 때만 보고, 다음 서버는 Started가 고정 없이 적음)
+        /// 안 적으면 죽어 가는 cmd를 '깨어나는 중인 우리 서버'로 보고 다음 기동이 그것을 기다리다 실패함
+        /// 쥔 사용자는 그대로 둠 (작업이 끝나며 놓고, 그 전에 다시 쓰면 새 서버를 띄움)</remarks>
         public void EngineStopped()
         {
             lock (_lock)
                 foreach (var s in _slots.Values) Kill(s);
         }
 
+        /// <summary>port의 칸 (없으면 만듦)</summary>
         private Slot SlotOf(int port) => _slots.TryGetValue(port, out var s) ? s : (_slots[port] = new Slot());
 
-        // _lock 안에서만 부른다
+        /// <summary>user의 사용을 놓고, 마지막 사용자였으면 서버를 끄거나 모델을 내리게 함 (_lock 안에서만 부름)</summary>
         private void Drop(object user, int port, bool keepWarm)
         {
             _holders.Remove(user);
             var s = SlotOf(port);
             s.Users--;
-            // '엔진 켜기'가 놓는다 — 그 서버를 켜 둔다. 응답을 기다리다 실패했어도(시간 초과·취소) 깨어나는 중인 서버는 남긴다(이미 죽었으면 다음에 띄울 때 풀린다)
+            // '엔진 켜기'가 놓으면 그 서버를 고정 (기다리다 실패했어도 깨어나는 중인 서버는 남김)
             bool engineStart = _pinners.Contains(user);
             if (engineStart) s.Pinned = true;
-            if (s.Users > 0) return;
+            if (s.Users > 0) return;   // 아직 쓰는 사용자가 있음
             if (!keepWarm && !s.Pinned && s.Proc != null)
             {
-                // 마지막 사용자가 놓았다 — 이 앱이 띄운 서버라 끈다. 잠금 안에서 끈다: 끄기로 정한 뒤 실제로 끄기 전에 새 사용자가 쥐고 그 서버를 쓰기 시작하는 틈이 없게
+                // 마지막 사용자가 놓았으니 끔 (잠금 안에서 끔: 정한 뒤 새 사용자가 끼어들 틈이 없게)
                 Kill(s);
                 return;
             }
-            // 서버를 켜 둔다(KeepComfyWarm·고정·사용자가 따로 띄운 서버) — 마지막 **작업**이 놓았으면 엔진이 올려 둔 모델을 내리게 한다: 그대로 두면 다음 작업까지(안 하면 앱을 닫을 때까지)
-            // RAM·VRAM 수 GB를 쥐고 있다. '엔진 켜기'는 깨우기만 했으니 내릴 것이 없고, 앱이 끝나며 끈 서버에는 보낼 곳이 없다.
-            // 요청은 유예를 두고 나간다 — 그사이 누가 쥐었으면(쥐었다 놓았어도 — 그 작업이 제 요청을 새로 낸다) 그만두게 '놓인 그대로인가'를 같이 넘긴다
+            // 켜 둔 서버는 마지막 작업이 놓았을 때 모델을 내리게 함 (안 내리면 RAM·VRAM 수 GB를 계속 쥠)
+            // '엔진 켜기'는 깨우기만 했고, 앱이 끝나며 끈 서버는 보낼 곳이 없어 제외
+            // 유예 중에 누가 쥐면 그만두게 StillIdle을 같이 넘김
             int holds = s.Holds;
             if (!engineStart && !_appExited) unload?.Invoke(port, () => StillIdle(port, holds));
         }
 
-        // 모델을 내리라는 요청이 아직 유효한가: 그 뒤로 아무도 쥐지 않았고 앱이 끝나지도 않았다
+        /// <summary>모델을 내리라는 요청이 아직 유효한지 (그 뒤로 아무도 안 쥐었고 앱이 안 끝났음)</summary>
         private bool StillIdle(int port, int holds)
         {
             lock (_lock) return !_appExited && _slots.TryGetValue(port, out var s) && s.Users == 0 && s.Holds == holds;
         }
 
-        // 지켜보기가 아직 유효한가: 그 뒤로 새로 쥔 쪽이 없고(있으면 그쪽의 지켜보기가 맡는다) 아직 누가 쥐고 있으며 앱이 끝나지 않았다
+        /// <summary>지켜보기가 아직 유효한지 (새로 쥔 쪽이 없고, 아직 누가 쥐고 있고, 앱이 안 끝났음)</summary>
+        /// <remarks>새로 쥔 쪽이 있으면 그쪽의 지켜보기가 맡음</remarks>
         private bool StillHeld(int port, int holds)
         {
             lock (_lock) return !_appExited && _slots.TryGetValue(port, out var s) && s.Users > 0 && s.Holds == holds;
         }
 
-        // _lock 안에서만 부른다 — 끄기를 기다리지 않는다
+        /// <summary>칸의 서버를 끄고 지움 (_lock 안에서만 부름, 끄기를 기다리지 않음)</summary>
         private static void Kill(Slot s)
         {
             try { if (s.Proc is { HasExited: false } p) p.Kill(); }

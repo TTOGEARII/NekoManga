@@ -17,7 +17,7 @@
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <!-- 창 전체에 깔리는 은은한 톤망점 (원고 질감) -->
+        <!-- 창 전체에 깔리는 톤망점 (원고 질감) -->
         <Rectangle Fill="{DynamicResource MangaDots}" Grid.RowSpan="4" IsHitTestVisible="False"/>
 
         <ui:TitleBar Grid.Row="0" Title="NekoManga">
@@ -30,7 +30,7 @@
             </ui:TitleBar.Header>
         </ui:TitleBar>
 
-        <!-- ── 기능 토글 카드 3장 + 실행 버튼 ── -->
+        <!-- 기능 토글 카드 3장 + 실행 버튼 -->
         <Grid Grid.Row="1" Margin="16,8,16,4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -108,13 +108,13 @@
             </StackPanel>
         </Grid>
 
-        <!-- ── 파일 목록 / 드롭존 ── -->
+        <!-- 파일 목록 / 드롭존 -->
         <Grid Grid.Row="2" Margin="16,8">
             <Border x:Name="DropHint" Background="{DynamicResource NekoCard}"
                     BorderBrush="{DynamicResource NekoStroke}" BorderThickness="2"
                     CornerRadius="0" Visibility="Visible">
                 <Grid>
-                    <!-- 만화 원고 격자 + 톤망점 질감 (은은하게 겹침) -->
+                    <!-- 원고 격자 + 톤망점 질감 -->
                     <Rectangle Fill="{DynamicResource MangaDots}"/>
                     <Rectangle Fill="{DynamicResource MangaGrid}"/>
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -171,11 +171,11 @@
                 <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
                               Background="Transparent"/>
 
-                <!-- 원고 작업대: 격자 캔버스 위에 재단선(트림마크)으로 원고를 올려 둔 느낌 -->
+                <!-- 원고 작업대: 격자 캔버스 위에 트림마크를 두른 원고 -->
                 <Border Grid.Column="2" Background="{DynamicResource NekoCanvas}" CornerRadius="0"
                         BorderBrush="{DynamicResource NekoStroke}" BorderThickness="2" Padding="0">
                     <DockPanel>
-                        <!-- 상단 라벨 바 (원고 핀업 태그) -->
+                        <!-- 상단 라벨 바 -->
                         <Border DockPanel.Dock="Top" Background="{DynamicResource NekoStroke}" Padding="8,4">
                             <TextBlock x:Name="TxtPreviewName" Foreground="{DynamicResource NekoBg}"
                                        FontWeight="Bold" FontSize="12" TextTrimming="CharacterEllipsis"
@@ -213,7 +213,7 @@
             </Grid>
         </Grid>
 
-        <!-- ── 하단 바 ── -->
+        <!-- 하단 바 -->
         <Border Grid.Row="3" Padding="16,10" BorderThickness="0,1,0,0"
                 BorderBrush="{DynamicResource NekoStroke}">
             <DockPanel>
@@ -222,7 +222,7 @@
                     <ui:Button Content="📂 결과 폴더" Click="BtnOpenOutput_Click" Padding="14,6" Margin="8,0,0,0"/>
                     <ui:Button x:Name="BtnViewResult" Content="🔍 결과 보기·수정" Click="BtnViewResult_Click"
                                Padding="14,6" Margin="8,0,0,0"/>
-                    <!-- 번역 검수 표(2026-11-26): CSV로 내보내 엑셀에서 '번역' 칸을 고친 뒤 들여오면 그 장들을 다시 식자한다(MainWindow.ReviewSheet.cs). 왼쪽 클릭에도 메뉴가 열린다 -->
+                    <!-- 번역 검수 표 (MainWindow.ReviewSheet.cs): 왼쪽 클릭에도 메뉴가 열림 -->
                     <ui:Button x:Name="BtnReviewSheet" Content="📑 번역 표" Click="BtnReviewSheet_Click" Padding="14,6" Margin="8,0,0,0"
                                ToolTip="번역을 CSV로 내보내 엑셀에서 고친 뒤 들여오면 그 장들을 다시 식자한다냥">
                         <ui:Button.ContextMenu>
@@ -230,7 +230,7 @@
                                 <MenuItem Header="내보내기 (CSV)…" Click="ReviewExport_Click"/>
                                 <MenuItem Header="들여와 고친 글 적용 (CSV)…" Click="ReviewImport_Click"/>
                                 <Separator/>
-                                <!-- 화 전체 검수(2026-11-28): 목록의 장 전부를 한 화로 보고 LLM 번역기에 통째로 보내 흔들린 줄만 고친다(MainWindow.ReviewSheet.cs → ChapterReview) -->
+                                <!-- 화 전체 검수 (MainWindow.ReviewSheet.cs → ChapterReview) -->
                                 <MenuItem Header="화 전체 검수 (DeepSeek·Grok)" Click="ChapterReview_Click"
                                           ToolTip="목록의 장 전부를 한 화로 보고 원문과 번역을 번역기에 통째로 보낸다냥. 이름·용어 표기와 말투가 쪽마다 흔들린 줄만 고쳐 다시 식자한다냥"/>
                             </ContextMenu>

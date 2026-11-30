@@ -2,13 +2,15 @@ using System.Text.Json.Nodes;
 
 namespace NekoManga.Core.Comfy;
 
-/// <summary>ComfyUI API 포맷 워크플로 생성기 (채색·재생성·태그 추출).
-/// 자동채색 레시피는 kone.gg "만화 자동채색" 원본 설정을 따른다
-/// (SDXL WAI-illustrious + ControlNet union lineart/scribble 2단 + WD14 태그 + 선화 luminosity 합성).</summary>
+/// <summary>ComfyUI API 포맷 워크플로 생성기 (채색·재생성·태그 추출)</summary>
+/// <remarks>자동채색 레시피는 kone.gg "만화 자동채색" 원본 설정을 따름
+/// (SDXL WAI-illustrious + ControlNet union lineart/scribble 2단 + WD14 태그 + 선화 luminosity 합성)</remarks>
 public static class WorkflowBuilder
 {
-    /// <summary>흑백 원고 1장을 자동채색하는 워크플로.
-    /// 입력 이미지는 글자가 지워진 상태(번역 단계의 인페인트 결과)를 권장.</summary>
+    /// <summary>흑백 원고 1장을 자동채색하는 워크플로를 만듦 (입력 그림은 글자가 지워진 상태를 권장)</summary>
+    /// <param name="uploadedName">서버에 올린 원고 파일 이름</param>
+    /// <param name="refImageName">서버에 올린 표지 파일 이름 (있으면 IPAdapter로 색·스타일을 맞춤)</param>
+    /// <returns>API 포맷 워크플로</returns>
     public static JsonObject BuildAutoColor(AppSettings s, string uploadedName, string filenamePrefix,
         string? refImageName = null)
     {
@@ -79,8 +81,8 @@ public static class WorkflowBuilder
             ["19"] = Node("VAEDecode", new() { ["samples"] = Link("18", 0), ["vae"] = Link("4", 2) }),
         };
 
-        // 표지 정밀 매칭 (IPAdapter): 표지 이미지의 색·스타일을 모델에 직접 주입한다.
-        // 태그보다 훨씬 정확하게 캐릭터 색이 맞는다. 모델/노드가 없으면 호출부에서 refImageName을 안 준다.
+        // 표지 정밀 매칭 (IPAdapter): 표지의 색·스타일을 모델에 직접 넣어 태그보다 정확함
+        // 모델·노드가 없으면 호출부가 refImageName을 안 줌
         if (refImageName != null)
         {
             p["30"] = Node("LoadImage", new() { ["image"] = refImageName });
@@ -102,7 +104,7 @@ public static class WorkflowBuilder
         string finalImage;
         if (s.ColorLineartOpacity > 0)
         {
-            // 원본 선화를 luminosity로 얹어 채색이 선을 뭉개지 않게 한다.
+            // 원본 선화를 luminosity로 얹어 채색이 선을 뭉개지 않게 함
             p["20"] = Node("LayerUtility: ImageBlend V2", new()
             {
                 ["background_image"] = Link("19", 0),
@@ -249,19 +251,26 @@ public static class WorkflowBuilder
         return p;
     }
 
-    /// <summary>글자 자리 그래프가 넓힌 구멍 마스크에 거는 블러(보낸 그림의 px). 러너가 다시 그린 것을 붙이는 범위를 여기에 맞춘다(PipelineRunner.TextRegenPasteReach).</summary>
+    /// <summary>글자 자리 그래프가 넓힌 구멍 마스크에 거는 블러 (보낸 그림의 px)</summary>
+    /// <remarks>러너가 다시 그린 것을 붙이는 범위를 여기에 맞춤 (PipelineRunner.TextRegenPasteReach)</remarks>
     internal const int TextRegenMaskBlur = 2;
 
-    /// <summary>글자 지운 자리 인페인트(TextRegen, 2026-11-26) — 번역 단계에서 LaMa로 지운 글자 자리 가운데 바탕에 그림이 있는 곳을 SDXL로 다시 그린다.
-    /// <see cref="BuildRegenCrop"/>의 1단계(구멍 인페인트, 디노이즈 1.0)와 같은 구조를 **글자용 설정(TextRegen*)으로 따로** 짓는다(노드 번호도 그 1단계와 같게) — 사용자가 검열 재생성과
-    /// 모델·ControlNet·인페인트 값을 나누어 쓰려 한다. 부위 태그를 붙이지 않고, 2단계(영역 다듬기)가 없다: 대사 옆의 얼굴·머리카락을 다시 그리지 않고 구멍만 바꾼다.
-    /// <paramref name="imgUpload"/>: 창을 잘라 올린 PNG(그림 + 알파 = 구멍). <paramref name="w"/>·<paramref name="h"/>: 올린 그림의 크기(ControlNet 그림에서 구멍을 검게 비울 때 쓴다).
-    /// <paramref name="seed"/>: 러너가 창마다 넘긴다(빈 조각 재시도는 끌어낸 시드) — 안 넘기면 설정의 시드, 그것이 -1이면 여기서 뽑는다.
-    /// ControlNet 강도가 0이면 체인을 만들지 않는다(전처리 노드가 헛돌지 않게 — 재생성 1단계와 같은 판단). 'Repaint'는 union 계열 ControlNet에서만, 아니면 Lineart.</summary>
+    /// <summary>글자 지운 자리 인페인트(TextRegen) 워크플로를 만듦 (바탕에 그림이 있는 곳을 SDXL로 다시 그림)</summary>
+    /// <param name="imgUpload">창을 잘라 올린 PNG (그림 + 알파 = 구멍)</param>
+    /// <param name="w">올린 그림의 너비 (ControlNet 그림에서 구멍을 검게 비울 때 씀)</param>
+    /// <param name="h">올린 그림의 높이</param>
+    /// <param name="seed">러너가 창마다 넘기는 시드 (안 주면 설정의 시드, 그것이 -1이면 여기서 뽑음)</param>
+    /// <param name="controlNetFile">러너가 설치된 이름으로 바꿔 잡은 ControlNet 파일 (없으면 설정 값)</param>
+    /// <returns>API 포맷 워크플로</returns>
+    /// <remarks><see cref="BuildRegenCrop"/>의 1단계(구멍 인페인트, 디노이즈 1.0)와 같은 구조 (노드 번호도 같게)
+    /// 설정은 검열 재생성과 따로 글자용 TextRegen*로 둠 (사용자 결정)
+    /// 부위 태그·2단계(영역 다듬기) 없음: 대사 옆 얼굴·머리카락은 안 건드리고 구멍만 바꿈
+    /// ControlNet 강도가 0이면 체인을 안 만듦 (전처리 노드가 헛돌지 않게)
+    /// 'Repaint'는 union 계열 ControlNet에서만, 아니면 Lineart</remarks>
     public static JsonObject BuildTextRegen(AppSettings s, string imgUpload, string filenamePrefix, int w, int h, long? seed = null, string? controlNetFile = null)
     {
         long sd = seed ?? (s.TextRegenSeed >= 0 ? s.TextRegenSeed : Random.Shared.NextInt64(0, uint.MaxValue));
-        string controlNet = controlNetFile ?? s.TextRegenControlNetInUse;   // 러너가 설치된 이름으로 바꿔 잡았으면 그것(설정은 그대로 둔다)
+        string controlNet = controlNetFile ?? s.TextRegenControlNetInUse;   // 러너가 설치된 이름으로 바꿔 잡았으면 그것 (설정은 그대로)
         var p = new JsonObject
         {
             ["1"] = Node("LoadImage", new() { ["image"] = imgUpload }),   // 그림 + 알파 = 구멍
@@ -275,8 +284,8 @@ public static class WorkflowBuilder
         if (useCn)
         {
             bool union = controlNet.Contains("union", StringComparison.OrdinalIgnoreCase) || controlNet.Contains("promax", StringComparison.OrdinalIgnoreCase);
-            // 인페인트 전용 ControlNet(NoobAI Inpainting)은 두지 않는다: 디노이즈 1.0으로 구멍을 통째로 맡기면 글자·효과음 모양을 다시 그려 냈고(구멍이 글자 기둥 모양이다 — 마스크를 뭉개도 같다),
-            // 다듬는 쪽(0.45~0.6)에서도 선화보다 나은 블록이 없었다(실제 05·13쪽, 2026-11-27)
+            // 인페인트 전용 ControlNet(NoobAI Inpainting)은 안 둠: 구멍을 통째로 맡기면 글자·효과음 모양을 다시 그려 냄
+            // 다듬는 쪽에서도 선화보다 나은 게 없었음
             bool repaint = union && s.TextRegenControl == "Repaint";
             p["12"] = Node("ControlNetLoader", new() { ["control_net_name"] = controlNet });
             p["24"] = Node("EmptyImage", new() { ["width"] = w, ["height"] = h, ["batch_size"] = 1, ["color"] = 0 });
@@ -294,7 +303,7 @@ public static class WorkflowBuilder
                     cn = "13";
                 }
                 p["9"] = Node("AIO_Preprocessor", new() { ["image"] = Link("1", 0), ["preprocessor"] = "Manga2Anime_LineArt_Preprocessor", ["resolution"] = s.TextRegenPreprocResolution });
-                controlBase = "9";              // 선화에서 구멍을 검게("선 없음") — 둘레의 선이 구멍 가장자리까지 안내한다
+                controlBase = "9";              // 선화에서 구멍을 검게 비움 ("선 없음"), 둘레의 선이 구멍 가장자리까지 안내함
             }
             p["25"] = Node("ImageCompositeMasked", new() { ["destination"] = Link(controlBase, 0), ["source"] = Link("24", 0), ["mask"] = Link("5", 0), ["x"] = 0, ["y"] = 0, ["resize_source"] = true });
             p["14"] = Node("ControlNetApplyAdvanced", new()
@@ -315,13 +324,15 @@ public static class WorkflowBuilder
             ["sampler_name"] = s.TextRegenSampler, ["scheduler"] = s.TextRegenScheduler, ["denoise"] = s.TextRegenDenoise,
         });
         p["17"] = Node("VAEDecode", new() { ["samples"] = Link("16", 0), ["vae"] = Link("2", 2) });
-        // 원본 위에 그린 결과를 구멍(넓힌 마스크)만 — 러너도 붙일 때 같은 범위만 받는다
+        // 원본 위에 구멍(넓힌 마스크)만 합성 (러너도 붙일 때 같은 범위만 받음)
         p["27"] = Node("ImageCompositeMasked", new() { ["destination"] = Link("1", 0), ["source"] = Link("17", 0), ["mask"] = Link("5", 0), ["x"] = 0, ["y"] = 0, ["resize_source"] = false });
         p["20"] = Node("SaveImage", new() { ["images"] = Link("27", 0), ["filename_prefix"] = filenamePrefix });
         return p;
     }
 
-    /// <summary>표지/참고 일러스트에서 WD14 태그만 뽑는 미니 워크플로 (ShowText로 결과 수거).</summary>
+    /// <summary>표지(참고 일러스트)에서 WD14 태그만 뽑는 워크플로를 만듦 (ShowText로 결과를 받음)</summary>
+    /// <param name="uploadedName">서버에 올린 표지 파일 이름</param>
+    /// <returns>API 포맷 워크플로</returns>
     public static JsonObject BuildTagExtract(AppSettings s, string uploadedName) => new()
     {
         ["1"] = Node("LoadImage", new() { ["image"] = uploadedName }),
@@ -338,8 +349,10 @@ public static class WorkflowBuilder
         ["3"] = Node("ShowText|pysssss", new() { ["text"] = Link("2", 0) }),
     };
 
+    /// <summary>워크플로 노드 하나를 만듦</summary>
     private static JsonObject Node(string classType, JsonObject inputs) =>
         new() { ["class_type"] = classType, ["inputs"] = inputs };
 
+    /// <summary>다른 노드의 출력을 잇는 연결 [노드 id, 출력 번호]를 만듦</summary>
     private static JsonArray Link(string nodeId, int output) => new(nodeId, output);
 }

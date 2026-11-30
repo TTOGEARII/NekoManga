@@ -1,25 +1,29 @@
 namespace NekoManga.Core.Engine;
 
-/// <summary>Hayai OCR(v2.7 Supernova)의 입력 만들기 — 모델 저장소의 inference_onnx.py(_naflex_target_size·_select_best_max_patches·_preprocess·_pos_embed)를 그대로 옮긴 것.
-/// 조각을 16px 패치의 격자로 바꾼다: 가로세로 비율을 지키며 패치 한도(128·192·256·384 가운데 조각 모양에 맞는 것) 안에서 가장 크게 맞추고(4배까지),
-/// Pillow의 BILINEAR로 리사이즈해 패치마다 768개 값(−1~1)으로 편다. 위치 값은 16×16 표를 패치 격자 크기로 다시 뽑는다.
-/// 크기 고르기·리사이즈가 원본과 어긋나면 모델은 학습 때와 다른 입력을 받는다 — 오류 없이 읽기만 나빠지므로 시험(HayaiPrepTests)이 원본의 값으로 붙든다.</summary>
+/// <summary>Hayai OCR 입력 만들기. 원본(inference_onnx.py)과 어긋나면 오류 없이 읽기만 나빠짐 (HayaiPrepTests)</summary>
 internal static class HayaiPrep
 {
     public const int Patch = 16;
-    /// <summary>패치 하나의 값 수 (16 × 16 × RGB).</summary>
+    /// <summary>패치 하나의 값 수 (16 × 16 × RGB)</summary>
     public const int PatchDim = Patch * Patch * 3;
+    /// <summary>패치 수 하한 (아주 작은 조각은 이만큼까지 키움)</summary>
     public const int MinPatches = 64;
+    /// <summary>확대 배율 상한</summary>
     public const double MaxScale = 4.0;
-    /// <summary>한 묶음의 패치 수는 이 배수로 올림한다(원본 pad_to_multiple_of).</summary>
+    /// <summary>한 묶음의 패치 수는 이 배수로 올림 (원본 pad_to_multiple_of)</summary>
     public const int PadMultiple = 8;
 
+    /// <summary>축 하나의 크기를 배율로 키워 패치 배수로 올림 (최소 1패치)</summary>
     private static int Side(int px, double scale) => Math.Max(Patch, (int)Math.Ceiling(px * scale / Patch) * Patch);
 
-    /// <summary>패치 수가 <paramref name="maxPatches"/>를 넘지 않는 가장 큰 배율(4배까지)로 맞춘 크기. 그래도 패치가 64개에 못 미치는 아주 작은 조각은 64개까지 더 키운다.
-    /// 배율은 원본처럼 이분 탐색으로 찾는다(같은 배정밀도 연산 — 경계에서 한 패치가 갈리지 않게).</summary>
+    /// <summary>패치 한도 안에서 가장 크게(4배까지) 맞춘 크기를 구함 (너무 작은 조각은 64패치까지 더 키움)</summary>
+    /// <param name="height">조각 높이(px)</param>
+    /// <param name="width">조각 너비(px)</param>
+    /// <param name="maxPatches">패치 수 한도</param>
+    /// <returns>목표 크기 (높이, 너비)와 패치 격자 (행, 열)</returns>
     public static (int Th, int Tw, int Nh, int Nw) TargetSize(int height, int width, int maxPatches)
     {
+        // 원본처럼 이분 탐색 (같은 배정밀도로 경계 오차 없게)
         double lo = 1e-5, hi = MaxScale;
         while (hi - lo >= 1e-5)
         {
@@ -28,6 +32,7 @@ internal static class HayaiPrep
             else hi = scale;
         }
         int th = Side(height, lo), tw = Side(width, lo);
+        // 패치가 너무 적은 아주 작은 조각은 더 키움
         if (th / Patch * (tw / Patch) < MinPatches)
         {
             double sLo = lo, sHi = 100.0;
@@ -44,10 +49,13 @@ internal static class HayaiPrep
         return (th, tw, th / Patch, tw / Patch);
     }
 
-    /// <summary>조각 모양에 맞는 패치 한도를 고른다(원본의 max_patches="auto") — 작은 한도로도 글자가 충분히 커지면(배율) 작은 것을, 길쭉하거나 큰 조각은 큰 것을.
-    /// 돌려주는 것: 한도, 그 한도에서의 패치 수, 시각 토큰 수(인코더가 패치를 2×2로 줄인 뒤의 수 — 묶음을 짤 때 쓴다).</summary>
+    /// <summary>패치 한도를 조각 모양에 맞게 고름 (원본 max_patches="auto"). 글자가 충분히 크면 작게, 길쭉하거나 큰 조각은 크게</summary>
+    /// <param name="height">조각 높이(px)</param>
+    /// <param name="width">조각 너비(px)</param>
+    /// <returns>한도, 그 한도의 패치 수, 시각 토큰 수 (패치를 2×2로 줄인 뒤의 수, 묶음 짤 때 씀)</returns>
     public static (int Budget, int Patches, int VisTokens) SelectBudget(int height, int width)
     {
+        // 한도별 (패치 수, 배율, 시각 토큰 수)
         (int N, double S, int M) Info(int budget)
         {
             var (th, tw, nh, nw) = TargetSize(height, width, budget);
@@ -57,21 +65,26 @@ internal static class HayaiPrep
         var (n192, s192, m192) = Info(192);
         var (n256, s256, m256) = Info(256);
         var (n384, _, m384) = Info(384);
+        // 한도를 올려도 패치 수가 같으면 가장 작은 한도
         if (n128 == n384) return (128, n128, m128);
 
         int h = Math.Max(1, height), w = Math.Max(1, width);
         double aspect = Math.Max(h, w) / (double)Math.Min(h, w), wOverH = w / (double)h;
-        bool square = wOverH is >= 0.77 and <= 1.30, horizontal = wOverH > 1.30;
+        bool square = wOverH is >= 0.77 and <= 1.30, horizontal = wOverH > 1.30;   // 정사각에 가까운지, 가로로 긴지
+        // 128로도 글자가 충분히 커지고 너무 길쭉하지 않으면 128
         if (!square)
         {
             if (!horizontal && s128 >= 1.65 && aspect < 3.8) return (128, n128, m128);
             if (horizontal && s128 >= 2.35 && aspect < 3.2) return (128, n128, m128);
         }
+        // 256으로는 글자가 덜 커지거나 길쭉하면 384
         if (n384 > n256
             && (s256 < 1.28 || (square && s256 < 2.20) || (horizontal && s256 < 1.45) || (aspect >= 3.8 && s256 < 1.75) || (aspect >= 5.0 && s256 < 2.20)))
             return (384, n384, m384);
+        // 한도를 올려도 패치 수가 같으면 작은 쪽
         if (n192 == n128) return (128, n128, m128);
         if (n256 == n192) return (192, n192, m192);
+        // 192로도 충분하면 192
         if (!square)
         {
             if (!horizontal && s192 >= 1.55 && aspect < 3.6) return (192, n192, m192);
@@ -80,12 +93,15 @@ internal static class HayaiPrep
         return (256, n256, m256);
     }
 
-    // ── Pillow BILINEAR (ImagingResample: 삼각 필터, 줄일 때는 배율만큼 넓힌다 + 22비트 고정소수점) ──
-    // OpenCV INTER_LINEAR는 줄일 때 필터를 넓히지 않아(이웃 두 픽셀만 본다) 큰 조각을 줄이면 획이 끊긴다 — 원본과 같은 그림이 들어가게 Pillow의 계산을 옮긴다.
-    // (BICUBIC판은 AletheiaInpainter.cs의 PilResample에 있다 — 검열 제거 쪽 파일이라 건드리지 않고 여기 따로 둔다.)
+    // Pillow BILINEAR 이식 (삼각 필터, 줄일 때는 배율만큼 넓힘, 22비트 고정소수점)
+    // OpenCV INTER_LINEAR는 줄일 때 필터를 안 넓혀 큰 조각을 줄이면 획이 끊김
+    // BICUBIC판은 PilResample에 있음 (검열 제거 쪽 파일이라 여기 따로 둠)
 
+    /// <summary>고정소수점 소수 비트 수 (Pillow와 같음)</summary>
     private const int PrecisionBits = 32 - 8 - 2;
 
+    /// <summary>축 하나의 리사이즈 가중치를 구함 (삼각 필터, 고정소수점)</summary>
+    /// <returns>Bounds=픽셀마다 (시작, 개수), Kk=가중치 표, Ksize=픽셀당 가중치 칸 수</returns>
     private static (int[] Bounds, int[] Kk, int Ksize) Coeffs(int inSize, int outSize)
     {
         double scale = (double)inSize / outSize;
@@ -122,17 +138,21 @@ internal static class HayaiPrep
         return (bounds, kk, ksize);
     }
 
+    /// <summary>고정소수점 합을 0~255 바이트로 되돌림</summary>
     private static byte Clip8(int v)
     {
         v >>= PrecisionBits;
         return v < 0 ? (byte)0 : v > 255 ? (byte)255 : (byte)v;
     }
 
-    /// <summary>RGB 8비트(행 우선, 픽셀당 3바이트)를 Pillow의 `Image.resize(BILINEAR)`와 같은 바이트로 리사이즈한다 — 가로 패스 뒤 세로 패스, 중간값도 8비트.</summary>
+    /// <summary>RGB 8비트를 Pillow resize(BILINEAR)와 같은 바이트로 리사이즈함 (가로 패스 뒤 세로 패스)</summary>
+    /// <param name="src">RGB 8비트 (행 우선, 픽셀당 3바이트)</param>
+    /// <returns>리사이즈한 RGB 바이트 (크기가 같으면 복사본)</returns>
     public static byte[] Bilinear(byte[] src, int w, int h, int outW, int outH)
     {
         byte[] cur = src;
         int cw = w;
+        // 가로 패스
         if (outW != w)
         {
             var (bounds, kk, ksize) = Coeffs(w, outW);
@@ -157,6 +177,7 @@ internal static class HayaiPrep
             cur = tmp;
             cw = outW;
         }
+        // 세로 패스
         if (outH != h)
         {
             var (bounds, kk, ksize) = Coeffs(h, outH);
@@ -182,10 +203,12 @@ internal static class HayaiPrep
             }
             cur = tmp;
         }
-        return ReferenceEquals(cur, src) ? (byte[])src.Clone() : cur;
+        return ReferenceEquals(cur, src) ? (byte[])src.Clone() : cur;   // 크기가 같으면 복사본
     }
 
-    /// <summary>목표 크기의 RGB 그림(가로세로가 16의 배수)을 패치로 편다 — 패치는 왼쪽 위부터 줄 차례, 패치 안도 줄 → 칸 → R·G·B 차례, 값은 v × 2/255 − 1.</summary>
+    /// <summary>목표 크기의 RGB 그림을 패치로 폄 (패치는 왼쪽 위부터, 안은 줄 → 칸 → RGB 순, 값은 v × 2/255 − 1)</summary>
+    /// <param name="rgb">RGB 그림 (가로세로가 16의 배수)</param>
+    /// <param name="dest">패치 값을 쓸 자리</param>
     public static void WritePatches(byte[] rgb, int tw, int th, Span<float> dest)
     {
         int nh = th / Patch, nw = tw / Patch, o = 0;
@@ -198,7 +221,8 @@ internal static class HayaiPrep
         }
     }
 
-    /// <summary>길이 <paramref name="inSize"/>의 축을 <paramref name="outSize"/>로 다시 뽑는 가중치(out × in, 줄마다 합 1) — 삼각 필터, 줄일 때는 배율만큼 넓힌다(원본 _aa_1d).</summary>
+    /// <summary>축 길이를 inSize → outSize로 다시 뽑는 가중치 (out × in, 줄마다 합 1, 삼각 필터, 원본 _aa_1d)</summary>
+    /// <returns>가중치 표 (행 우선)</returns>
     public static float[] AaWeights(int outSize, int inSize)
     {
         float scale = (float)((double)inSize / outSize);
@@ -213,13 +237,17 @@ internal static class HayaiPrep
                 weights[i * inSize + j] = v;
                 sum += v;
             }
-            sum = Math.Max(sum, 1e-12f);
+            sum = Math.Max(sum, 1e-12f);   // 0으로 나누기 방지
             for (int j = 0; j < inSize; j++) weights[i * inSize + j] /= sum;
         }
         return weights;
     }
 
-    /// <summary>위치 표(side × side × dim, 행 우선)를 패치 격자(nh × nw)로 다시 뽑는다 → nh·nw × dim. 세로·가로를 따로 줄이거나 늘린다(원본의 einsum "ih,jw,hwd->ijd").</summary>
+    /// <summary>위치 표(side × side × dim)를 패치 격자(nh × nw)로 다시 뽑음 (원본의 einsum)</summary>
+    /// <param name="grid">위치 표 (행 우선)</param>
+    /// <param name="side">표 한 변의 길이</param>
+    /// <param name="dim">위치 값 차원</param>
+    /// <returns>(nh·nw) × dim 위치 값</returns>
     public static float[] PosEmbed(float[] grid, int side, int dim, int nh, int nw)
     {
         var wh = AaWeights(nh, side);

@@ -3,20 +3,22 @@ using Velopack;
 
 namespace NekoManga.App;
 
+/// <summary>프로세스 진입점 (진단·UI 확인용 실행 인자 처리, 없으면 앱 시작)</summary>
 public static class Program
 {
+    /// <summary>진단 인자(--run·--selftest 등)면 창 없이 돌고 끝내고, 아니면 App을 띄움</summary>
+    /// <param name="args">실행 인자</param>
     [STAThread]
     public static void Main(string[] args)
     {
-        // Velopack 설치/업데이트 훅 — 반드시 앱 시작 최우선으로 실행.
-        // 바로가기는 패커의 --shortcuts Desktop,StartMenuRoot 설정에 따라 자동 생성된다.
+        // Velopack 설치/업데이트 훅: 앱 시작 최우선으로 실행해야 함
+        // 바로가기는 패커의 --shortcuts Desktop,StartMenuRoot 설정으로 자동 생성됨
         VelopackApp.Build().Run();
 
-        // 어느 진입점으로 끝나든(창, --run 같은 창 없는 실행) NekoManga가 띄운 채색 엔진(ComfyUI)을 남기지 않는다 — 이 프로세스가 띄운 서버와 먼저 끝난 NekoManga가 남긴 서버.
-        // 사용자가 따로 띄운 ComfyUI는 그대로, 다른 NekoManga가 떠 있으면 아무것도 끄지 않는다(ComfyServer.AppExiting).
-        // Exit 이벤트가 아니라 ProcessExit에 건다: 업데이트 적용(Velopack ApplyUpdatesAndRestart)은 Environment.Exit로 끝나 Exit 이벤트가 오지 않고,
-        // 작업 중에 닫으면 작업의 정리(사용 놓기)가 돌기 전에 프로세스가 끝난다. 꺼지기를 기다리지 않아 종료가 늦어지지 않는다.
-        // '떠 있다'는 표지도 여기서 올린다 — 다른 NekoManga가 끝날 때 이 프로세스를 보고 엔진을 남겨 둔다(AppRunning)
+        // 끝날 때 NekoManga가 띄운 ComfyUI를 끔 (ComfyServer.AppExiting)
+        // 사용자가 따로 띄운 것, 다른 NekoManga가 떠 있을 때는 그대로 둠
+        // Exit이 아니라 ProcessExit에 거는 이유: ApplyUpdatesAndRestart는 Environment.Exit로 끝나고, 작업 중에 닫으면 정리 전에 끝남
+        // 끄기를 기다리지 않아 종료는 안 늦어짐. '떠 있다' 표지도 여기서 올림 (AppRunning)
         NekoManga.Core.Comfy.ComfyServer.AppRunning();
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
@@ -26,16 +28,14 @@ public static class Program
 
         if (args.Contains("--demo-splash"))
         {
-            // 업데이트 적용 스플래시를 10초간 미리보기 (UI 작업용)
+            // 업데이트 적용 스플래시를 10초간 미리 봄 (UI 작업용)
             UpdateService.ShowApplySplashDemo();
             Thread.Sleep(11000);
             return;
         }
 
-        // 내장 엔진 자가진단: 감지→OCR→번역→글자지움을 창 없이 돌려 결과 파일을 남긴다.
-        // 사용: NekoManga.exe --selftest <이미지경로>  (결과: <이미지>.selftest.* + selftest.log)
-        // 전체 파이프라인 headless 실행 (E2E 테스트용): NekoManga.exe --run <이미지…>
-        // 현재 settings.json 그대로 돌리고, 단계별 진행을 <첫이미지>.runlog.txt에 남긴다.
+        // 전체 파이프라인을 창 없이 돌림 (E2E 시험용): NekoManga.exe --run <이미지…>
+        // 지금 settings.json 그대로 돌리고 단계별 진행을 <첫이미지>.runlog.txt에 남김
         var runIdx = Array.IndexOf(args, "--run");
         if (runIdx >= 0 && runIdx + 1 < args.Length)
         {
@@ -383,7 +383,7 @@ public static class Program
                 ["autocolor"] = NekoManga.Core.Comfy.WorkflowBuilder.BuildAutoColor(s, "IN.png", "OUT"),
                 ["autocolor_with_ref"] = NekoManga.Core.Comfy.WorkflowBuilder.BuildAutoColor(s, "IN.png", "OUT", "REF.png"),
                 ["regen_decensor"] = NekoManga.Core.Comfy.WorkflowBuilder.BuildRegenCrop(s, "IN.png", "ERASE.png", "OUT", NekoManga.Core.Decensor.RegenTags.For(NekoManga.Core.Decensor.RegenKind.Both, false, s), 1024, 1024),
-                ["text_regen"] = NekoManga.Core.Comfy.WorkflowBuilder.BuildTextRegen(s, "IN.png", "OUT", 1024, 1024),   // 글자 지운 자리 다시 그리기(2026-11-26)
+                ["text_regen"] = NekoManga.Core.Comfy.WorkflowBuilder.BuildTextRegen(s, "IN.png", "OUT", 1024, 1024),
                 ["tag_extract"] = NekoManga.Core.Comfy.WorkflowBuilder.BuildTagExtract(s, "IN.png"),
             };
             File.WriteAllText(args[dumpIdx + 1], all.ToJsonString(
@@ -392,19 +392,19 @@ public static class Program
         }
 
         // 식자만 다시 (번역 없음): NekoManga.exe --reletter <결과.png> <출력.png>
-        //   <결과.png> 옆 .neko 폴더의 사이드카(식자 전 원고 + 번역 블록)를 읽어 지금 설정·지금 코드로 식자한다 — 글자 모양을 고칠 때 번역을 다시 돌리지 않으려고.
+        //   <결과.png> 옆 .neko 폴더의 사이드카(식자 전 원고 + 번역 블록)로 지금 설정·코드대로 다시 식자함 (번역은 안 돌림)
         var reIdx = Array.IndexOf(args, "--reletter");
         if (reIdx >= 0 && reIdx + 2 < args.Length)
         {
             var sc = NekoManga.Core.Pipeline.LetterSidecar.Load(args[reIdx + 1]);
             if (sc == null) { File.WriteAllText(args[reIdx + 2] + ".txt", "사이드카가 없어요"); return; }
-            // 원고를 옮겼거나 지웠으면 사이드카에 박제한 원본 크기로 환산한다 (원본이 없다고 비율 1로 그리면 채색한 쪽에서 글이 엉뚱한 자리에 가거나 빠진다)
+            // 원고를 옮기거나 지웠으면 사이드카에 적어 둔 원본 크기로 환산함 (비율 1이면 글이 엉뚱한 자리에 감)
             NekoManga.Core.Pipeline.TextRenderer.RenderBlocks(sc.BasePath, sc.Source, sc.SrcW, sc.SrcH, sc.Blocks, args[reIdx + 2], NekoManga.Core.AppSettings.Load(), sc.CommonSize);
             return;
         }
 
         // 커스텀 워크플로 변환·점검만 (실행 없음): NekoManga.exe --wfcheck <워크플로.json>
-        //   → <워크플로>.api.json(변환 결과) + <워크플로>.wfcheck.txt(OK 또는 문제 목록). 엔진이 켜져 있어야 한다.
+        //   → <워크플로>.api.json(변환 결과) + <워크플로>.wfcheck.txt(OK 또는 문제 목록), 엔진이 켜져 있어야 함
         var wfIdx = Array.IndexOf(args, "--wfcheck");
         if (wfIdx >= 0 && wfIdx + 1 < args.Length)
         {
@@ -419,7 +419,7 @@ public static class Program
                 bool screen = NekoManga.Core.Comfy.WorkflowConverter.IsUiFormat(raw);
                 if (screen)
                 {
-                    // 점검에서 걸리더라도 변환 결과는 남겨 눈으로 볼 수 있게 한다
+                    // 점검에서 걸려도 변환 결과는 남겨 둠
                     var converted = NekoManga.Core.Comfy.WorkflowConverter.ToApi(raw, info);
                     File.WriteAllText(path + ".api.json", converted.ToJsonString(new System.Text.Json.JsonSerializerOptions
                     {
@@ -445,6 +445,8 @@ public static class Program
             return;
         }
 
+        // 내장 엔진 자가진단 (감지→OCR→번역→글자 지움을 창 없이 돌려 결과 파일을 남김)
+        // 사용: NekoManga.exe --selftest <이미지경로>  (결과: <이미지>.selftest.* + selftest.log)
         var selftestIdx = Array.IndexOf(args, "--selftest");
         if (selftestIdx >= 0 && selftestIdx + 1 < args.Length)
         {
@@ -452,9 +454,9 @@ public static class Program
             return;
         }
 
-        // UI 확인용 진입점
-        //   --result <이미지…>     결과 보기 창만 띄운다 (여러 장을 주면 창 안에서 넘겨볼 수 있다)
-        //   --demo-files <폴더>    메인 창 목록에 그 폴더의 이미지를 미리 올려 둔다
+        // UI 확인용 진입점 (시작할 때 설정을 다시 저장하니 NEKO_SETTINGS 사본으로 띄울 것)
+        //   --result <이미지…>     결과 보기 창만 띄움 (여러 장이면 창 안에서 넘겨 봄)
+        //   --demo-files <폴더>    메인 창 목록에 그 폴더의 이미지를 미리 올려 둠
         //   --review <이미지…>     검열 감지만 돌리고 검토 창(MaskReviewWindow)을 띄운다 (검토 흐름 UI 확인용, 제거는 안 함)
         var resultIdx = Array.IndexOf(args, "--result");
         var filesIdx = Array.IndexOf(args, "--demo-files");

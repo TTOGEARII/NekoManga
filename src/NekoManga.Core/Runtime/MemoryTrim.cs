@@ -1,52 +1,53 @@
 namespace NekoManga.Core.Runtime;
 
-/// <summary>큰 작업(번역·식자·검열 제거)이 끝난 뒤 쓰고 남은 메모리를 운영체제에 돌려준다.
-///
-/// .NET의 수거는 할당이 있을 때만 돈다 — 작업이 끝나 앱이 쉬면 마지막 쪽들이 쓴 큰 배열(무늬 메우기의 표·그림 버퍼)이 죽은 채로 남고,
-/// 보통의 수거는 죽은 것을 지워도 잡아 둔 힙은 놓지 않는다. 그래서 작업을 끝낸 앱이 창을 닫을 때까지 메모리를 쥐고 있었다.
-/// 실측(2026-11-28, 실제 40쪽 번역·식자 뒤 30초): 전용 바이트 1,077MB 가운데 관리 힙 674MB(큰 객체 힙 652MB — 살아 있는 것은 10MB).
-/// 보통의 강제 수거로는 1,019MB(잡아 둔 힙 683 → 671MB), 공격적 수거(<see cref="GCCollectionMode.Aggressive"/>)로 351MB(잡아 둔 힙 10MB).
-///
-/// 작업이 도는 동안의 요청(결과 창을 닫음 등)은 하지 않는다 — 도는 작업의 힙을 비웠다 다시 잡게 할 뿐이다. 작업이 끝나는 것이 곧 요청이라
-/// (<see cref="Hold"/>를 놓을 때) 그때 한 번에 한다. 수거는 화면 스레드 밖에서 돌리고(살아 있는 것이 적어 짧다), 한 번에 하나만 돈다.</summary>
+/// <summary>큰 작업이 끝난 뒤 쓰고 남은 메모리를 운영체제에 돌려줌</summary>
+/// <remarks>
+/// .NET 수거는 할당이 있을 때만 돌고 보통 수거는 잡아 둔 힙을 안 놓음 → 작업이 끝나도 앱이 메모리를 쥐고 있어서 공격적 수거를 씀.
+/// 도는 작업 중의 요청은 힙만 비웠다 다시 잡게 하니 작업이 끝날 때(Hold를 놓을 때) 한 번에 함. 수거는 화면 스레드 밖에서, 한 번에 하나만 돎.
+/// </remarks>
 public sealed class MemoryTrim
 {
-    /// <summary>앱이 쓰는 것 — 실제 수거를 스레드풀에서 돌린다. 시험은 가짜 수거·가짜 예약을 넣은 것을 따로 만든다.</summary>
+    /// <summary>앱이 쓰는 인스턴스 (실제 수거를 스레드풀에서 돌림). 시험은 가짜 수거·예약을 넣어 따로 만듦</summary>
     public static readonly MemoryTrim App = new(CollectNow, work => Task.Run(work));
 
     private readonly Action _collect;
     private readonly Action<Action> _schedule;
     private readonly object _lock = new();
     private int _holds;         // 도는 큰 작업 수
-    private bool _waiting;      // 예약했고 아직 돌기 전이다
-    private bool _collecting;   // 수거가 돌고 있다
-    private bool _again;        // 도는 사이에 요청이 또 왔다 — 끝나면 한 번 더
+    private bool _waiting;      // 예약했고 아직 안 돎
+    private bool _collecting;   // 수거가 도는 중
+    private bool _again;        // 도는 사이 요청이 또 옴 → 끝나면 한 번 더
 
+    /// <summary>수거와 예약 방식을 받아 만듦</summary>
+    /// <param name="collect">실제 수거 동작</param>
+    /// <param name="schedule">수거를 돌릴 곳에 일을 넘기는 동작</param>
     internal MemoryTrim(Action collect, Action<Action> schedule)
     {
         _collect = collect;
         _schedule = schedule;
     }
 
-    /// <summary>큰 작업이 돈다 — 놓을 때까지 수거를 미루고, 마지막 작업이 놓을 때 모은다. 여러 번 놓아도 한 번만 센다.</summary>
+    /// <summary>큰 작업이 도는 동안 수거를 미루는 표시를 잡음</summary>
+    /// <returns>놓으면(Dispose) 작업이 끝난 것. 마지막 작업이 놓을 때 수거함 (같은 손잡이를 여러 번 놓아도 한 번만 셈)</returns>
     public IDisposable Hold()
     {
         lock (_lock) _holds++;
         return new Handle(this);
     }
 
-    /// <summary>메모리를 쓰던 것이 끝났다(창을 닫았다) — 도는 작업이 없으면 지금 모으고, 있으면 그 작업이 끝날 때 모은다.</summary>
+    /// <summary>메모리를 쓰던 것이 끝났다고 알림 (창을 닫음 등). 도는 작업이 없으면 지금 모으고, 있으면 그 작업이 끝날 때 모음</summary>
     public void Request()
     {
         lock (_lock)
         {
-            if (_collecting) { _again = true; return; }
-            if (_waiting) return;
+            if (_collecting) { _again = true; return; }   // 도는 중이면 끝난 뒤 한 번 더
+            if (_waiting) return;   // 이미 예약됨
             _waiting = true;
         }
         _schedule(Run);
     }
 
+    /// <summary>작업 하나가 끝남. 마지막 작업이면 수거를 요청함</summary>
     private void Release()
     {
         bool last;
@@ -54,23 +55,24 @@ public sealed class MemoryTrim
         if (last) Request();
     }
 
+    /// <summary>예약된 수거를 돌림. 작업이 도는 중이면 안 하고, 도는 사이 요청이 또 오면 한 번 더 함</summary>
     private void Run()
     {
         lock (_lock)
         {
             _waiting = false;
-            if (_holds > 0) return;   // 작업이 도는 중이다(요청이 그사이에 왔거나, 예약한 뒤에 작업이 시작됐다) — 그 작업이 끝날 때 한다
+            if (_holds > 0) return;   // 작업이 도는 중 → 그 작업이 끝날 때 함
             _collecting = true;
             _again = false;
         }
         while (true)
         {
             try { _collect(); }
-            catch { /* 수거가 실패해도 끝난 작업을 오류로 만들지 않는다 */ }
+            catch { /* 수거 실패는 무시 (끝난 작업을 오류로 만들지 않음) */ }
             lock (_lock)
             {
-                // 한 번 더 돌지를 '돌고 있다'를 내리는 바로 그 잠금 안에서 정한다 — 내리고 나서 다시 잡으면 그 틈에 온 요청이 수거를 하나 더 예약해 둘이 같이 돈다(검토 2026-11-29).
-                // 그사이 작업이 시작됐으면 더 돌지 않는다(그 작업이 끝날 때 한다)
+                // 한 번 더 돌지는 '돌고 있다'를 내리는 같은 잠금 안에서 정함 (밖에서 하면 그 틈의 요청이 수거를 하나 더 예약해 둘이 같이 돎)
+                // 그사이 작업이 시작됐으면 더 안 돎
                 if (_again && _holds == 0) { _again = false; continue; }
                 _collecting = false;
                 _again = false;
@@ -79,7 +81,8 @@ public sealed class MemoryTrim
         }
     }
 
-    /// <summary>죽은 것을 지우고 잡아 둔 힙까지 놓는다. 종료자가 놓는 것(그림 버퍼를 쥔 네이티브 객체)을 기다린 뒤 한 번 더 — 그것들이 붙잡고 있던 관리 객체까지.</summary>
+    /// <summary>죽은 것을 지우고 잡아 둔 힙까지 놓음</summary>
+    /// <remarks>종료자가 놓는 것(그림 버퍼를 쥔 네이티브 객체)을 기다린 뒤 한 번 더 수거해 그것들이 붙잡던 관리 객체까지 정리함</remarks>
     internal static void CollectNow()
     {
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
@@ -87,10 +90,12 @@ public sealed class MemoryTrim
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
+    /// <summary>Hold가 돌려주는 핸들. 놓으면 작업 하나가 끝난 것</summary>
     private sealed class Handle(MemoryTrim owner) : IDisposable
     {
         private int _released;
 
+        /// <summary>작업이 끝났다고 알림 (처음 한 번만 셈)</summary>
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _released, 1) == 0) owner.Release();

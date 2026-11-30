@@ -13,9 +13,10 @@ using NekoManga.Core;
 
 namespace NekoManga.App;
 
-// 채색 탭의 표지 색 참조 — 표지 끌어다 놓기·찾기, 미리보기, 색 태그 뽑기
+// 채색 탭: 표지 색 참조 (끌어다 놓기·찾기·미리보기·색 태그 뽑기)
 public partial class SettingsWindow
 {
+    /// <summary>파일을 끌어 오면 복사 커서를 보임</summary>
     private void RefDropZone_DragOver(object sender, System.Windows.DragEventArgs e)
     {
         e.Effects = e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)
@@ -23,6 +24,7 @@ public partial class SettingsWindow
         e.Handled = true;
     }
 
+    /// <summary>놓은 파일을 표지로 지정</summary>
     private void RefDropZone_Drop(object sender, System.Windows.DragEventArgs e)
     {
         if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files && files.Length > 0)
@@ -32,10 +34,11 @@ public partial class SettingsWindow
         }
     }
 
+    /// <summary>표지 경로가 바뀌면 미리보기를 갱신</summary>
     private void TxtColorRefImage_Changed(object sender, System.Windows.Controls.TextChangedEventArgs e)
         => UpdateRefPreview();
 
-    /// <summary>등록된 표지의 미리보기를 드롭존에 띄운다 (없으면 안내 문구).</summary>
+    /// <summary>등록된 표지의 미리보기를 드롭존에 띄움 (없으면 안내 문구)</summary>
     private void UpdateRefPreview()
     {
         var path = TxtColorRefImage.Text.Trim();
@@ -56,6 +59,7 @@ public partial class SettingsWindow
         TxtRefDropHint.Visibility = bmp == null ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>찾기 창에서 고른 파일을 표지로 지정</summary>
     private void BtnRefBrowse_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new System.Windows.Forms.OpenFileDialog
@@ -70,6 +74,7 @@ public partial class SettingsWindow
         }
     }
 
+    /// <summary>표지에서 색 태그를 뽑아 칸에 채움</summary>
     private async void BtnRefExtract_Click(object sender, RoutedEventArgs e)
     {
         var path = TxtColorRefImage.Text.Trim();
@@ -84,7 +89,7 @@ public partial class SettingsWindow
         BtnRefExtract.Content = Loc.T("뽑는 중이다냥...");
         try
         {
-            // 현재 입력값으로 뽑는다 (창을 닫기 전이라 settings엔 아직 저장 전일 수 있음)
+            // 입력칸의 경로로 뽑음 (창을 닫기 전이라 설정엔 아직 저장 전일 수 있음)
             var s = App.Settings;
             var tags = await NekoManga.Core.Comfy.ColorRefHelper.ExtractAsync(
                 s, path, new Progress<string>(m => BtnRefExtract.Content = m));

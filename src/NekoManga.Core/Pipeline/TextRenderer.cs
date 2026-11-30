@@ -10,23 +10,24 @@ using Rect = OpenCvSharp.Rect;
 
 namespace NekoManga.Core.Pipeline;
 
-/// <summary>번역문을 완성본(채색된 이미지) 위에 그린다.
-/// 감지 단계가 알려준 블록 좌표·폰트 크기를 쓰되, 좌표는 원본 크기 기준이므로
-/// 채색 과정에서 리사이즈된 비율만큼 환산한다. 넘치면 글자를 줄여서 맞춘다.
-///
-/// 이미지 입출력은 OpenCV로 한다 — System.Drawing(GDI+)은 webp를 못 읽어
-/// `new Bitmap(webp)`가 "Parameter is not valid"로 터진다 (만화 파일에 webp가 흔하다).
-/// 글자 그리기만 GDI+를 쓰고, 픽셀은 메모리에서 주고받는다.</summary>
+/// <summary>번역문을 쪽 그림 위에 식자함 (글 자리·크기 계산과 GDI+ 그리기)</summary>
+/// <remarks>좌표는 원본 크기 기준이라 결과 그림 크기로 환산함.
+/// 이미지 입출력은 OpenCV로만 함 (GDI+는 webp를 못 읽음).</remarks>
 public static class TextRenderer
 {
+    /// <summary>그림 파일에 블록들을 식자해 저장함</summary>
+    /// <param name="imagePath">식자 전 그림 경로</param>
+    /// <param name="sourceSizeRefPath">원본 크기를 읽을 참조 파일</param>
     public static void RenderBlocks(string imagePath, string sourceSizeRefPath,
         IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings? settings = null) =>
         RenderBlocks(imagePath, sourceSizeRefPath, 0, 0, blocks, outPath, settings);
 
-    /// <summary>원본 크기(srcW×srcH, 식자 사이드카에 박제한 값)를 함께 받는 판 — 크기를 알면 그 값으로 환산하고 참조 파일(원본)은 읽지 않는다.
-    /// 블록 좌표는 번역할 때의 원본 기준이라, 그 뒤 원본이 옮겨지거나 지워지거나 같은 자리에서 다른 해상도로 바뀌어도 박제한 크기가 맞는 기준이다.
-    /// 0이면 모르는 것으로 보고 참조 파일의 크기로, 그것도 못 읽으면 예전처럼 비율 1로 둔다.</summary>
-    /// <param name="commonSize">붙든 쪽 공통 글자 크기(<see cref="CommonSize"/>, 사이드카의 값) — 0이면 블록들에서 구한다.</param>
+    /// <summary>원본 크기(srcW×srcH)를 알면 그 값으로 환산해 식자·저장함</summary>
+    /// <remarks>블록 좌표는 번역 때의 원본 기준이라 박제한 크기가 정확함. 0이면 참조 파일 크기, 못 읽으면 비율 1.</remarks>
+    /// <param name="sourceSizeRefPath">원본 크기를 읽을 참조 파일 (srcW·srcH가 0일 때만 씀)</param>
+    /// <param name="srcW">원본 너비 (사이드카에 박제한 값, 0이면 모름)</param>
+    /// <param name="srcH">원본 높이 (0이면 모름)</param>
+    /// <param name="commonSize">붙든 쪽 공통 글자 크기 (<see cref="CommonSize"/>), 0이면 블록들에서 구함</param>
     public static void RenderBlocks(string imagePath, string sourceSizeRefPath, int srcW, int srcH,
         IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings? settings = null, double commonSize = 0)
     {
@@ -34,8 +35,9 @@ public static class TextRenderer
         RenderBlocks(mat, Path.GetFileName(imagePath), sourceSizeRefPath, srcW, srcH, blocks, outPath, settings, commonSize);
     }
 
-    /// <summary>이미 읽어 둔 그림(<paramref name="mat"/>, BGR)에 식자해 저장한다 — 러너의 2차가 식자 전 원고를 남기려고 읽은 작업 그림을 한 번 더 디코드하지 않는다(2026-11-28, 쪽마다 75ms).
-    /// <paramref name="imageName"/>은 못 읽은 그림(빈 Mat)일 때 알림에 넣을 이름이다. 그림은 건드리지 않는다.</summary>
+    /// <summary>이미 읽은 그림에 식자해 저장함 (다시 디코드하지 않음)</summary>
+    /// <param name="mat">식자 전 그림 (BGR, 안 건드림)</param>
+    /// <param name="imageName">그림을 못 읽었을 때(빈 Mat) 오류에 쓸 이름</param>
     public static void RenderBlocks(Mat mat, string imageName, string sourceSizeRefPath, int srcW, int srcH,
         IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings? settings = null, double commonSize = 0)
     {
@@ -43,55 +45,55 @@ public static class TextRenderer
         if (mat.Empty())
             throw new InvalidDataException(Loc.F($"이미지를 읽지 못했다냥: {imageName}"));
 
-        // 다시 식자(결과 창 [다시 식자], --reletter)는 박제한 원본 크기로 환산한다. 원본 파일에 기대면 원고 폴더를 옮기거나 원본을 지운 뒤에는
-        // 비율 1이 되어, 채색으로 식자 전 원고의 크기가 원본과 달라진 쪽에서 글이 엉뚱한 자리에 그려지거나 이미지 밖으로 나가 아무 알림 없이 빠졌다
-        // (편집 미리보기는 사이드카 크기로 환산해 제자리에 보여 줘서, 저장하면 미리보기와 다른 결과가 남았다). 원본이 잠겨 있어도 실패하지 않는다.
-        // 비율은 축별이고 결과 창의 편집 미리보기와 같은 계산(LetterScale.Resolve)이다 — 미리보기와 최종 식자가 같은 자리에 놓이게.
-        var scale = LetterScale.Resolve(mat.Cols, mat.Rows, srcW, srcH, sourceSizeRefPath);   // bmp와 같은 크기
+        // 박제한 원본 크기로 환산 (원본 파일에 기대면 옮기거나 지운 뒤 비율 1이 됨)
+        // 축별 비율, 결과 창 편집 미리보기와 같은 계산 (LetterScale.Resolve)
+        var scale = LetterScale.Resolve(mat.Cols, mat.Rows, srcW, srcH, sourceSizeRefPath);
 
         using var outMat = Render(mat, blocks, scale.X, scale.Y, settings, out _, commonSize: commonSize);
 
-        // 저장 폴더는 ImgIo.Write가 만든다. 여기서 Directory.CreateDirectory(Path.GetDirectoryName(outPath)!)를 하면 폴더 없이 파일 이름만 준
-        // 출력(--reletter <결과.png> out.png)에서 GetDirectoryName이 ""라 그림을 다 그린 뒤 저장 직전에 던졌다 (AppSettings.Save와 같은 함정).
+        // 저장 폴더는 ImgIo.Write가 만듦 (GetDirectoryName을 쓰면 파일 이름만 줄 때 ""라 던짐)
         if (!ImgIo.Write(outPath, outMat))
             throw new IOException(Loc.F($"결과 저장에 실패했다냥: {outPath}"));
     }
 
-    /// <summary>식자 전 원고(img)에 블록들을 그린 새 그림을 돌려준다 — 파일을 거치지 않는다. RenderBlocks와 결과 창의 편집 화면이 같이 쓴다
-    /// (편집 화면이 텍스트박스로 흉내 내던 때는 외곽선이 안 보이고 줄 나눔도 최종 식자와 달랐다).</summary>
-    /// <param name="drawnSizes">블록마다 실제로 그린 글자 크기(px) — 안 그린 블록(숨김·쪽 밖)은 0. 자동 크기는 PlanLayout의 크기에서 자리에 맞게 더 줄 수 있다.</param>
-    /// <param name="skip">그리지 않을 블록의 번호(자리·크기 계산에는 그대로 낀다) — 결과 창에서 글을 고치는 중인 풍선. 없으면 -1.</param>
+    /// <summary>식자 전 그림에 블록들을 그려 새 그림으로 돌려줌 (파일 안 거침)</summary>
+    /// <param name="scaleX">원본 → 결과 그림 가로 비율</param>
+    /// <param name="scaleY">원본 → 결과 그림 세로 비율</param>
+    /// <param name="drawnSizes">블록마다 실제로 그린 글자 크기(px, PlanLayout보다 줄 수 있음), 안 그린 블록은 0</param>
+    /// <param name="skip">그리지 않을 블록 번호 (자리·크기 계산엔 낌), 없으면 -1</param>
+    /// <param name="commonSize">붙든 쪽 공통 글자 크기, 0이면 블록들에서 구함</param>
+    /// <returns>블록을 그린 새 그림 (BGR)</returns>
     public static Mat Render(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY, AppSettings settings,
         out float[] drawnSizes, int skip = -1, double commonSize = 0) =>
         Render(img, blocks, scaleX, scaleY, settings, out drawnSizes, out _, skip, commonSize);
 
-    /// <param name="layouts">블록마다 글을 놓은 자리와 정한 크기(PlanLayout의 결과) — 결과 창이 그 자리에 선택 상자를 띄운다.</param>
+    /// <summary>위와 같고 블록마다의 글 자리·크기(layouts)도 돌려줌</summary>
+    /// <param name="layouts">블록마다 글을 놓은 자리와 정한 크기 (결과 창이 선택 상자를 띄움)</param>
     public static Mat Render(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY, AppSettings settings,
         out float[] drawnSizes, out List<BlockLayout> layouts, int skip = -1, double commonSize = 0)
     {
-        blocks = WithSourceStyle(blocks, settings);   // 원문의 굵기·글꼴을 따라가는 판정을 블록의 속성으로 풀어 둔다(아래 코드는 전과 같다)
+        blocks = WithSourceStyle(blocks, settings);   // 원문 굵기·글꼴 판정을 블록 속성으로 풀어 둠
         using var bmp = ToBitmap(img);
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-        // 말풍선마다 글이 들어갈 자리와 글자 크기를 먼저 정한다 — 결과 보기 창의 상자도 같은 계산(PlanLayout)을 쓴다.
+        // 풍선마다 글 자리·크기를 먼저 정함 (결과 창의 상자도 같은 PlanLayout 계산)
         layouts = PlanCore(img, blocks, scaleX, scaleY, settings, g, commonSize, out _);
         drawnSizes = new float[blocks.Count];
-        // 외곽선을 전부 그린 뒤에 글자를 그린다(사용자의 Carrot 규칙 A10, 2026-11-27) — 블록마다 외곽선·글자 차례로 그리면 뒤 블록의 외곽선이 앞 블록의 글자를 덮는다
-        // (붙은 풍선의 두 글). 그래서 블록들을 두 번 훑는다: 먼저 외곽선만, 다음에 글자만. 글이 서로 안 겹치면 전과 같은 픽셀이다
+        // 외곽선을 전부 그린 뒤 글자를 그림 (블록별로 그리면 뒤 블록 외곽선이 앞 글자를 덮음)
         foreach (var part in new[] { DrawPart.Outline, DrawPart.Ink })
         for (int bi = 0; bi < blocks.Count; bi++)
         {
             var b = blocks[bi];
             if (layouts[bi].Size <= 0) continue;
 
-            // 글자 색: 블록별 지정 > 설정 전역(기본 검정, "auto"면 원문 색 자동). 설정이 비어도 검정(ParseColor의 fallback) — 2026-11-18
+            // 글자 색: 블록 지정 > 설정 (기본 검정, "auto"면 원문 색)
             var color = !string.IsNullOrWhiteSpace(b.ColorOverride) ? ParseColor(b.ColorOverride)
                 : AppSettings.IsAutoColor(settings.LetterColorHex) ? ParseColor(b.FontColorHex)
                 : ParseColor(settings.LetterColorHex);
-            // 글 자리 아래 그림이 어두우면(투명 풍선·검은 바탕 — 풍선을 못 재 블록 자리에 그리는 글) 글자 색과 외곽선 색을 서로 바꾼다(2026-11-26 사용자 "바탕 밝기에 따라 자동 반전").
-            // 블록에 색을 직접 적었거나(사용자의 선택) 글자 색이 원문 자동이면(이미 원문 색을 따른다) 그대로. 흰 풍선은 LaMa가 메운 자리도 213~223이라 바뀌지 않는다. 두께는 그대로.
+            // 글 자리 아래가 어두우면(투명 풍선·검은 바탕) 글자 색과 외곽선 색을 맞바꿈 (사용자 결정)
+            // 블록에 색을 적었거나 글자 색이 원문 자동이면 그대로
             Color? outline = null;
             if (settings.LetterAutoContrast && string.IsNullOrWhiteSpace(b.ColorOverride) && string.IsNullOrWhiteSpace(b.OutlineColor)
                 && !AppSettings.IsAutoColor(settings.LetterColorHex) && DarkBehind(img, layouts[bi].Rect))
@@ -101,24 +103,27 @@ public static class TextRenderer
         return ToMat(bmp);
     }
 
-    /// <summary>쪽 설정(자동 두께)이 그 크기(px)의 글자에 그리는 외곽선 두께(px) — 결과 창이 "지금 값"으로 보여 준다. 글자 밖으로 보이는 폭(펜 폭의 절반).</summary>
+    /// <summary>쪽 설정(자동 두께)이 그 크기 글자에 그리는 외곽선 두께(px), 글자 밖으로 보이는 폭</summary>
+    /// <returns>외곽선 두께(px, 펜 폭의 절반)</returns>
     public static double AutoOutlinePx(double sizePx, AppSettings s) => OutlineOf(null, s, (float)sizePx).Pen / 2;
 
-    /// <summary>외곽선의 펜 폭(px)과 색 — 블록에 적은 값이 쪽 설정을 이긴다. 펜은 글자 윤곽에 걸쳐 그려 절반이 글자 밖으로 보인다.
-    /// <paramref name="colorOverride"/>는 자동 반전(Render)이 넘기는 색(글자 색이었던 것) — 있으면 블록·쪽 설정의 외곽선 색 대신 쓴다.</summary>
+    /// <summary>외곽선의 펜 폭(px)과 색을 구함 (블록에 적은 값이 쪽 설정을 이김)</summary>
+    /// <param name="b">블록 (null이면 쪽 설정만)</param>
+    /// <param name="colorOverride">자동 반전이 넘기는 색, 있으면 블록·쪽 설정의 외곽선 색 대신 씀</param>
+    /// <returns>펜 폭과 색</returns>
     private static (float Pen, Color Color) OutlineOf(TextBlockInfo? b, AppSettings s, float size, Color? colorOverride = null)
     {
-        float pen = b is { OutlinePx: >= 0 } ? (float)(2 * Math.Min(b.OutlinePx, 100))
+        float pen = b is { OutlinePx: >= 0 } ? (float)(2 * Math.Min(b.OutlinePx, 100))   // 펜은 윤곽에 걸쳐 절반만 보이므로 2배
             : s.LetterOutlineScale > 0 ? (float)(Math.Max(2.5f, size / 7f) * Math.Clamp(s.LetterOutlineScale, 0, 4)) : 0;
         return (pen, colorOverride ?? ParseColor(b?.OutlineColor ?? "", ParseColor(s.LetterOutlineColorHex, Color.White)));
     }
 
-    /// <summary>자동 반전(AppSettings.LetterAutoContrast)의 기준 — 글 자리 아래 그림의 평균 밝기(B·G·R 평균)가 이 값 미만이면 어두운 바탕.
-    /// 128은 가운데다: 흰 풍선(LaMa가 메운 자리도 213~223)·보통 톤(30~50% 망점 = 128~180)은 위라 전과 같고, 검은 바탕·짙은 그림만 아래로 떨어진다.</summary>
+    /// <summary>자동 반전 기준: 글 자리 아래 평균 밝기(B·G·R)가 이 값 미만이면 어두운 바탕 (흰 풍선·보통 톤은 위)</summary>
     internal const int DarkBehindMax = 128;
 
-    /// <summary>글이 놓이는 자리(<paramref name="rect"/>, 결과 그림 좌표) 아래의 그림이 어두운가 — 그림 안에 걸친 부분만 잰다(Cv2.Mean).
-    /// 자리가 그림 밖이거나 비었으면 false(모르면 바꾸지 않는다).</summary>
+    /// <summary>글 자리 아래 그림이 어두운지 잼 (그림 안에 걸친 부분의 평균 밝기)</summary>
+    /// <param name="rect">글 자리 (결과 그림 좌표)</param>
+    /// <returns>어두우면 true, 자리가 그림 밖이거나 비면 false</returns>
     internal static bool DarkBehind(Mat img, RectangleF rect)
     {
         int x1 = Math.Clamp((int)Math.Floor(rect.Left), 0, img.Cols), x2 = Math.Clamp((int)Math.Ceiling(rect.Right), 0, img.Cols);
@@ -130,13 +135,14 @@ public static class TextRenderer
         return gray < DarkBehindMax;
     }
 
-    /// <summary>세로쓰기 블록을 말풍선의 실제 흰 폭까지 가로로 넓힌다.
-    /// 블록 세로 25%/50%/75% 세 줄에서 중심으로부터 밝은 픽셀(≥225)이 이어지는 구간을 재고,
-    /// 꼬리 등으로 한 줄만 비정상적으로 넓게 새는 것을 막으려 **셋 중 최소 폭**을 쓴다.
-    /// 과확장 방지로 한쪽 최대 2.5배, 테두리 여유로 측정 폭의 86%만 쓴다.
-    /// avoid(다른 블록 영역)에 들어가면 측정을 멈춘다 — 결합 풍선은 테두리 없이 내부가
-    /// 이어져 흰 구간이 이웃 풍선까지 이어지는데, 거기로 넓히면 글이 풍선 밖/남의 풍선에 겹친다
-    /// (실측: 07p '집에서 기다려'가 좁은 풍선을 넘어 바지 위까지 식자됨).</summary>
+    /// <summary>세로쓰기 블록을 말풍선의 실제 흰 폭까지 가로로 넓힘</summary>
+    /// <remarks>높이 25·50·75% 세 줄에서 밝은 구간(225 이상)을 재고 최소 폭을 씀 (꼬리로 한 줄만 새는 것 방지).
+    /// 한쪽 최대 2.5배, 측정 폭의 86%만 씀 (테두리 여유).
+    /// 다른 블록(avoid)에 닿으면 멈춤: 결합 풍선은 안이 이어져 이웃 풍선까지 넓히면 글이 겹침.</remarks>
+    /// <param name="r">블록 자리</param>
+    /// <param name="avoid">다른 블록 자리들</param>
+    /// <param name="walls">겹친 풍선의 목 벽들</param>
+    /// <returns>넓힌 자리 (못 넓히면 r 그대로)</returns>
     public static RectangleF WidenToBubble(Mat img, RectangleF r, IReadOnlyList<RectangleF>? avoid = null, IReadOnlyList<NeckWall>? walls = null)
     {
         int cx = Math.Clamp((int)(r.X + r.Width / 2), 0, img.Cols - 1);
@@ -159,7 +165,7 @@ public static class TextRenderer
         }
 
         float minRun = float.MaxValue;
-        float runMid = cx;   // 가장 좁게 잰 줄의 흰 구간 중심 — 넓힌 블록은 글 기둥이 아니라 풍선 중심에 맞춘다
+        float runMid = cx;   // 가장 좁게 잰 줄의 흰 구간 중심 (넓힌 블록은 풍선 중심에 맞춤)
         foreach (var fy in new[] { 0.25f, 0.5f, 0.75f })
         {
             int y = Math.Clamp((int)(r.Y + r.Height * fy), 0, img.Rows - 1);
@@ -172,19 +178,17 @@ public static class TextRenderer
 
         float newW = minRun * 0.86f;
         if (newW <= r.Width) return r;
-        // 기둥 중심(cx)이 아니라 흰 구간 중심에 둔다 — 풍선 오른쪽 끝 기둥(일본어 첫 줄)을 기준으로 넓히면
-        // 글이 오른쪽으로 쏠려 테두리를 넘어갔다. 단, 원래 블록은 반드시 안에 들어가게 한다(블록이 이미지 안에 있을 때 — 넓힌 자리는
-        // 이미지 경계에서 자르므로 밖으로 걸친 블록에서는 원래 블록보다 작아진다. 그래서 PlanLayout은 이미지 안쪽 부분만 넘긴다).
-        // 소수 좌표(채색으로 결과 크기가 바뀐 쪽)에서는 넓힐 폭(newW)이 블록 폭보다 아주 조금만 크면 반올림으로 r.Right - newW가 r.X보다 커질 수 있다 —
-        // 그대로 Math.Clamp에 주면 최솟값 > 최댓값으로 던져 이미지 안 블록 하나로 쪽 전체 식자가 멈췄다(LimitGrowth와 같은 함정). 그때는 원래 자리(r.X)에서 시작한다.
+        // 기둥 중심이 아니라 흰 구간 중심에 둠 (기둥 기준이면 글이 쏠려 테두리를 넘음)
+        // 원래 블록은 반드시 안에 들게 함 (블록이 그림 안일 때만 성립, 그래서 PlanLayout은 안쪽 부분만 넘김)
+        // 반올림으로 최솟값 > 최댓값이면 Math.Clamp가 던지므로 원래 자리(r.X)에서 시작
         float lo = Math.Max(0, r.Right - newW), hi = Math.Max(0, r.X);
         float nx = Math.Clamp(runMid - newW / 2, Math.Min(lo, hi), hi);
         return new RectangleF(nx, r.Y, Math.Min(newW, img.Cols - nx), r.Height);
     }
 
-    /// <summary>세로쓰기 블록의 높이를 풍선의 실제 흰 높이까지 늘린다 — WidenToBubble의 세로판.
-    /// 글자 기둥 bbox보다 풍선이 길쭉하면 그 여유 줄 수만큼 글자를 덜 줄여도 되므로,
-    /// 페이지 공통 크기(중간값)가 좁은 풍선에서도 유지된다 (크기 제각각 피드백의 대책).</summary>
+    /// <summary>세로쓰기 블록의 높이를 풍선의 실제 흰 높이까지 늘림 (WidenToBubble의 세로판)</summary>
+    /// <remarks>풍선이 기둥보다 길쭉하면 글자를 덜 줄여도 돼 쪽 공통 크기가 좁은 풍선에서도 유지됨.</remarks>
+    /// <returns>늘린 자리 (못 늘리면 r 그대로)</returns>
     public static RectangleF HeightenToBubble(Mat img, RectangleF r, IReadOnlyList<RectangleF>? avoid = null, IReadOnlyList<NeckWall>? walls = null)
     {
         int cy = Math.Clamp((int)(r.Y + r.Height / 2), 0, img.Rows - 1);
@@ -220,78 +224,76 @@ public static class TextRenderer
 
         float newH = minRun * 0.86f;
         if (newH <= r.Height) return r;
-        // 반올림으로 최솟값이 최댓값을 넘으면 원래 자리(r.Y)에서 시작한다 — WidenToBubble과 같은 함정.
+        // 반올림으로 최솟값 > 최댓값이면 원래 자리(r.Y)에서 시작 (Widen과 같은 함정)
         float lo = Math.Max(0, r.Bottom - newH), hi = Math.Max(0, r.Y);
         float ny = Math.Clamp(runMid - newH / 2, Math.Min(lo, hi), hi);
         return new RectangleF(r.X, ny, r.Width, Math.Min(newH, img.Rows - ny));
     }
 
     // ───────── 자리와 글자 크기 정하기 ─────────
-    //
-    // 2026-11-09 사용자 예시(사람이 식자한 원고)에 맞춰 다시 짰다. 예전에는 원문 글자 크기 추정값(블록 FontSize)의 중앙값을
-    // 그대로 썼는데, 그러면 글자가 말풍선에 비해 작았다(쪽 높이의 0.9~1.3% — 예시는 1.6~2.1%).
-    // 지금은 말풍선마다 "풍선 안에 들어가는 가장 큰 크기"를 구하고, 쪽 전체는 그 값들의 중앙값으로 맞춘다.
-    // 그보다 좁은 풍선만 자기 크기로 줄어든다 — 크기가 제각각이 되지 않으면서 풍선을 채운다.
+    // 풍선마다 들어가는 가장 큰 크기를 구하고, 쪽 공통 크기는 그 중앙값으로 맞춤 (좁은 풍선만 더 줄어듦)
 
-    /// <summary>블록 하나를 그릴 자리(결과 이미지 좌표)와 글자 크기(px). Size가 0이면 그리지 않는다.</summary>
-    /// <param name="MaxWrap">이웃 블록과 겹치지 않으려면 넘지 말아야 할 줄 폭.</param>
-    /// <param name="Round">풍선 모양(타원)에 맞춰 넣을지 — 손으로 잡은 블록은 사각형 그대로 쓴다.</param>
-    /// <param name="Fixed">크기를 블록에 적었다(SizePx) — 자리에 안 들어가도 줄이지 않고 그 크기로 그린다.</param>
+    /// <summary>블록 하나를 그릴 자리(결과 그림 좌표)와 글자 크기(px), Size가 0이면 안 그림</summary>
+    /// <param name="MaxWrap">이웃과 안 겹치려면 넘지 말아야 할 줄 폭</param>
+    /// <param name="Round">풍선(타원) 모양에 맞출지 (손으로 잡은 블록은 사각형)</param>
+    /// <param name="Fixed">크기를 블록에 적음(SizePx): 안 들어가도 줄이지 않음</param>
     public readonly record struct BlockLayout(RectangleF Rect, float Size, float MaxWrap, bool Round, bool Fixed = false);
 
-    // 아래 상수들은 사람이 식자한 원고를 잰 값에 맞췄다 (2026-11-09). 자료: 사용자 예시 8쪽 + 사용자 서고 602권에서 권당 6쪽씩 3,600쪽,
-    // 그중 가로쓰기 여러 줄이 분명한 말풍선 2,013개(507권). 측정값·스크립트는 D:\NekoManga-train\letter_survey\ (survey.py, summarize_korean.py).
-    //   글자 높이/쪽 높이: 중앙값 1.3%, 75% 1.5%, 90% 1.8% (예시 8쪽은 1.6~2.1%)   줄 간격(줄에서 줄)/글자 높이: 중앙값 1.38
-    //   글 폭/풍선 폭: 중앙값 0.83, 75% 0.90   글 높이/풍선 높이: 3줄 0.39, 4줄 0.49, 5줄 0.63 (75%: 0.52·0.62·0.76)
-    //   띄어쓰기/글자 높이: 중앙값 0.27   글 덩어리 위치: 풍선 한가운데(어긋남 중앙값 0)   정렬: 왼쪽 36%·가운데 34%·섞임 26%
-    // 맑은 고딕 굵게의 글자 높이는 em의 0.95쯤이다 — 아래 em 단위 상수는 그걸로 환산한 값.
+    // 아래 상수는 사람이 식자한 원고를 잰 값에 맞춤 (측정: D:\NekoManga-train\letter_survey\ survey.py·summarize_korean.py·narrow.py)
+    // 맑은 고딕 굵게의 글자 높이는 em의 0.95쯤이라 em 단위 상수는 그걸로 환산한 값
 
-    /// <summary>글자 크기(em)의 상한 — 쪽 높이에 대한 비율. 강조된 큰 대사가 이 정도다.</summary>
+    /// <summary>글자 크기 상한 (쪽 높이에 대한 비율), 강조된 큰 대사 수준</summary>
     private const float MaxSizeOfPage = 0.026f;
-    /// <summary>쪽 공통 크기의 상한 — 글자 높이로 쪽의 1.8%(서고의 90번째 백분위, 예시 원고의 보통 크기). 풍선이 다 널찍한 쪽에서 한없이 커지지 않게.</summary>
+    /// <summary>쪽 공통 크기 상한 (쪽 높이 비율), 풍선이 다 널찍해도 한없이 커지지 않게</summary>
     private const float CommonSizeOfPage = 0.019f;
     private const float MinSize = 9;
-    /// <summary>원문 글자 크기를 따라 전의 방식보다 크게(쪽 공통 크기의 상한 너머로) 그릴 때 쓰는 자리의 몫 — 풍선에 맞춘 크기(들어가는 가장 큰 크기)의 8할까지. 그 아래는 전처럼 맞춘 크기 그대로.</summary>
+    /// <summary>원문 크기를 따라 상한 넘게 그릴 때 풍선 맞춤 크기의 몇 할까지 쓸지 (뾰족한 풍선에서 테두리에 안 닿게)</summary>
     internal const float BigFitShare = 0.8f;
-    /// <summary>원문이 크게 쓴 글을 맞춰 볼 때의 상한 — 쪽 상한(<see cref="MaxSizeOfPage"/>)의 2.5배(쪽 높이의 6.5%). 어절째로 충분한지의 기준(상한의 35%)이 쪽 상한에서 들어간 글을 꺾지 않는 범위다.</summary>
+    /// <summary>원문이 크게 쓴 글을 맞춰 볼 때 상한 배율 (<see cref="MaxSizeOfPage"/> 기준, 이 안에선 어절을 안 꺾음)</summary>
     private const float BigCapOfPageCap = 2.5f;
-    /// <summary>가로쓰기 블록을 풍선 쪽으로 넓히는 한도(배). 테두리 없는 해설문이 흰 바탕으로 번지지 않게 조금만.</summary>
+    /// <summary>가로쓰기 블록을 넓히는 한도(배), 해설문이 흰 바탕으로 번지지 않게 조금만</summary>
     private const float HorizontalGrowth = 1.35f;
-    /// <summary>WidenToBubble·HeightenToBubble이 측정 한도(한쪽 2.5배·1.8배)까지 가서야 멈췄다고 볼 배율 — 그 결과의 90%.</summary>
+    /// <summary>Widen/HeightenToBubble이 측정 한도까지 가서야 멈춘 걸로 볼 배율 (한도 결과의 90%)</summary>
     private const float OpenWidth = 0.86f * 5.0f * 0.9f, OpenHeight = 0.86f * 3.6f * 0.9f;
-    /// <summary>줄 간격 1.0일 때 줄에서 줄까지의 거리(em) — 글자 높이의 1.4배(서고 중앙값 1.38).</summary>
+    /// <summary>줄 간격 1.0일 때 줄 사이 거리(em), 글자 높이의 1.4배쯤</summary>
     private const float LineAdvanceEm = 1.33f;
-    /// <summary>손으로 잡은 블록(ManualRect)의 글 자리를 블록 사각형에서 안으로 들이는 양 — 한쪽에 폭의 5%·높이의 3%(글 자리는 블록의 90% × 94%).</summary>
+    /// <summary>손으로 잡은 블록의 글 자리를 안으로 들이는 양 (한쪽에 폭 5%, 높이 3%)</summary>
     internal const float ManualInsetX = 0.05f, ManualInsetY = 0.03f;
 
-    /// <summary>글 자리가 주어진 사각형(식자할 그림 좌표)이 되는 '손으로 잡은 블록'의 사각형 — <see cref="PlanLayout"/>이 ManualRect 블록에 하는 들임의 역이다.
-    /// 결과 창은 PlanLayout이 돌려준 글 자리를 편집 상자로 보여 준다. 상자를 놓은 자리를 그대로 블록에 저장하면 다음에 상자를 다시 띄울 때 또 들여서,
-    /// 놓을 때마다 블록이 90% × 94%로 줄었다(v1.8.2까지 실측: 300×140 → 270×132 → 243×124 … 여섯 번 뒤 159×97).
-    /// 저장할 때 이만큼 넓혀 두면 다시 띄운 상자도 최종 식자도 놓은 자리에 온다. 들임을 그리는 쪽(PlanLayout)에서 없애지 않는 것은
-    /// 이미 저장된 손으로 잡은 블록의 식자 결과가 달라지기 때문이다.</summary>
+    /// <summary>글 자리가 주어진 사각형이 되는 손으로 잡은 블록의 사각형을 구함 (PlanLayout 들임의 역)</summary>
+    /// <remarks>상자 자리를 그대로 저장하면 다시 띄울 때 또 들여져 블록이 계속 줄어듦.
+    /// 저장할 때 넓혀 두면 상자·최종 식자가 놓은 자리에 옴.
+    /// PlanLayout의 들임은 이미 저장된 블록의 식자 결과가 달라져서 못 없앰.</remarks>
+    /// <returns>저장할 블록 사각형 (Left, Top, Width, Height)</returns>
     public static (double Left, double Top, double Width, double Height) ManualBlockFor(double left, double top, double width, double height)
     {
         double w = width / (1 - 2 * ManualInsetX), h = height / (1 - 2 * ManualInsetY);
         return (left - w * ManualInsetX, top - h * ManualInsetY, w, h);
     }
 
-    /// <param name="commonSize">붙든 쪽 공통 글자 크기(<see cref="CommonSize"/>) — 0이면 블록들에서 구한다.</param>
+    /// <summary>블록마다 글이 놓일 자리와 글자 크기를 정함 (결과 창의 선택 상자도 같은 계산)</summary>
+    /// <param name="scaleX">원본 → 결과 그림 가로 비율</param>
+    /// <param name="scaleY">원본 → 결과 그림 세로 비율</param>
+    /// <param name="g">글 측정용 Graphics (없으면 임시로 만듦)</param>
+    /// <param name="commonSize">붙든 쪽 공통 글자 크기 (<see cref="CommonSize"/>), 0이면 블록들에서 구함</param>
+    /// <returns>블록마다의 자리·크기</returns>
     public static List<BlockLayout> PlanLayout(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY,
         AppSettings settings, Graphics? g = null, double commonSize = 0) =>
         PlanCore(img, WithSourceStyle(blocks, settings), scaleX, scaleY, settings, g, commonSize, out _);
 
-    /// <summary>이 블록들의 쪽 공통 글자 크기(px, 쪽 설정의 크기 배율을 곱하기 전) — 풍선별 맞춤 크기의 중앙값(쪽 높이의 일정 비율이 상한).
-    /// 자동 식자는 이것을 식자할 때마다 구해서, 풍선 하나의 글·자리가 바뀌면 중앙값이 움직여 손대지 않은 풍선의 글자까지 커지거나 작아졌다
-    /// (풍선 셋인 합성 쪽: 가운데 풍선의 글을 늘리자 옆 풍선이 26.5 → 20.5px, 2026-11-17 사용자 보고). 결과 창은 고치기 전에 이 값을 구해 붙들고
-    /// (<see cref="LetterSidecar.CommonSize"/>) 그 뒤의 식자에 넘긴다 — 고친 풍선만 바뀐다.</summary>
+    /// <summary>이 블록들의 쪽 공통 글자 크기(px)를 구함 (크기 배율 곱하기 전, 풍선별 맞춤 크기의 중앙값)</summary>
+    /// <remarks>풍선 하나를 고치면 중앙값이 움직여 손 안 댄 풍선도 변함.
+    /// 고치기 전에 구해 붙들고(<see cref="LetterSidecar.CommonSize"/>) 넘기면 고친 풍선만 바뀜.</remarks>
+    /// <returns>쪽 공통 글자 크기(px)</returns>
     public static double CommonSize(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY, AppSettings settings)
     {
         PlanCore(img, WithSourceStyle(blocks, settings), scaleX, scaleY, settings, null, 0, out float common);
         return common;
     }
 
-    /// <summary>그 블록이 지금 그려지는 줄들 — 결과 창이 제자리 글 고치기를 시작할 때 텍스트박스에 이 줄들을 그대로 띄운다(거기서 줄을 옮긴다).
-    /// 안 그려지는 블록(숨김·쪽 밖·빈 글)은 빈 배열.</summary>
+    /// <summary>그 블록이 지금 그려지는 줄들을 구함 (결과 창의 제자리 글 고치기가 텍스트박스에 띄움)</summary>
+    /// <param name="index">블록 번호</param>
+    /// <returns>그려지는 줄들, 안 그려지는 블록(숨김·쪽 밖·빈 글)이면 빈 배열</returns>
     public static string[] DrawnLines(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY, AppSettings settings,
         int index, double commonSize = 0)
     {
@@ -306,6 +308,11 @@ public static class TextRenderer
         return [.. lines];
     }
 
+    /// <summary>블록마다 글 자리와 글자 크기를 정함 (식자와 결과 창이 같이 쓰는 계산)</summary>
+    /// <param name="g">글 측정용 Graphics (null이면 임시로 만들고 끝에 해제)</param>
+    /// <param name="commonSize">붙든 쪽 공통 글자 크기, 0이면 블록들에서 구함</param>
+    /// <param name="commonBase">구한 쪽 공통 글자 크기 (배율 곱하기 전)</param>
+    /// <returns>블록마다의 자리·크기 (Size 0이면 안 그림)</returns>
     private static List<BlockLayout> PlanCore(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY,
         AppSettings settings, Graphics? g, double commonSize, out float commonBase)
     {
@@ -328,15 +335,15 @@ public static class TextRenderer
             var wraps = new float[n];
             var round = new bool[n];
             var fits = new float[n];
-            var partial = new bool[n];   // 이미지 밖으로 걸쳐 보이는 부분이 블록의 절반도 안 되는 블록 — 쪽 공통 크기를 구할 때 뺀다
+            var partial = new bool[n];   // 그림 밖에 걸쳐 절반도 안 보이는 블록 (쪽 공통 크기에서 뺌)
             float cap = Math.Max(MinSize, img.Rows * MaxSizeOfPage);
             var neckWalls = NeckWalls(img, blocks, allRects, out var lobes);
 
-            // 원문 글자 크기(4단계, 2026-11-27 — 사용자의 Carrot 규칙 A8): 번역할 때 잰 값(SrcEm, 원본의 px)을 결과 그림의 px로 옮긴 것이 그 블록의 '바탕 크기'다.
-            // 못 잰 블록은 그 쪽에서 잰 값의 가운뎃값(짝수면 작은 쪽)을 따르되, 전의 방식이 쓰던 가장 큰 크기(쪽 높이의 1.9%)를 넘지 않는다 —
-            // 잰 것이 외치는 글 하나뿐이거나 본문 하나 + 외치는 글 하나인 쪽에서 못 잰 풍선이 그 큰 크기로 풍선을 가득 채웠다(검토 2026-11-28: 가운뎃값을 큰 쪽으로 골랐고 상한이 없었다).
-            // 가운뎃값은 잰 값이 있는 블록 전부로 센다(숨김·효과음 표시와 상관없이): 결과 창에서 풍선 하나를 숨기거나 효과음으로 바꿔도 다른 풍선의 크기가 안 바뀐다. 잰 값은 블록에 박혀 있다.
-            // 잰 블록이 하나도 없는 쪽(옛 식자 정보)과 LetterSizeMode=Fit은 wanted가 전부 0 — 아래가 전과 똑같이 돈다(쪽 공통 크기).
+            // 원문 글자 크기: 번역 때 잰 SrcEm(원본 px)을 결과 그림 px로 옮긴 값이 그 블록의 바탕 크기(wanted)
+            // 못 잰 블록은 그 쪽 잰 값의 가운뎃값(짝수면 작은 쪽)을 따름
+            // 단 쪽 공통 크기 상한 이하 (외치는 글만 잰 쪽에서 풍선이 가득 차는 것 방지)
+            // 가운뎃값은 잰 값이 있는 블록 전부로 셈 (풍선 하나를 숨기거나 바꿔도 다른 풍선은 그대로)
+            // 잰 블록이 없는 쪽(옛 식자 정보)·LetterSizeMode=Fit은 wanted가 전부 0 → 쪽 공통 크기로 돎
             float sizeScale = (float)Math.Clamp(settings.LetterSizeScale, 0.3, 3.0);
             var wanted = new float[n];
             if (settings.LetterSizeMode != "Fit")
@@ -357,49 +364,43 @@ public static class TextRenderer
             {
                 var b = blocks[i];
                 var rect = rects[i] = allRects[i];
-                // 결과 이미지 밖으로 걸친 감지 블록은 이미지 안쪽 부분을 원래 블록으로 삼는다 — 원본 크기를 몰라 비율 1로 환산했는데(RenderBlocks가 원본도, 박제한
-                // 원본 크기도 얻지 못했을 때) 식자 전 원고가 원본보다 작으면 블록이 밖으로 나간다(v1.8.2까지는 결과 창 미리보기가 두 축에 한 비율을 써서도 그랬다).
-                // 그대로 재면 WidenToBubble·HeightenToBubble이 넓힌 자리를 이미지 경계에서 잘라 원래 블록보다 작게 돌려주고
-                // LimitGrowth가 던져 쪽 전체 식자가 멈췄다(세로쓰기는 던지지 않는 대신 완전히 밖인 블록을 이미지 가장자리나 높이가 음수인 자리에 그렸다).
-                // 보이는 부분의 폭이나 높이가 4px도 안 되면(완전히 밖이면 0) 아래 조건으로 그리지 않는다.
-                // 반 픽셀까지의 넘침은 걸친 것으로 치지 않는다 — 가장자리에 닿은 블록이 소수 비율 환산으로 살짝 넘는 정도라 예전 계산 그대로 둔다.
-                // 손으로 잡은 블록은 좌표 그대로 쓴다(넓히지 않으니 던지지 않는다).
+                // 그림 밖으로 걸친 감지 블록은 안쪽 부분만 원래 블록으로 삼음 (안 그러면 LimitGrowth가 던짐)
+                // 보이는 부분이 4px 미만이면 안 그림, 반 픽셀 넘침은 걸친 걸로 안 침 (소수 비율 오차)
+                // 손으로 잡은 블록은 좌표 그대로 (넓히지 않아 안 던짐)
                 if (!b.ManualRect && Overhangs(rect, img))
                 {
                     var visible = RectangleF.Intersect(rect, new RectangleF(0, 0, img.Cols, img.Rows));
                     partial[i] = visible.Width * visible.Height < rect.Width * rect.Height * 0.5f;
                     rect = visible;
                 }
-                if (b.Hidden || rect.Width < 4 || rect.Height < 4 || string.IsNullOrWhiteSpace(b.Translation)) continue;   // 숨긴 블록은 자리도 크기도 없다(Size 0) → 그리지 않는다
+                if (b.Hidden || rect.Width < 4 || rect.Height < 4 || string.IsNullOrWhiteSpace(b.Translation)) continue;   // 숨김·너무 작음·빈 글은 Size 0 (안 그림)
                 if (b.Sfx)
                 {
-                    // 효과음(시험 중): 풍선이 없다 — 블록 자리 그대로, 자리에 맞춘 크기(SfxCap)에서 들어가는 가장 큰 크기로 고정한다(아래의 공통 크기·이웃 넘침 규칙 밖)
+                    // 효과음: 블록 자리 그대로, SfxCap부터 맞는 가장 큰 크기로 고정 (공통 크기 규칙 밖)
                     rects[i] = rect; wraps[i] = rect.Width; round[i] = false;
                     fits[i] = LargestFit(g, SfxStyle(b), new BlockLayout(rect, SfxCap(rect, b), rect.Width, false), settings);
                     continue;
                 }
 
-                // 감지 블록은 '글자가 있던 자리'라 풍선보다 작다. 세로쓰기는 글자 기둥만 잡혀 아주 좁기도 하다(실측 26px).
-                // 원고에서 풍선의 실제 흰 폭·높이를 재서 넓힌다. 다른 블록 영역은 벽으로 삼는다 — 결합 풍선은 내부가 이어져
-                // 측정이 이웃 풍선까지 샌다. 사용자가 결과 보기 창에서 손으로 잡은 블록(ManualRect)은 그 좌표를 존중한다.
+                // 감지 블록은 글자 자리라 풍선보다 작음 (세로쓰기는 기둥만 잡혀 아주 좁기도 함)
+                // 풍선의 흰 폭·높이를 재서 넓힘, 다른 블록 영역은 벽 (결합 풍선은 측정이 이웃까지 새므로)
+                // 손으로 잡은 블록(ManualRect)은 좌표를 존중함
                 if (!b.ManualRect)
                 {
                     var others = allRects.Where((_, j) => j != i).ToList();
                     var walls = neckWalls[i];
                     if (lobes[i] is { } lobe && RectangleF.Intersect(lobe, rect) is { Width: > 0, Height: > 0 } shared
-                        && shared.Width * shared.Height >= 0.3f * rect.Width * rect.Height)
+                        && shared.Width * shared.Height >= 0.3f * rect.Width * rect.Height)   // 풍선 조각이 블록과 30% 이상 겹칠 때
                     {
-                        // 겹친 풍선: 제 풍선(목으로 가른 조각)의 안쪽이 글 자리다 — 블록(원문 글이 있던 자리)에서 재지 않는다.
-                        // 원문 글이 풍선 한쪽에 치우쳐 있거나 블록이 풍선 밖 효과음까지 품으면 블록 가운데에 맞춘 자리가 테두리에 걸쳤다(실측 2026-11-16).
-                        // 번역본(사람 식자)도 글 덩어리를 제 풍선 가운데에 둔다(어긋남 중앙값 = 풍선 크기의 5%).
+                        // 겹친 풍선: 목으로 가른 제 풍선 조각의 안쪽이 글 자리 (블록에서 재면 테두리에 걸림)
                         rect = lobe;
                         round[i] = true;
                     }
                     else if (MeasureBubble(img, rect, others, walls) is { } bubble)
                     {
-                        // 닫힌 풍선: 풍선의 흰 안쪽을 자리로 삼고 글 덩어리를 그 한가운데에 둔다 (타원에 맞춰 넣는다).
-                        // 다만 가운데는 원래 글이 있던 자리에서 크게 벗어나지 않게 한다 — 이웃 풍선과 이어진 풍선은 잰 구간이 한쪽으로
-                        // 치우쳐서, 그 중심에 맞추면 글이 테두리 쪽으로 밀렸다. 자리는 그 가운데에서 양쪽으로 같은 거리만큼만 쓴다.
+                        // 닫힌 풍선: 흰 안쪽 한가운데에 글 덩어리를 둠 (타원에 맞춤)
+                        // 가운데는 원래 글 자리에서 15%까지만 벗어남 (이어진 풍선은 잰 구간이 치우침)
+                        // 자리는 그 가운데에서 양쪽으로 같은 거리만 씀
                         float bx = rect.X + rect.Width / 2, by = rect.Y + rect.Height / 2;
                         float cx = Math.Clamp(bubble.X + bubble.Width / 2, bx - rect.Width * 0.15f, bx + rect.Width * 0.15f);
                         float cy = Math.Clamp(bubble.Y + bubble.Height / 2, by - rect.Height * 0.15f, by + rect.Height * 0.15f);
@@ -409,19 +410,18 @@ public static class TextRenderer
                     }
                     else
                     {
-                        // 테두리 없는 해설문·여백: 흰 바탕이 측정 한도까지 이어진다. 세로쓰기는 예전처럼 잰 만큼, 가로쓰기는 조금만 넓힌다.
+                        // 테두리 없는 해설문·여백: 세로쓰기는 잰 만큼, 가로쓰기는 조금만 넓힘
                         var grown = HeightenToBubble(img, WidenToBubble(img, rect, others, walls), others, walls);
                         rect = b.Vertical ? WidenColumn(rect, grown, b, allRects, i, img) : LimitGrowth(rect, grown, HorizontalGrowth);
                         rect.Inflate(-rect.Width * 0.05f, -rect.Height * 0.03f);
                     }
                 }
                 else
-                    // 손으로 잡은 블록: 사각형 가장자리까지 글자를 채우면 테두리에 닿는다 — 약간 안쪽으로.
-                    // 결과 창은 이 들인 자리를 편집 상자로 보여 주고, 상자를 놓을 때 이 들임을 되돌려 저장한다(ManualBlockFor).
+                    // 손으로 잡은 블록: 가장자리까지 채우면 테두리에 닿으므로 안으로 들임
+                    // (결과 창이 저장할 때 ManualBlockFor로 되돌림)
                     rect.Inflate(-rect.Width * ManualInsetX, -rect.Height * ManualInsetY);
 
-                // 줄 폭 넘침 허용치를 이웃 블록까지의 여유로 깎는다 — 결합 풍선에서 분할된 형제 블록들이 바로 옆에
-                // 붙어 있으면 넘침이 서로의 글 위에 겹쳐 그려졌다 (실측 22p).
+                // 줄 폭 넘침 허용치를 이웃까지의 여유로 깎음 (붙은 형제 블록끼리 넘친 글이 안 겹치게)
                 float maxWrap = rect.Width * WordOverflowAllow;
                 float sideFree = float.MaxValue;
                 for (int j = 0; j < n; j++)
@@ -431,7 +431,7 @@ public static class TextRenderer
                     if (o.Bottom <= rect.Top || o.Top >= rect.Bottom) continue;   // 세로 안 겹침
                     if (o.Right <= rect.Left) sideFree = Math.Min(sideFree, rect.Left - o.Right);
                     else if (o.Left >= rect.Right) sideFree = Math.Min(sideFree, o.Left - rect.Right);
-                    else sideFree = 0;   // 가로로도 겹침 — 넘침 금지
+                    else sideFree = 0;   // 가로로도 겹치면 넘침 금지
                 }
                 if (sideFree != float.MaxValue)
                     maxWrap = Math.Min(maxWrap, rect.Width + 2 * Math.Max(0, sideFree - 4));
@@ -439,9 +439,8 @@ public static class TextRenderer
                 rects[i] = rect;
                 wraps[i] = maxWrap;
                 fits[i] = LargestFit(g, b, new BlockLayout(rect, cap, maxWrap, round[i]), settings);
-                // 원문이 쪽 상한보다 크게 쓴 글(외치는 글 — 실측 90~107px, 상한은 쪽 높이의 2.6%): 상한에서도 들어가는 블록만, 그 크기가 여유 있게(BigFitShare) 들어가는지 더 큰 데서부터 한 번 더 맞춰 본다.
-                // 상한에서 안 들어가는 블록(번역 글이 길다)은 전의 맞춤 그대로다 — 큰 데서 찾으면 크기 눈금과 '어절째로 충분한가'의 기준(WholeIsEnough)이 달라져 같은 글이 다르게 맞춰진다.
-                // 더 큰 상한은 쪽 상한의 2.5배까지: 그 안에서는 어절을 꺾는 길로 넘어가지 않는다(상한에서 들어간 글은 어절째로 상한의 0.95배 넘게 들어간다)
+                // 원문이 상한보다 크게 쓴 글(외치는 글): 상한에서 들어가면 더 큰 상한에서 다시 맞춤
+                // 상한에서 안 들어가는 글은 그대로 (큰 상한에선 WholeIsEnough 기준이 달라져 결과가 바뀜)
                 if (wanted[i] > 0 && fits[i] >= cap)
                 {
                     float bigCap = Math.Min(cap * BigCapOfPageCap, wanted[i] * sizeScale * (float)Math.Max(1, Math.Clamp(b.StyleScale, 0.3, 3.0)) / BigFitShare);
@@ -449,19 +448,15 @@ public static class TextRenderer
                 }
             }
 
-            // 쪽 공통 크기: 풍선별 최대 크기의 중앙값 — 널찍한 풍선들은 같은 크기를 쓰고, 좁거나 글이 긴 풍선만 자기 크기로 줄어든다.
-            // (더 아래쪽 백분위를 쓰면 글이 긴 풍선 한두 개가 쪽 전체를 작게 만든다 — 풍선이 대여섯 개뿐인 쪽에서 실제로 그랬다.)
-            // 이미지 밖으로 걸쳐 보이는 부분이 블록의 절반도 안 되는 블록은 빼고 구한다(그런 블록뿐인 쪽이면 전체로) — 가장자리에 몇 px만 보이는 블록은
-            // 그 좁은 띠에 맞춘 작은 크기라, 중앙값에 끼면 이미지 안 블록의 글자까지 줄었다(아래 가장자리에 5~6px 걸친 세로쓰기 둘이 있는 쪽에서 28.5px → 10.3px).
-            // 조금만 걸친 블록은 넣는다 — v1.8.2까지 결과 창 편집 미리보기는 두 축에 한 비율을 써서 채색한 쪽의 가장자리 블록이 몇 px씩 걸쳤는데, 그것까지 빼면
-            // 미리보기의 글자 크기가 최종 식자와 달라졌다(채색 비율로 합성한 4,000쪽 중 122쪽). 지금은 미리보기도 축별 비율(LetterScale)이라 최종과 같은 블록이 걸친다.
-            // 걸친 블록의 크기도 아래에서 다른 블록처럼 자기 맞춤 크기와 공통 크기 가운데 작은 쪽이다.
-            // 효과음(Sfx)은 자리에 맞춘 제 크기라 공통 크기에 끼지 않는다 — 작은 효과음 몇 개가 중앙값을 끌어내려 대사가 깨알 글씨가 된다(2026-11-26)
+            // 쪽 공통 크기: 풍선별 최대 크기의 중앙값 (널찍한 풍선은 같은 크기, 좁거나 글 긴 풍선만 줄어듦)
+            // 더 낮은 백분위는 글 긴 풍선 한두 개가 쪽 전체를 작게 만듦
+            // 그림 밖에 걸쳐 절반도 안 보이는 블록은 뺌 (좁은 띠에 맞춘 작은 크기가 중앙값을 끌어내림)
+            // 효과음도 뺌 (작은 효과음이 중앙값을 끌어내리면 대사가 깨알 글씨가 됨)
             var sorted = fits.Where((f, i) => f > 0 && !partial[i] && !blocks[i].Sfx).OrderBy(f => f).ToList();
             if (sorted.Count == 0) sorted = fits.Where((f, i) => f > 0 && !blocks[i].Sfx).OrderBy(f => f).ToList();
             float common = sorted.Count == 0 ? 16 : sorted[sorted.Count / 2];
             common = Math.Min(common, img.Rows * CommonSizeOfPage);
-            if (commonSize > 0) common = (float)commonSize;   // 붙든 값 — 블록이 바뀌어도 그대로(위 CommonSize)
+            if (commonSize > 0) common = (float)commonSize;   // 붙든 값은 블록이 바뀌어도 그대로 (CommonSize 참고)
             commonBase = common;
             common *= sizeScale;
 
@@ -469,25 +464,24 @@ public static class TextRenderer
             for (int i = 0; i < n; i++)
             {
                 float size = 0;
-                // 블록에 적은 크기(px, 결과 그림의 픽셀)는 풍선에 맞추지 않고 그대로 쓴다. 배율(StyleScale)만 있던 때는 풍선에 맞춘 크기가 상한이라
-                // 좁은 풍선은 줄여도 그대로였고, 키운 것도 그릴 때 자리에 맞춰 다시 줄었다("이 풍선만" 크기가 안 먹는다는 2026-11-17 사용자 보고).
+                // 블록에 적은 크기(px)는 그대로 씀 (배율은 풍선 맞춤 크기가 상한이라 키워도 줄어듦)
                 bool fixedSize = fits[i] > 0 && (blocks[i].SizePx > 0 || blocks[i].Sfx);
                 if (fixedSize)
-                    size = blocks[i].SizePx > 0 ? (float)Math.Clamp(blocks[i].SizePx, 4, 1000) : fits[i];   // 효과음은 자리에 맞춘 크기 그대로(공통 크기와 무관)
+                    size = blocks[i].SizePx > 0 ? (float)Math.Clamp(blocks[i].SizePx, 4, 1000) : fits[i];   // 효과음은 자리에 맞춘 크기 그대로
                 else if (fits[i] > 0)
                 {
-                    // 블록별 배율(이 풍선만 크게/작게)은 공통 크기에 곱한다. 크게 한 블록은 풍선에 맞춘 크기도 그만큼 넘게 둔다.
+                    // 블록별 배율은 공통 크기에 곱함 (크게 한 블록은 풍선 맞춤 크기도 그만큼 넘게 둠)
                     float scale = (float)Math.Clamp(blocks[i].StyleScale, 0.3, 3.0);
-                    // 바탕 크기 = 원문 글자 크기(있으면) 또는 쪽 공통 크기 — 어느 쪽이든 풍선에 맞춘 크기를 넘지 않는다(번역 글이 길면 전처럼 줄어든다).
-                    // 원문 크기를 따를 때, 전의 방식이 쓰던 가장 큰 크기(쪽 공통 크기의 상한 — 쪽 높이의 1.9%)까지는 전처럼 맞춘 크기 그대로 쓰고, 그보다 크게는 맞춘 크기의 BigFitShare까지만 간다:
-                    // 맞춘 크기는 풍선을 타원으로 보고 잰 값이라, 뾰족한 풍선의 짧고 큰 글은 그 한도에서 테두리에 닿았다(실제 06쪽 한 줄짜리 170px, 04쪽 67px — 전에는 공통 크기의 상한이 가려 주던 자리)
+                    // 바탕 크기 = 원문 글자 크기(있으면) 또는 쪽 공통 크기, 풍선 맞춤 크기 이하 (글이 길면 줄어듦)
+                    // 원문 크기를 따를 땐 쪽 공통 크기 상한까지는 맞춤 크기 그대로, 그 위는 맞춤 크기의 BigFitShare까지만
+                    // (맞춤 크기는 풍선을 타원으로 본 값이라 뾰족한 풍선의 큰 글이 테두리에 닿음)
                     float basis = wanted[i] > 0 ? wanted[i] * sizeScale : common;
                     float room = wanted[i] > 0 ? Math.Max(Math.Min(fits[i], img.Rows * CommonSizeOfPage * sizeScale), fits[i] * BigFitShare) : fits[i];
                     size = Math.Max(MinSize, Math.Min(room * Math.Max(1, scale), basis * scale));
                 }
                 result.Add(new BlockLayout(rects[i], size, wraps[i], round[i], fixedSize));
             }
-            // 진단: NEKO_LETTER_DBG=<파일>이면 블록마다 감지 자리 → 넓힌 자리, 풍선에 맞춘 크기 → 실제 크기를 적는다 (글 내용은 적지 않는다)
+            // NEKO_LETTER_DBG=<파일>이면 블록별 자리·크기를 파일에 적음 (글 내용은 안 적음)
             if (Environment.GetEnvironmentVariable("NEKO_LETTER_DBG") is { Length: > 0 } dbg)
                 File.AppendAllLines(dbg, Enumerable.Range(0, n).Select(i =>
                     $"[{i}] v={blocks[i].Vertical} manual={blocks[i].ManualRect} chars={blocks[i].Translation?.Length ?? 0} " +
@@ -501,9 +495,12 @@ public static class TextRenderer
         }
     }
 
-    /// <summary>겹친 풍선의 목을 지나는 벽 — 선 (Px, Py)에서 (Nx, Ny) 쪽은 이웃 풍선이라 풍선을 잴 때 넘어가지 않는다.</summary>
+    /// <summary>겹친 풍선의 목을 지나는 벽: 점 (Px, Py)를 지나는 선에서 법선 (Nx, Ny) 쪽은 이웃 풍선이라 못 넘음</summary>
     public readonly record struct NeckWall(float Px, float Py, float Nx, float Ny)
     {
+        /// <summary>(x, y)가 벽 너머(이웃 풍선 쪽)인지</summary>
+        /// <param name="walls">그 블록의 벽들 (없으면 null)</param>
+        /// <returns>어느 벽이든 넘었으면 true</returns>
         public static bool Blocks(IReadOnlyList<NeckWall>? walls, int x, int y)
         {
             if (walls == null) return false;
@@ -513,16 +510,18 @@ public static class TextRenderer
         }
     }
 
-    /// <summary>블록마다 이웃 풍선 쪽을 막는 벽을 구한다 — 이음선 없이 안이 이어진 겹친 풍선(BubbleSplitter.NeckLine)의 목.
-    /// 다른 블록 영역만 벽으로 삼으면 흰 구간이 목을 지나 이웃 풍선으로 새서, 블록은 풍선마다 따로인데 식자 자리가 목에 걸쳤다
-    /// (실측 2026-11-16: 번역본이 풍선마다 따로 식자한 겹친 풍선 159개 중 52개). 목이 없는 블록에는 벽이 없다 — 예전 그대로 잰다.
-    /// 손으로 잡은 블록·숨긴 블록·서로 먼 블록(틈이 두 블록의 가장 긴 변의 두 배보다 넓다)은 따지지 않는다.</summary>
+    /// <summary>블록마다 이웃 풍선 쪽을 막는 벽과 제 풍선 안쪽을 구함</summary>
+    /// <remarks>안이 이어진 겹친 풍선(BubbleSplitter.NeckLine)은 흰 구간이 목을 지나 이웃으로 새서 벽으로 막음.
+    /// 목이 없으면 벽 없음. 손으로 잡은·숨긴·효과음 블록, 서로 먼 블록(틈이 긴 변의 2배 초과)은 제외.</remarks>
+    /// <param name="rects">블록 자리들 (결과 그림 좌표)</param>
+    /// <param name="lobes">블록이 놓인 풍선 조각의 안쪽 (목이 여럿이면 겹치는 부분), 목이 없으면 null</param>
+    /// <returns>블록마다 벽들 (없으면 null)</returns>
     private static List<NeckWall>?[] NeckWalls(Mat img, IReadOnlyList<TextBlockInfo> blocks, IReadOnlyList<RectangleF> rects, out RectangleF?[] lobes)
     {
         var walls = new List<NeckWall>?[blocks.Count];
-        lobes = new RectangleF?[blocks.Count];   // 블록이 놓인 풍선(목으로 가른 조각)의 안쪽 — 목이 여럿이면(사슬의 가운데 풍선) 겹치는 부분
+        lobes = new RectangleF?[blocks.Count];
         var found = lobes;
-        void Lobe(int k, Rect r)
+        void Lobe(int k, Rect r)   // 블록 k의 풍선 조각에 r을 더함 (이미 있으면 교집합)
         {
             if (r.Width <= 0 || r.Height <= 0) return;
             var f = new RectangleF(r.X, r.Y, r.Width, r.Height);
@@ -532,9 +531,10 @@ public static class TextRenderer
         try
         {
             static DetectedBlock Box(RectangleF r) => new((int)r.Left, (int)r.Top, (int)Math.Ceiling(r.Right), (int)Math.Ceiling(r.Bottom), 1f, false);
-            bool Usable(int i) => !blocks[i].ManualRect && !blocks[i].Hidden && !blocks[i].Sfx && rects[i].Width >= 4 && rects[i].Height >= 4   // 효과음은 풍선이 아니다(검수 2026-11-26)
+            // 벽을 구할 수 있는 블록 (그림 안에 온전히 든 감지 블록)
+            bool Usable(int i) => !blocks[i].ManualRect && !blocks[i].Hidden && !blocks[i].Sfx && rects[i].Width >= 4 && rects[i].Height >= 4   // 효과음은 풍선이 아님
                 && rects[i].Left >= 0 && rects[i].Top >= 0 && rects[i].Right <= img.Cols && rects[i].Bottom <= img.Rows;
-            // 가까운 블록 짝을 먼저 모은다
+            // 가까운 블록 짝을 먼저 모음
             var pairs = new List<(int I, int J)>();
             for (int i = 0; i < blocks.Count; i++)
             {
@@ -552,8 +552,8 @@ public static class TextRenderer
             gray = new Mat();
             if (img.Channels() == 1) img.CopyTo(gray);
             else Cv2.CvtColor(img, gray, img.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
-            // 목 판정은 흰 영역이 창에 다 들 때까지 창을 넓혀 가며 연결 성분을 센다 — 쪽마다 식자 시간의 대부분이 이것이었다(실제 38쪽: 그리기 246ms 가운데 자리 정하기 220ms, 2026-11-28).
-            // 짝끼리는 서로 기대지 않고 그림만 읽는다: 나란히 재고, 벽·풍선 안쪽은 전과 같은 차례로 쌓는다(결과는 같다 — 번역 단계의 BubbleSplitter.MergeSiblings와 같은 꼴)
+            // 목 판정이 식자 시간의 대부분이라 짝을 나란히 잼 (짝끼리 기대지 않고 그림만 읽음)
+            // 벽·풍선 안쪽은 아래에서 전과 같은 차례로 쌓아 결과는 같음
             var source = gray;
             var necks = pairs.AsParallel().AsOrdered().Select(p => BubbleSplitter.NeckLobes(source, Box(rects[p.I]), Box(rects[p.J]))).ToArray();
             for (int k = 0; k < pairs.Count; k++)
@@ -563,7 +563,7 @@ public static class TextRenderer
                 var b = rects[j];
                 Lobe(i, neck.LobeA);
                 Lobe(j, neck.LobeB);
-                // 목의 법선 — 블록 j 쪽을 향하게
+                // 목의 법선 (블록 j 쪽을 향하게)
                 float dx = neck.Q.X - neck.P.X, dy = neck.Q.Y - neck.P.Y, len = MathF.Sqrt(dx * dx + dy * dy);
                 if (len < 1) continue;
                 float nx = -dy / len, ny = dx / len;
@@ -575,19 +575,22 @@ public static class TextRenderer
         }
         catch
         {
-            // 벽은 보너스 — 실패하면 예전처럼 잰다
+            // 벽은 덤이라 실패하면 전처럼 잼
         }
         finally { gray?.Dispose(); }
         return walls;
     }
 
-    /// <summary>블록이 들어 있는 말풍선의 흰 안쪽을 잰다: 블록 높이의 25·50·75% 세 줄에서 좌우로, 블록 폭의 25·50·75% 세 줄에서 위아래로
-    /// 밝은 픽셀(풍선 바탕색 기준)이 이어지는 구간을 재고 각각 **가장 좁은 값**을 쓴다(꼬리로 한 줄만 새는 것 방지). 다른 블록 영역은 벽이다.
-    /// 어느 쪽이든 측정 한도(가로 한쪽 2.5배, 세로 한쪽 1.8배)까지 흰 바탕이 이어지면 풍선이 아니라고 보고 null.</summary>
+    /// <summary>블록이 든 말풍선의 흰 안쪽을 잼 (세 줄씩 재서 가장 좁은 값을 씀, 꼬리로 새는 것 방지)</summary>
+    /// <remarks>다른 블록 영역은 벽. 측정 한도(가로 한쪽 2.5배, 세로 한쪽 1.8배)까지 이어지면 풍선이 아니라고 보고 null.</remarks>
+    /// <param name="r">블록 자리</param>
+    /// <param name="avoid">다른 블록 자리들 (벽)</param>
+    /// <param name="walls">겹친 풍선의 목 벽들</param>
+    /// <returns>풍선 안쪽 사각형, 풍선이 아니면 null</returns>
     private static RectangleF? MeasureBubble(Mat img, RectangleF r, IReadOnlyList<RectangleF> avoid, IReadOnlyList<NeckWall>? walls = null)
     {
-        // 블록 안(글자를 지운 자리)과 그 둘레 조금은 밝기를 따지지 않는다. 글자 지움(LaMa)이 메운 자리는 순백이 아니라 옅은 회색(실측 213~223)이라,
-        // 거기서부터 밝기를 재면 가운데에서 바로 막혀 풍선을 하나도 못 쟀다(실측: 한 쪽의 블록 11개 전부 실패).
+        // 블록 안과 둘레 조금은 밝기를 안 따짐
+        // (글자 지운 자리는 순백이 아니라 옅은 회색이라 거기서 재면 바로 막힘)
         float rim = Math.Max(8, Math.Min(r.Width, r.Height) * 0.08f);
         var own = RectangleF.Inflate(r, rim, rim);
         int Gray(int x, int y)
@@ -596,9 +599,8 @@ public static class TextRenderer
             return (p.Item0 + p.Item1 + p.Item2) / 3;
         }
 
-        // 풍선 바탕의 밝기는 원고마다 다르다 — 스캔본은 종이색이 215쯤인 것도 있어서 고정 기준(225)으로는 풍선 안이 전부 '어둡다'고 나왔다.
-        // 블록 둘레 한 바퀴의 밝기 중앙값을 그 풍선의 바탕색으로 보고 거기서 조금 어두운 데까지를 풍선 안으로 친다.
-        // 둘레가 어두우면(185 미만) 흰 풍선이 아니라 그림·망점 위의 글이다.
+        // 풍선 바탕 밝기는 원고마다 다름 (스캔본은 종이색이 어두워 고정 기준 225는 안 맞음)
+        // 블록 둘레 밝기의 중앙값을 바탕색으로 보고, 거기서 조금 어두운 데까지를 풍선 안으로 침
         var ring = new List<int>();
         int ox1 = Math.Clamp((int)own.Left, 0, img.Cols - 1), ox2 = Math.Clamp((int)own.Right, 0, img.Cols - 1);
         int oy1 = Math.Clamp((int)own.Top, 0, img.Rows - 1), oy2 = Math.Clamp((int)own.Bottom, 0, img.Rows - 1);
@@ -606,7 +608,7 @@ public static class TextRenderer
         for (int y = oy1; y <= oy2; y += 2) { ring.Add(Gray(ox1, y)); ring.Add(Gray(ox2, y)); }
         ring.Sort();
         int tone = ring[ring.Count / 2];
-        if (tone < 185) return null;
+        if (tone < 185) return null;   // 둘레가 어두우면 흰 풍선이 아니라 그림·망점 위의 글
         int threshold = Math.Min(225, tone - 18);
 
         bool Bright(int x, int y) => own.Contains(x, y) || Gray(x, y) >= threshold;
@@ -635,38 +637,43 @@ public static class TextRenderer
             while (yb + 1 < img.Rows && Bright(x, yb + 1) && !Blocked(x, yb + 1)) { yb++; if (yb - cy >= capY) return null; }
             top = Math.Max(top, yt); bottom = Math.Min(bottom, yb);
         }
-        // 흰 구간이 블록 둘레(밝기를 따지지 않은 곳)를 넘어서지 못했으면 흰 풍선 안이 아니다 — 그림·망점 위에 놓인 글이다.
+        // 흰 구간이 블록 둘레를 못 넘으면 풍선이 아님 (그림·망점 위의 글)
         if (right - left <= own.Width + 6 && bottom - top <= own.Height + 6) return null;
         return RectangleF.FromLTRB(left, top, right, bottom);
     }
 
-    /// <summary>넓힌 사각형을 원래 크기의 limit배까지만 받아들인다 (넓힌 쪽의 중심은 유지).</summary>
+    /// <summary>넓힌 사각형을 원래 크기의 limit배까지만 받아들임 (넓힌 쪽의 중심은 유지)</summary>
+    /// <param name="limit">원래 크기에 대한 한도 배율</param>
+    /// <returns>한도 안으로 줄인 사각형 (원래 사각형은 반드시 안에 듦)</returns>
     private static RectangleF LimitGrowth(RectangleF original, RectangleF grown, float limit)
     {
         float w = Math.Min(grown.Width, original.Width * limit), h = Math.Min(grown.Height, original.Height * limit);
         float cx = grown.X + grown.Width / 2, cy = grown.Y + grown.Height / 2;
-        // 원래 블록은 반드시 안에 들어가게 한다. 다만 넓히지 못해 w가 원래 폭 그대로면 소수 좌표(채색으로 결과 크기가 바뀐 쪽)에서는 반올림으로
-        // original.Right - w가 original.X보다 아주 조금 커질 수 있다 — 그대로 Math.Clamp에 주면 최솟값 > 최댓값으로 던져 쪽 전체 식자가 멈췄다.
-        // 그때는 원래 자리(original.X)에서 시작한다. 높이도 같다.
+        // 원래 블록은 반드시 안에 들게 함. 반올림으로 최솟값 > 최댓값이면 Math.Clamp가 던지므로
+        // 그때는 원래 자리(original.X)에서 시작 (높이도 같음)
         float x = Math.Clamp(cx - w / 2, Math.Min(original.Right - w, original.X), original.X),
               y = Math.Clamp(cy - h / 2, Math.Min(original.Bottom - h, original.Y), original.Y);
         return new RectangleF(x, y, w, h);
     }
 
-    /// <summary>풍선을 못 잰 세로쓰기 **한 기둥** 블록(톤으로 채운 풍선·그림 위의 글)의 자리를 양쪽으로 글자 반 자씩 넓힌다.
-    /// 감지 블록은 글 기둥만 잡아서 한 기둥이면 글자 한 자 폭이다 — 가로로 쓰는 번역문이 한 자씩 꺾였다
-    /// (실측 2026-11-16: 39×166 블록에 "... / 그 / 래"). 풍선은 기둥보다 양쪽으로 반 자씩은 넓다(그 풍선의 안쪽 폭은 기둥의 두 배 남짓).
-    /// 글자 크기는 블록 넓이를 원문 글자 수로 나눠 어림한다(기둥이 여럿이면 블록 폭보다 작다). 가운데는 그대로 두고,
-    /// 옆 블록(4px 띄움)이나 그림 끝에 막힌 쪽은 거기까지만 넓힌다. 흰 바탕을 재서 이미 넓어진 자리(반 자 넘게)는 잰 그대로 둔다 — 흰 곳의 끝이 풍선의 끝이다.</summary>
+    /// <summary>풍선을 못 잰 세로쓰기 한 기둥 블록의 자리를 양쪽으로 글자 반 자씩 넓힘</summary>
+    /// <remarks>감지 블록은 글 기둥만 잡아 한 자 폭이라 가로 번역문이 한 자씩 꺾임. 옆 블록(4px 띄움)·그림 끝까지만 넓히고,
+    /// 이미 반 자 넘게 넓어진 자리는 잰 그대로 둠.</remarks>
+    /// <param name="block">원래 블록 자리</param>
+    /// <param name="grown">흰 바탕을 재서 넓힌 자리</param>
+    /// <param name="all">모든 블록 자리</param>
+    /// <param name="self">이 블록의 번호 (all 안)</param>
+    /// <returns>넓힌 자리 (대상이 아니면 grown 그대로)</returns>
     private static RectangleF WidenColumn(RectangleF block, RectangleF grown, TextBlockInfo b, IReadOnlyList<RectangleF> all, int self, Mat img)
     {
         var r = block;
-        if (r.Height <= r.Width) return grown;
+        if (r.Height <= r.Width) return grown;   // 세로로 긴 기둥만 대상
+        // 글자 크기는 블록 넓이 ÷ 원문 글자 수로 어림 (기둥이 여럿이면 블록 폭보다 작음)
         int letters = b.SourceText?.Count(c => !char.IsWhiteSpace(c)) ?? 0;
         float glyph = letters > 0 ? Math.Min(r.Width, MathF.Sqrt(r.Width * r.Height / letters)) : r.Width;
-        if (grown.Width >= r.Width + glyph / 2) return grown;
-        // 한 기둥짜리(폭이 글자 1.6자 이하)만 넓힌다 — 기둥이 둘 이상이면 번역문의 어절(두세 자)이 들어갈 폭이 이미 있고,
-        // 못 잰 까닭이 톤이 아니라 블록이 풍선 밖 효과음까지 품어서인 흰 풍선에서는 넓힌 만큼 글이 테두리 밖으로 나갔다(실측: 122×323 블록)
+        if (grown.Width >= r.Width + glyph / 2) return grown;   // 이미 반 자 넘게 넓었으면 그대로 (흰 곳의 끝이 풍선의 끝)
+        // 한 기둥(폭이 글자 1.6자 이하)만 넓힘
+        // (둘 이상이면 어절 폭이 이미 있고, 넓히면 글이 테두리 밖으로 나감)
         if (r.Width > 1.6f * glyph) return grown;
         float left = Math.Max(0, r.Left - glyph / 2), right = Math.Min(img.Cols, r.Right + glyph / 2);
         for (int j = 0; j < all.Count; j++)
@@ -680,11 +687,13 @@ public static class TextRenderer
         return RectangleF.FromLTRB(Math.Min(left, grown.Left), grown.Top, Math.Max(right, grown.Right), grown.Bottom);
     }
 
-    /// <summary>블록이 이미지 밖으로 반 픽셀 넘게 나갔는지.</summary>
+    /// <summary>블록이 그림 밖으로 반 픽셀 넘게 나갔으면 true</summary>
     private static bool Overhangs(RectangleF r, Mat img) =>
         r.Left < -0.5f || r.Top < -0.5f || r.Right > img.Cols + 0.5f || r.Bottom > img.Rows + 0.5f;
 
-    /// <summary>어절을 꺾지 않고 풍선 안에 들어가는 가장 큰 글자 크기. 어떤 크기로도 안 들어가면 최소 크기.</summary>
+    /// <summary>자리에 들어가는 가장 큰 글자 크기를 찾음 (어절째 우선, 너무 작아지면 글자 단위 꺾기를 허용)</summary>
+    /// <param name="box">자리와 줄 폭 한도 (box.Size가 시작 크기)</param>
+    /// <returns>글자 크기(px), 어떤 크기로도 안 들어가면 최소 크기</returns>
     private static float LargestFit(Graphics g, TextBlockInfo b, BlockLayout box, AppSettings s)
     {
         b = SfxStyle(NormalizeNewlines(b));
@@ -693,7 +702,7 @@ public static class TextRenderer
         float spacing = LineSpacing(b, s);
         if (b.ManualLines)
         {
-            // 줄을 직접 나눈 블록: 그 줄들이 자리에 들어가는 가장 큰 크기
+            // 줄 직접 나눈 블록: 그 줄들이 들어가는 가장 큰 크기
             var typed = TypedLines(b.Translation);
             for (float size = box.Size; size >= MinSize; size *= 0.95f)
                 if (TypedLinesFit(g, typed, family, style, size, box, spacing, words.SpaceAt(size))) return size;
@@ -704,19 +713,18 @@ public static class TextRenderer
             if (words.Arrange(size, box, spacing) != null) { whole = size; break; }
         if (whole >= box.Size * WholeIsEnough) return whole;
 
-        // 어절째로는 아주 작아야만 들어간다 — 띄어쓰기 없이 긴 글이 한 줄에 다 들어갈 때까지 줄어든 것이다.
-        // 글자 단위로 꺾으면 훨씬 크게 들어가므로 그 크기를 쓴다. (작은 값을 그대로 돌려주면 쪽 공통 크기까지 끌려 내려가
-        // 쪽 전체가 깨알 글씨가 된다 — 띄어쓰기 없는 18자·26자 블록 둘이 쪽을 10px로 만든 것을 실제로 봤다.)
+        // 어절째로는 아주 작아야 들어가면(띄어쓰기 없는 긴 글) 글자 단위로 꺾은 더 큰 크기를 씀
+        // 작은 값을 그대로 쓰면 쪽 공통 크기까지 끌려 내려가 쪽 전체가 깨알 글씨가 됨
         for (float size = box.Size; size > Math.Max(MinSize, whole); size *= 0.92f)
             if (BrokenLines(g, b.Translation, family, style, size, box, spacing) != null) return size;
         return Math.Max(MinSize, whole);
     }
 
-    /// <summary>WPF 텍스트박스의 줄바꿈(\r\n)을 \n으로 — \r이 글자로 남으면 □로 그려진다.</summary>
+    /// <summary>WPF 텍스트박스의 줄바꿈(\r\n)을 \n으로 바꿈 (\r이 글자로 남으면 □로 그려짐)</summary>
     private static TextBlockInfo NormalizeNewlines(TextBlockInfo b) =>
         b.Translation.Contains('\r') ? b with { Translation = b.Translation.Replace("\r\n", "\n").Replace('\r', '\n') } : b;
 
-    /// <summary>줄을 직접 나눈 블록(ManualLines)의 줄들 — 적은 그대로(줄 끝 공백과 맨 끝의 빈 줄만 버린다. 줄 앞 공백은 들여쓰기로 그려진다).</summary>
+    /// <summary>직접 나눈 줄들(ManualLines)을 적은 그대로 나눔 (줄 끝 공백·맨 끝 빈 줄만 버림, 줄 앞 공백은 들여쓰기)</summary>
     private static string[] TypedLines(string text)
     {
         var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n').Select(l => l.TrimEnd()).ToList();
@@ -724,7 +732,9 @@ public static class TextRenderer
         return [.. lines];
     }
 
-    /// <summary>적은 줄들이 이 크기로 자리에 들어가는가 — 폭·높이의 여유는 글자 단위 꺾기(BrokenLines)와 같다. 줄 폭은 그릴 때(DrawLines)와 같은 식으로 잰다.</summary>
+    /// <summary>적은 줄들이 이 크기로 자리에 들어가는지 (여유는 BrokenLines와 같고 줄 폭은 DrawLines와 같은 식)</summary>
+    /// <param name="wordGap">어절 사이 간격(px)</param>
+    /// <returns>들어가면 true</returns>
     private static bool TypedLinesFit(Graphics g, string[] lines, FontFamily family, FontStyle style, float size, BlockLayout box, float spacing, float wordGap)
     {
         var rect = box.Rect;
@@ -741,58 +751,57 @@ public static class TextRenderer
         return totalH <= rect.Height * 1.08f + 2 && maxW <= wrapWidth * 1.05f + 2;
     }
 
-    /// <summary>어절째로 들어가는 크기가 상한의 이 비율 이상이면 충분하다고 보고 글자 단위 꺾기를 시험하지 않는다.</summary>
+    /// <summary>어절째로 들어가는 크기가 상한의 이 비율 이상이면 글자 단위 꺾기를 안 해 봄</summary>
     private const float WholeIsEnough = 0.35f;
-    /// <summary>그릴 때: 정해진 크기에서 이 비율까지는 줄여서라도 어절을 통째로 두고, 그래도 안 되면 글자 단위로 꺾는다.</summary>
+    /// <summary>그릴 때 어절을 통째로 두려고 줄이는 한도 (정한 크기의 이 비율까지, 넘으면 글자 단위로 꺾음)</summary>
     private const float ShrinkBeforeBreak = 0.75f;
 
-    /// <summary>긴 어절을 글자 단위로 꺾는 것을 허용한 줄 나눔. 이 크기로 자리에 들어가면 줄들을, 아니면 null.</summary>
+    /// <summary>긴 어절을 글자 단위로 꺾어도 되는 줄 나눔을 찾음</summary>
+    /// <param name="box">자리와 줄 폭 한도</param>
+    /// <param name="spacing">줄 간격 배율</param>
+    /// <returns>이 크기로 자리에 들어가는 줄들, 안 들어가면 null</returns>
     private static string[]? BrokenLines(Graphics g, string text, FontFamily family, FontStyle style, float size, BlockLayout box, float spacing)
     {
         var rect = box.Rect;
         float wrapWidth = Math.Min(rect.Width * WordOverflowAllow, Math.Max(rect.Width, box.MaxWrap));
         using var font = new Font(family, size, style, GraphicsUnit.Pixel);
         var lines = WrapByWords(g, text, font, wrapWidth, out _, out float pieceLetters).Split('\n');
-        // 어절을 두 자 안팎으로 잘게 꺾어야 들어가는 크기는 버린다 — 더 작은 크기에서 조각을 길게 쓴다(실측 2026-11-16: 폭 94px 자리에서 33px로 "드르 / 륵드 / 르륵")
+        // 어절을 두 자 안팎으로 잘게 꺾어야 들어가는 크기는 버림 (더 작은 크기에서 조각을 길게 씀)
         if (pieceLetters < MinPieceLetters) return null;
         float totalH = font.GetHeight(g) + (lines.Length - 1) * size * LineAdvanceEm * spacing;
         float maxW = lines.Max(l => l.Length == 0 ? 0 : g.MeasureString(l, font, PointF.Empty, Typographic).Width);
-        // 한 줄에 한두 자씩 쌓이는 크기는 여기서도 버린다 (Arrange와 같은 규칙) — 더 작은 크기에서 줄을 넓게 쓴다
+        // 한 줄에 한두 자씩 쌓이는 크기는 버림 (Arrange와 같은 규칙)
         if (text.Count(c => !char.IsWhiteSpace(c)) > 6 && lines.Length > 2 && maxW < size * WordMetrics.NarrowestLine) return null;
-        return totalH <= rect.Height * 1.08f + 2 && maxW <= wrapWidth * 1.05f + 2 ? lines : null;
+        return totalH <= rect.Height * 1.08f + 2 && maxW <= wrapWidth * 1.05f + 2 ? lines : null;   // 높이 8%·폭 5% 여유
     }
 
-    // ───────── 원문의 굵기·글꼴 따라가기 (4단계, 2026-11-27 — 사용자 "번역 역식은 carrot와 유사하게": 원문 굵기 + 글꼴 분위기. 규칙 A9) ─────────
-    //
-    // 번역할 때 블록마다 잰 값(SourceGlyph → TextBlockInfo.SrcThick·SrcContrast)으로 **식자할 때** 정한다. 문턱은 실제 다섯 쪽과, 같은 식으로 잰 PC 글꼴의 값이다:
-    //   굵은 획의 굵기 ÷ 글자 크기: 가는 둥근 고딕 0.082~0.104(7블록) · 보통 본문(앤티크) 0.126~0.152(7) · 굵은 고딕 0.139~0.159(6) · 아주 굵은 글 0.22(2)
-    //     맑은 고딕: 보통 0.08~0.095 · 굵게 0.125~0.155 → 가는 글꼴만 보통 굵기, 나머지는 굵게가 가장 가깝다(크롭으로도 그렇게 보였다 — 보통 본문을 보통 굵기로 그리면 원문보다 가늘다)
-    //   획 대비: 명조 셋 2.04·2.20·3.83, 나머지 ≤ 1.44 — 명조 표본이 셋뿐이라 문턱 1.75는 잠정값이다(다른 책에서 다시 잰다)
-    // 같은 책의 서른 쪽을 더 쟀다(242블록 가운데 잰 것 199): 굵은 획의 분포가 두 봉우리다(0.09~0.10 / 0.135~0.15, 골 0.107~0.112에 3블록) — 다만 0.107~0.118에는 가는 글과 보통 글이 섞여 있다(13블록, 쪽의 다수로 정한다).
-    //   명조: 대비 1.75 이상인 11블록이 전부 명조였고 1.6~1.75의 둘은 아니었다(손글씨·흰 글). 한두 글자뿐인 명조(대비 1.07~1.53)는 놓친다.
-    // 전부 한 책(서른다섯 쪽)의 값이다 — 다른 책·다른 해상도에서 다시 재야 한다(하네스 translate의 glyph 기록, lettercmp).
+    // ───────── 원문의 굵기·글꼴 따라가기 ─────────
+    // 번역 때 블록마다 잰 획 굵기·대비(SrcThick·SrcContrast)로 식자할 때 정함
+    // 문턱은 한 책에서 잰 잠정값이라 다른 책·해상도에선 다시 재야 함 (하네스 translate의 glyph 기록, lettercmp)
 
-    /// <summary>글자 크기(원본 px)가 이보다 작으면 획 굵기·대비를 믿지 않는다 — 획이 2~3px뿐이라 실제보다 굵게 재진다(실제 04쪽: 20px 글 0.12, 24px 글 0.10).</summary>
+    /// <summary>글자 크기(원본 px)가 이보다 작으면 획 굵기·대비를 안 믿음 (획이 2~3px뿐이라 굵게 재짐)</summary>
     internal const double StrokeMinEm = 28;
-    /// <summary>굵은 획의 굵기 ÷ 글자 크기가 이 이하면 보통 굵기, <see cref="BoldMin"/> 이상이면 굵게. 그 사이는 뚜렷하지 않다 — 쪽의 다수를 따른다
-    /// (같은 글꼴의 풍선들이 문턱 앞뒤로 갈려 굵게·보통이 섞이지 않게).</summary>
+    /// <summary>굵은 획 ÷ 글자 크기가 이 이하면 보통, <see cref="BoldMin"/> 이상이면 굵게 (사이는 쪽의 다수를 따름)</summary>
     internal const double RegularMax = 0.107, BoldMin = 0.118;
-    /// <summary>세로 획 ÷ 가로 획의 굵기가 이 이상이면 명조.</summary>
+    /// <summary>세로 획 ÷ 가로 획이 이 이상이면 명조 (표본이 적은 잠정값)</summary>
     internal const double SerifMin = 1.75;
 
-    /// <summary>원문의 굵기·글꼴을 따라가는 판정을 블록의 속성(<see cref="TextBlockInfo.BoldOverride"/>·FontFamily)으로 풀어 넣은 목록 — 식자의 모든 들머리가 먼저 거친다.
-    /// 결과 창도 풍선이 어떤 굵기·글꼴로 그려지는지 볼 때 쓴다. 바뀌는 블록이 없으면 받은 목록 그대로 돌려준다.
-    ///  · 굵기(<see cref="AppSettings.LetterAutoWeight"/>, 블록에 굵기를 안 적었을 때): 원문의 굵은 획이 뚜렷이 가늘면 보통, 뚜렷이 굵으면 굵게. 뚜렷하지 않거나 못 잰 블록은 그 쪽의 뚜렷한 블록들의 다수,
-    ///    다수가 없으면(없다·동수) 그대로 둔다(쪽 설정 <see cref="AppSettings.LetterBold"/>). 다수는 잰 값으로만 센다(사용자가 굵기를 고쳐도, 숨겨도, 효과음으로 바꿔도 안 바뀐다).
-    ///  · 글꼴(<see cref="AppSettings.LetterAutoFamily"/>, 블록에 글꼴을 안 적었을 때): 명조로 읽힌 블록은 <see cref="AppSettings.LetterSerifFamily"/> — 그 글꼴이 PC에 있을 때만.
-    /// 효과음은 건드리지 않는다(제 규칙 — SfxStyle). 잰 값이 없는 쪽(옛 식자 정보)은 아무것도 바뀌지 않는다.</summary>
+    /// <summary>원문의 굵기·글꼴 판정을 블록 속성(BoldOverride·FontFamily)으로 풀어 넣은 목록을 만듦 (식자 진입점마다 먼저 거침)</summary>
+    /// <remarks>
+    /// 굵기(LetterAutoWeight): 원문 획이 뚜렷이 가늘면 보통, 굵으면 굵게, 불분명하면 쪽의 다수 (없으면 그대로).
+    /// 글꼴(LetterAutoFamily): 명조로 읽힌 블록은 LetterSerifFamily (그 글꼴이 PC에 있을 때만).
+    /// 블록에 적은 값·효과음·잰 값 없는 옛 식자 정보는 안 바뀜.
+    /// </remarks>
+    /// <param name="blocks">식자할 블록들</param>
+    /// <param name="s">식자 설정</param>
+    /// <returns>판정을 반영한 블록들 (바뀐 게 없으면 받은 목록 그대로)</returns>
     public static IReadOnlyList<TextBlockInfo> WithSourceStyle(IReadOnlyList<TextBlockInfo> blocks, AppSettings s)
     {
         if (!s.LetterAutoWeight && !s.LetterAutoFamily) return blocks;
-        // 다수는 잰 값이 있는 블록 전부로 센다 — 결과 창에서 효과음으로 바꾼 대사(잰 값이 남아 있다)도 그대로 든다(풍선 하나를 바꿨다고 다른 풍선의 굵기가 안 바뀌게).
-        // 번역 때부터 효과음인 블록은 재지 않아 끼지 않는다
+        // 뚜렷한 굵기: 굵게 true, 보통 false, 불분명하거나 못 잼 null
         static bool? ClearWeight(TextBlockInfo b) =>
             b.SrcThick <= 0 || b.SrcEm < StrokeMinEm ? null : b.SrcThick <= RegularMax ? false : b.SrcThick >= BoldMin ? true : null;
+        // 쪽의 다수 굵기: 잰 값이 있는 블록 전부로 셈 (풍선 하나를 숨기거나 바꿔도 다른 풍선은 그대로)
         bool? majority = null;
         if (s.LetterAutoWeight)
         {
@@ -806,8 +815,10 @@ public static class TextRenderer
             var b = blocks[i];
             if (b.Sfx) continue;
             var next = b;
+            // 굵기를 안 적은 블록만
             if (s.LetterAutoWeight && b.BoldOverride is not (0 or 1) && (ClearWeight(b) ?? majority) is { } bold)
                 next = next with { BoldOverride = bold ? 1 : 0 };
+            // 글꼴을 안 적은 블록 중 명조로 읽힌 것만
             if (serif && string.IsNullOrWhiteSpace(b.FontFamily) && b.SrcContrast >= SerifMin && b.SrcEm >= StrokeMinEm)
                 next = next with { FontFamily = s.LetterSerifFamily };
             if (ReferenceEquals(next, b)) continue;
@@ -817,22 +828,27 @@ public static class TextRenderer
         return result ?? blocks;
     }
 
-    /// <summary>블록에서 그릴 것 — 외곽선과 글자를 한 번에 | 외곽선만 | 글자만.</summary>
+    /// <summary>그릴 것: 외곽선+글자 | 외곽선만 | 글자만</summary>
     private enum DrawPart { Both, Outline, Ink }
 
+    /// <summary>글꼴 이름 → PC에 있는지 (한 번 알아본 결과를 기억)</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> KnownFamilies = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>그 이름의 글꼴이 이 PC에 있는가(한 번 알아보면 기억한다) — 없는 글꼴을 블록에 적으면 식자가 맑은 고딕으로 떨어져 쪽 글꼴과도 달라진다.</summary>
+    /// <summary>그 이름의 글꼴이 이 PC에 있는지 (한 번 알아본 건 기억함)</summary>
+    /// <remarks>없는 글꼴을 블록에 적으면 맑은 고딕으로 떨어져 쪽 글꼴과 달라지므로 먼저 확인함.</remarks>
+    /// <returns>있으면 true</returns>
     internal static bool FamilyExists(string? name) =>
         !string.IsNullOrWhiteSpace(name) && KnownFamilies.GetOrAdd(name.Trim(), n => TryFamily(n) != null);
 
+    /// <summary>블록·쪽 설정으로 글꼴과 스타일(굵게·기울임)을 정함</summary>
+    /// <returns>글꼴과 스타일 (그 글꼴에 없는 스타일이면 가능한 것으로 보정)</returns>
     private static (FontFamily Family, FontStyle Style) ResolveStyle(TextBlockInfo b, AppSettings s)
     {
-        // 블록별 스타일: 굵기(페이지 설정/보통/굵게) + 기울임 (페이지 기본에 블록이 더한다)
+        // 굵기는 블록 지정 > 쪽 설정, 기울임은 블록·쪽 중 하나라도 켜면 적용
         var style = b.BoldOverride switch { 0 => FontStyle.Regular, 1 => FontStyle.Bold, _ => s.LetterBold ? FontStyle.Bold : FontStyle.Regular };
         if (b.Italic || s.LetterItalic) style |= FontStyle.Italic;
         var family = ResolveFamily(string.IsNullOrWhiteSpace(b.FontFamily) ? s.LetterFontFamily : b.FontFamily);
-        // 일부 글꼴은 일부 스타일만 있다 — 없는 스타일로 Font를 만들면 던지므로 가능한 것으로 보정
+        // 일부 글꼴은 일부 스타일만 있음 (없는 스타일로 Font를 만들면 던지므로 보정)
         if (!family.IsStyleAvailable(style))
         {
             foreach (var cand in new[] { style & ~FontStyle.Italic, FontStyle.Regular, FontStyle.Bold })
@@ -841,12 +857,13 @@ public static class TextRenderer
         return (family, style);
     }
 
-    /// <summary>효과음 블록(TextBlockInfo.Sfx, 2026-11-26 시험 기능)의 그리기 꼴: 기본 굵게(블록에 보통/굵게를 적었으면 그대로), 세로(높이 > 폭×1.5)면 글자를 한 줄에 하나씩 쌓는다(빈칸은 뺀다 — ManualLines).
-    /// 줄을 직접 나눈 세로 효과음은 그 줄 그대로. 효과음이 아니면 그대로 돌려준다. PlanCore(크기 재기)와 DrawBlock(그리기)이 같은 변환을 쓴다(두 번 거쳐도 같다).</summary>
+    /// <summary>효과음 블록(Sfx)의 그리기 꼴로 바꿈: 기본 굵게, 세로면 글자를 한 줄에 하나씩 쌓음 (빈칸은 뺌)</summary>
+    /// <remarks>직접 나눈 줄이 있으면 그 줄 그대로. PlanCore(크기 재기)와 DrawBlock(그리기)이 같이 써서 두 번 거쳐도 같음.</remarks>
+    /// <returns>바꾼 블록 (효과음이 아니면 그대로)</returns>
     internal static TextBlockInfo SfxStyle(TextBlockInfo b)
     {
         if (!b.Sfx) return b;
-        int bold = b.BoldOverride < 0 ? 1 : b.BoldOverride;
+        int bold = b.BoldOverride < 0 ? 1 : b.BoldOverride;   // 굵기를 안 적었으면 굵게
         if (b.Vertical && !b.ManualLines)
         {
             var chars = b.Translation.Where(c => !char.IsWhiteSpace(c)).Select(c => c.ToString());
@@ -855,11 +872,12 @@ public static class TextRenderer
         return bold == b.BoldOverride ? b : b with { BoldOverride = bold };
     }
 
-    /// <summary>효과음의 글자 크기 상한 — 풍선이 없으니 블록 자리에 맞춘다: 가로는 자리 높이의 85%와 글자당 폭, 세로는 자리 폭의 90%와 글자당 높이 가운데 작은 쪽.
-    /// 여기서 시작해 LargestFit이 자리에 들어가는 가장 큰 크기를 고른다.</summary>
+    /// <summary>효과음 글자 크기의 상한 (풍선이 없어 블록 자리에 맞춤, 여기서부터 LargestFit이 줄여 감)</summary>
+    /// <remarks>가로는 자리 높이의 85%와 글자당 폭, 세로는 자리 폭의 90%와 글자당 높이 중 작은 쪽.</remarks>
+    /// <returns>상한 크기(px)</returns>
     private static float SfxCap(RectangleF rect, TextBlockInfo b)
     {
-        // 줄을 직접 나눈 효과음은 그 줄 수·가장 긴 줄로 잰다(글자 수로 재면 "두근\n두근"의 상한이 반으로 — 검수 2026-11-26)
+        // 직접 나눈 줄은 줄 수·가장 긴 줄로 잼 (글자 수로 재면 "두근\n두근"의 상한이 반으로 줆)
         var lines = b.ManualLines ? b.Translation.Split('\n').Select(l => l.Count(c => !char.IsWhiteSpace(c))).ToList() : null;
         int chars = Math.Max(1, b.Translation.Count(c => !char.IsWhiteSpace(c)));
         float cap;
@@ -877,20 +895,20 @@ public static class TextRenderer
         return Math.Clamp(cap, MinSize, 1000);
     }
 
-    /// <summary>줄 간격 배율: 블록별 지정이 없으면(0) 페이지 기본 설정.</summary>
+    /// <summary>줄 간격 배율 (블록에 안 적었으면(0) 쪽 설정을 따름)</summary>
     private static float LineSpacing(TextBlockInfo b, AppSettings s) =>
         (float)Math.Clamp(b.LineSpacing > 0 ? b.LineSpacing : s.LetterLineSpacing, 0.6, 3.0);
 
-    /// <summary>글꼴에 맞춘 여백 없는 측정·그리기 형식 (기본 형식은 글자 양옆에 여백을 붙여 폭이 부풀려진다).</summary>
+    /// <summary>여백 없는 글 측정·그리기 형식 (기본 형식은 글자 양옆 여백 때문에 폭이 부풀려짐)</summary>
     private static readonly StringFormat Typographic = new(StringFormat.GenericTypographic)
     {
         FormatFlags = StringFormat.GenericTypographic.FormatFlags | StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap,
     };
 
-    /// <summary>한 블록의 글을 어절 단위로 재 둔 것. 폭은 글자 크기에 비례하므로 한 번만 재고(기준 크기) 크기마다 곱해 쓴다 —
-    /// 크기·줄 폭을 여러 가지로 시험해도 측정은 어절 수만큼만 한다.</summary>
+    /// <summary>한 블록의 글을 어절 단위로 재 둔 것 (기준 크기로 한 번만 재고 크기마다 곱해 씀)</summary>
     private sealed class WordMetrics
     {
+        /// <summary>측정에 쓴 기준 글자 크기(px)</summary>
         private const float Reference = 100;
         private readonly string[][] _words;     // 줄바꿈으로 나뉜 문단마다의 어절
         private readonly float[][] _unit;       // 어절 폭 (글자 크기 1px 기준)
@@ -902,19 +920,23 @@ public static class TextRenderer
         {
             using var font = new Font(family, Reference, style, GraphicsUnit.Pixel);
             float W(string t) => g.MeasureString(t, font, PointF.Empty, Typographic).Width / Reference;
-            _words = text.Split('\n').Select(p => p.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToArray();   // 사용자가 넣은 줄바꿈은 존중
+            _words = text.Split('\n').Select(p => p.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToArray();   // 직접 넣은 줄바꿈은 존중
             _unit = _words.Select(p => p.Select(W).ToArray()).ToArray();
             _space = W(" ") * (float)Math.Clamp(s.LetterWordSpacing, 0.3, 2.0);
             _lineHeight = font.GetHeight(g) / Reference;
             _letters = _words.Sum(p => p.Sum(w => w.Length));
         }
 
+        /// <summary>그 크기에서 어절 사이 간격(px)</summary>
         public float SpaceAt(float size) => _space * size;
 
+        /// <summary>그 크기에서 한 줄 높이(px)</summary>
         public float LineHeightAt(float size) => _lineHeight * size;
 
-        /// <summary>줄 폭 maxWidth로 어절을 줄에 담는다. 줄 수를 늘리지 않는 한도에서 줄 폭을 좁혀 줄 길이를 고르게 한다
-        /// ("세상엔 길거리에서 / 코스프레" 대신 "세상엔 / 길거리에서 / 코스프레"처럼). 어절 하나가 줄보다 길면 null.</summary>
+        /// <summary>줄 폭 maxWidth로 어절을 줄에 담음 (줄 수는 그대로 두고 줄 폭을 좁혀 줄 길이를 고르게 함)</summary>
+        /// <remarks>"세상엔 길거리에서 / 코스프레" 대신 "세상엔 / 길거리에서 / 코스프레"가 되게 함.</remarks>
+        /// <param name="widest">가장 긴 줄의 폭(px)</param>
+        /// <returns>줄들, 어절 하나가 줄보다 길면 null</returns>
         private List<string>? Wrap(float size, float maxWidth, out float widest)
         {
             widest = 0;
@@ -951,6 +973,7 @@ public static class TextRenderer
             return lines;
         }
 
+        /// <summary>그 줄 폭으로 담을 때 필요한 줄 수</summary>
         private int Count(float size, float maxWidth)
         {
             int lines = 0;
@@ -971,8 +994,10 @@ public static class TextRenderer
             return lines;
         }
 
-        /// <summary>이 크기로 풍선 안에 넣을 줄 나눔을 찾는다. 줄 폭을 넓게도 좁게도 잡아 보고 가장 여유 있게 들어가는 것을 고른다.
-        /// 어절을 꺾지 않고는 들어가지 않으면 null.</summary>
+        /// <summary>이 크기로 풍선 안에 넣을 줄 나눔을 찾음 (줄 폭을 여러 가지로 잡아 가장 여유 있는 것을 고름)</summary>
+        /// <param name="box">글이 놓일 자리와 모양</param>
+        /// <param name="spacing">줄 간격 배율</param>
+        /// <returns>줄들, 어절을 꺾지 않고는 안 들어가면 null</returns>
         public List<string>? Arrange(float size, BlockLayout box, float spacing)
         {
             float lineH = LineHeightAt(size), advance = size * LineAdvanceEm * spacing;
@@ -983,21 +1008,16 @@ public static class TextRenderer
             {
                 float wrap = Math.Min(rect.Width * part, box.Round ? rect.Width : Math.Max(rect.Width, box.MaxWrap));
                 if (Wrap(size, wrap, out float widest) is not { } lines) continue;
-                // 좁은 풍선(겹친 풍선의 한쪽 등)에서 글자를 키우면 한 줄에 한 자씩 세로로 쌓인다 — 그건 버린다.
-                // 다만 **한 줄에 두 자는 받아들인다**: 사람이 식자한 원고(한글 식자가 분명한 57권, 여러 줄 말풍선 805개)에서 폭이 글자 3.5자 안 되는
-                // 좁은 풍선 157개는 줄당 글자 수 중앙값이 2.1자(25~75%: 1.7~2.6)이고, 글자 크기는 줄이지 않았다(글자 높이가 쪽의 1.46% —
-                // 넓은 풍선의 1.2~1.3%보다 오히려 크다). 처음에는 "세 자 폭 이상"(2.6em)으로 잡았다가 좁은 풍선의 글자가 너무 작아져 이 자료로 고쳤다
-                // (사용자: "좁은 풍선 글자 크기는 학습한 데이터로 조절", 자료: D:\NekoManga-train\letter_survey\narrow.py).
+                // 좁은 풍선에서 한 줄에 한 자씩 쌓이는 크기는 버림
+                // 한 줄 두 자까지는 받아들임: 사람 식자도 좁은 풍선은 줄당 두 자쯤 (사용자 결정)
                 if (_letters > 6 && lines.Count > 2 && widest < size * NarrowestLine) continue;
                 float height = lineH + (lines.Count - 1) * advance;
                 float score;
                 if (box.Round)
                 {
-                    // 글 덩어리의 네 귀가 풍선 안에 들어가야 한다. 풍선은 타원과 둥근 사각형의 중간쯤이라 지수 2.6의 곡선으로 본다.
-                    // 자리(rect)는 세 줄 중 가장 좁게 잰 값이라 타원 풍선에서는 이미 실제보다 13%쯤 작다 — 그만큼이 테두리 여유가 된다.
-                    // 사람은 글을 풍선 폭의 0.8~0.9까지 넓게 쓰고 위아래는 넉넉히 비운다(3~4줄에서 높이의 0.4~0.6).
-                    // 세로 한도 0.50 = 폭 0.88일 때 높이 0.61까지. 0.43으로 더 빡빡하게 잡았더니 번역 안 된 원고 32쪽에서 글자 높이 중앙값이
-                    // 쪽의 1.1%로 사람 식자(1.3%)보다 작았고, 0.50에서 1.2%가 되면서 잰 9개 항목이 모두 사람 식자의 25~75% 범위에 들어왔다.
+                    // 글 덩어리의 네 귀가 풍선 안에 들어가야 함 (풍선은 타원~둥근 사각형 중간이라 지수 2.6 곡선으로 봄)
+                    // 자리는 이미 실제보다 13%쯤 작게 잰 값이라 그만큼이 테두리 여유임
+                    // 세로 한도 0.50보다 조이면 글자가 사람 식자보다 작아짐
                     float a = rect.Width * 0.50f, b = rect.Height * 0.50f;
                     score = MathF.Pow(widest / 2 / a, 2.6f) + MathF.Pow(height / 2 / b, 2.6f);
                 }
@@ -1008,14 +1028,18 @@ public static class TextRenderer
             return best;
         }
 
-        /// <summary>글이 길 때 가장 긴 줄이 가져야 할 최소 폭(em) — 두 자 폭. 한 자씩 쌓이는 것만 막는다.</summary>
+        /// <summary>글이 길 때 가장 긴 줄의 최소 폭(em), 두 자 폭 (한 자씩 쌓이는 것만 막음)</summary>
         public const float NarrowestLine = 1.7f;
 
+        /// <summary>시험할 줄 폭 비율 (자리 폭 기준), 둥근 풍선용</summary>
         private static readonly float[] RoundWidths = [0.92f, 0.80f, 0.68f, 0.56f, 0.44f];
+        /// <summary>시험할 줄 폭 비율 (자리 폭 기준), 네모 자리용</summary>
         private static readonly float[] BoxWidths = [1.00f, 0.85f, 0.70f];
     }
 
-    /// <summary>OpenCV Mat(BGR 8UC3) → GDI+ Bitmap(24bppRgb). 행 단위로 복사한다 (stride가 다름).</summary>
+    /// <summary>OpenCV Mat(BGR 8UC3)을 GDI+ Bitmap(24bppRgb)으로 바꿈 (stride가 달라 행 단위로 복사)</summary>
+    /// <param name="mat">BGR 또는 gray 그림</param>
+    /// <returns>새 Bitmap (호출한 쪽이 해제)</returns>
     private static unsafe Bitmap ToBitmap(Mat mat)
     {
         using var bgr = mat.Channels() == 3 ? mat.Clone() : mat.CvtColor(ColorConversionCodes.GRAY2BGR);
@@ -1036,7 +1060,8 @@ public static class TextRenderer
         return bmp;
     }
 
-    /// <summary>GDI+ Bitmap → OpenCV Mat(BGR 8UC3).</summary>
+    /// <summary>GDI+ Bitmap(24bppRgb)을 OpenCV Mat(BGR 8UC3)으로 바꿈 (행 단위로 복사)</summary>
+    /// <returns>새 Mat (호출한 쪽이 해제)</returns>
     private static unsafe Mat ToMat(Bitmap bmp)
     {
         var mat = new Mat(bmp.Height, bmp.Width, MatType.CV_8UC3);
@@ -1056,38 +1081,41 @@ public static class TextRenderer
         return mat;
     }
 
-    /// <summary>한 블록의 글 길이 상한 — GDI+ 글 API(MeasureString·AddString)는 문자열 하나가 32K자쯤을 넘으면 "A generic error occurred in GDI+"로 던진다
-    /// (실측 2026-11-18: 32,000자 통과·32,500자 실패, 글자 크기와 무관). 번역기가 폭주한 32,772자 한 어절("아아아…", 35p)에서 장 전체가 실패했다.
-    /// 풍선 글은 수백 자가 상한이라 여기서 잘라도 정상 글은 바뀌지 않는다. 자리 계산(PlanCore)과 그리기(DrawBlock)가 같은 블록을 보게 둘 다에서 자른다.</summary>
+    /// <summary>블록 글 길이 상한 (자리 계산과 그리기 둘 다 같은 길이로 자름)</summary>
+    /// <remarks>GDI+ 글 API는 문자열이 32K자쯤 넘으면 "generic error"로 던짐. 풍선 글은 수백 자라 정상 글은 안 바뀜.</remarks>
     internal const int MaxTextChars = 4000;
 
+    /// <summary>글이 상한(MaxTextChars)보다 길면 잘라서 돌려줌</summary>
+    /// <returns>잘라낸 블록 (짧으면 그대로)</returns>
     private static TextBlockInfo ClampText(TextBlockInfo b)
     {
-        if (b.Translation is not { Length: > MaxTextChars }) return b;   // null(사이드카에 Translation이 없는 블록)은 PlanCore의 빈 글 검사가 건너뛴다 — 여기서 던지면 장 전체가 실패한다
-        int cut = char.IsHighSurrogate(b.Translation[MaxTextChars - 1]) ? MaxTextChars - 1 : MaxTextChars;
+        if (b.Translation is not { Length: > MaxTextChars }) return b;   // null이면 그대로 (PlanCore가 건너뜀, 여기서 던지면 장 전체가 실패함)
+        int cut = char.IsHighSurrogate(b.Translation[MaxTextChars - 1]) ? MaxTextChars - 1 : MaxTextChars;   // 서로게이트 쌍은 안 쪼갬
         return b with { Translation = b.Translation[..cut] };
     }
 
-    /// <summary>블록 하나를 그리고 그린 글자 크기(px)를 돌려준다. draw가 false면 크기만 구한다.</summary>
-    /// <param name="linesOut">그린(그릴) 줄들을 여기에 담는다 — 없으면 null.</param>
-    /// <param name="part">무엇을 그릴까 — 외곽선과 글자를 한 번에(기본), 외곽선만, 글자만. Render가 모든 블록의 외곽선을 먼저 그리려고 나눠 부른다(줄 나눔·크기는 어느 쪽이든 같다).</param>
+    /// <summary>블록 하나를 그리고 그린 글자 크기를 돌려줌</summary>
+    /// <param name="plan">자리·크기 계획 (PlanCore 결과)</param>
+    /// <param name="draw">false면 안 그리고 크기·줄만 구함</param>
+    /// <param name="linesOut">그린(그릴) 줄을 담을 목록, 없으면 null</param>
+    /// <param name="outlineColor">외곽선 색 덮어쓰기 (자동 반전이 넘김)</param>
+    /// <param name="part">그릴 것: 외곽선+글자 / 외곽선만 / 글자만 (줄 나눔·크기는 같음)</param>
+    /// <returns>그린 글자 크기(px)</returns>
     private static float DrawBlock(Graphics g, TextBlockInfo b, BlockLayout plan, Color color, AppSettings s, bool draw = true, List<string>? linesOut = null,
-        Color? outlineColor = null,   // outlineColor: 자동 반전이 넘기는 외곽선 색(글자 색이었던 것)
+        Color? outlineColor = null,
         DrawPart part = DrawPart.Both)
     {
         b = SfxStyle(NormalizeNewlines(ClampText(b)));
         var (family, style) = ResolveStyle(b, s);
-        // 블록별 지정이 없으면(빈 문자열) 페이지 기본 설정을 따른다
+        // 블록 지정이 없으면(빈 문자열) 쪽 설정을 따름
         var alignName = string.IsNullOrEmpty(b.Align) ? s.LetterAlign : b.Align;
         var align = alignName switch { "Left" => StringAlignment.Near, "Right" => StringAlignment.Far, _ => StringAlignment.Center };
         float spacing = LineSpacing(b, s);
         var words = new WordMetrics(g, family, style, b.Translation, s);
 
-        // 세로쓰기 원문도 한국어는 가로로 그린다 (국내 식자 관행). 줄바꿈은 어절 단위로 직접 짠다 — GDI+ 기본 래핑은
-        // CJK를 글자 아무 데서나 꺾어 "멀긴한/데"처럼 어절이 잘린다.
-        // 크기는 PlanLayout이 풍선에 맞춰 정해 왔다. 순서: ① 그 크기에서 조금(75%까지) 줄여서라도 어절을 통째로,
-        // ② 안 되면 긴 어절을 글자 단위로 꺾어서(띄어쓰기 없는 긴 글, 아주 좁은 풍선), ③ 그래도 안 되면 최소 크기로 넘치더라도 그린다.
-        float Draw(IReadOnlyList<string> lines, float size)
+        // 세로쓰기 원문도 한국어는 가로로 그림 (국내 식자 관행)
+        // 줄은 어절 단위로 직접 짬 (GDI+ 기본 래핑은 CJK를 아무 글자에서나 꺾음)
+        float Draw(IReadOnlyList<string> lines, float size)   // 줄들을 그리고(draw면) 크기를 돌려줌
         {
             linesOut?.AddRange(lines);
             if (draw)
@@ -1099,7 +1127,7 @@ public static class TextRenderer
 
         if (b.ManualLines)
         {
-            // 줄을 직접 나눈 블록: 적은 줄 그대로. 크기를 적었으면 그 크기로(넘치면 넘치게), 자동이면 그 줄들이 들어갈 때까지 줄인다.
+            // 줄 직접 나눈 블록: 크기를 적었으면 그대로(넘쳐도), 자동이면 들어갈 때까지 줄임
             var typed = TypedLines(b.Translation);
             if (plan.Fixed) return Draw(typed, plan.Size);
             for (float size = plan.Size; size >= MinSize; size *= 0.95f)
@@ -1109,8 +1137,7 @@ public static class TextRenderer
 
         if (plan.Fixed)
         {
-            // 적은 크기 그대로: 자리에 들어가면 풍선 모양에 맞춘 줄 나눔, 안 들어가면 어절 단위로 넘겨 자리 밖으로 넘치게 둔다
-            // (줄이지도, 어절을 꺾지도 않는다 — 크기를 정한 사람이 자리를 늘리거나 줄을 직접 나눈다).
+            // 크기를 적은 블록: 줄이지도 어절을 꺾지도 않음 (자리에 안 들어가면 어절 단위로 넘치게 둠)
             if (words.Arrange(plan.Size, plan, spacing) is { } fit) return Draw(fit, plan.Size);
             using var font = new Font(family, plan.Size, style, GraphicsUnit.Pixel);
             float widest = b.Translation.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
@@ -1118,6 +1145,7 @@ public static class TextRenderer
             return Draw(WrapByWords(g, b.Translation, font, Math.Max(wrapWidth, widest + 1), out _).Split('\n'), plan.Size);
         }
 
+        // ① 75%까지 줄여 어절째 → ② 긴 어절을 글자 단위로 꺾음 → ③ 최소 크기로 넘쳐도 그림
         for (float size = plan.Size; size >= Math.Max(MinSize, plan.Size * ShrinkBeforeBreak); size *= 0.95f)
             if (words.Arrange(size, plan, spacing) is { } lines) return Draw(lines, size);
         for (float size = plan.Size; size >= MinSize; size *= 0.92f)
@@ -1127,8 +1155,15 @@ public static class TextRenderer
         return Draw(WrapByWords(g, b.Translation, smallest, wrapWidth, out _).Split('\n'), MinSize);
     }
 
-    /// <summary>줄마다 어절을 하나씩 놓아 경로를 쌓고 외곽선+채움으로 그린다 — 줄 간격·어절 간격·정렬·회전을 직접 제어한다.
-    /// 왼쪽·오른쪽 정렬은 글 덩어리를 자리 한가운데에 두고 그 안에서 줄을 맞춘다 (사람이 식자한 원고의 왼쪽 맞춤이 이 모양이다).</summary>
+    /// <summary>줄마다 어절을 경로로 쌓아 외곽선+채움으로 그림 (줄 간격·어절 간격·정렬·회전을 직접 제어)</summary>
+    /// <remarks>왼쪽·오른쪽 정렬도 글 덩어리를 자리 한가운데 두고 그 안에서 맞춤 (사람 식자 관행).</remarks>
+    /// <param name="lines">그릴 줄들 (줄 앞 공백은 들여쓰기)</param>
+    /// <param name="lineAdvance">줄 시작에서 다음 줄 시작까지 거리(px)</param>
+    /// <param name="wordGap">어절 사이 간격(px)</param>
+    /// <param name="outline">외곽선 펜 폭(px)과 색</param>
+    /// <param name="rotationDeg">자리 중심 기준 회전각(도)</param>
+    /// <param name="overflowBothWays">true면 자리보다 높은 글을 가운데 두고 위아래로 넘침 (크기를 적은 블록)</param>
+    /// <param name="part">그릴 것 (외곽선 / 글자 / 둘 다)</param>
     private static void DrawLines(Graphics g, IReadOnlyList<string> lines, FontFamily family, FontStyle style, float size,
         float lineAdvance, float wordGap, RectangleF rect, StringAlignment align, Color color, (float Pen, Color Color) outline, float rotationDeg,
         bool overflowBothWays = false, DrawPart part = DrawPart.Both)
@@ -1136,7 +1171,7 @@ public static class TextRenderer
         using var font = new Font(family, size, style, GraphicsUnit.Pixel);
         float lineH = font.GetHeight(g);
         float totalH = lines.Count == 0 ? 0 : lineAdvance * (lines.Count - 1) + lineH;
-        // 자리보다 높은 글은 위에서부터 아래로 넘친다. 크기를 적은 블록(overflowBothWays)은 자리 가운데에 두고 위아래로 고르게 넘친다.
+        // 자리보다 높은 글은 위에서부터 아래로 넘침 (overflowBothWays면 위아래로 고르게)
         float y = rect.Y + (overflowBothWays ? (rect.Height - totalH) / 2 : Math.Max(0, (rect.Height - totalH) / 2));
 
         float Width(string t) => g.MeasureString(t, font, PointF.Empty, Typographic).Width;
@@ -1145,7 +1180,7 @@ public static class TextRenderer
         var laid = new List<(float Indent, string[] Words, float[] Widths, float Total)>();
         foreach (var line in lines)
         {
-            int lead = line.Length - line.TrimStart(' ').Length;      // 꺾인 어절의 이어지는 줄은 공백으로 들여 쓴다
+            int lead = line.Length - line.TrimStart(' ').Length;      // 줄 앞 공백 = 들여쓰기
             var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var widths = parts.Select(Width).ToArray();
             float indent = lead * wordGap;
@@ -1178,27 +1213,30 @@ public static class TextRenderer
             path.Transform(m);
         }
 
-        // 외곽선(halo)으로 어떤 배경에서도 읽히게 한다.
+        // 외곽선(halo)으로 어떤 배경에서도 읽히게 함
         if (outline.Pen > 0 && part != DrawPart.Ink)
         {
             using var halo = new Pen(outline.Color, outline.Pen) { LineJoin = LineJoin.Round };
             g.DrawPath(halo, path);
         }
-        if (part == DrawPart.Outline) return;   // 글자는 모든 블록의 외곽선 뒤에(Render)
+        if (part == DrawPart.Outline) return;   // 글자는 모든 블록의 외곽선 뒤에 그림 (Render)
         using var brush = new SolidBrush(color);
         g.FillPath(brush, path);
     }
 
-    /// <summary>어절(스페이스 단위) 줄바꿈. 한 줄에 다음 어절이 안 들어가면 줄을 넘긴다 —
-    /// "좀 / 멀긴한데 / 우리 집에서 / 기다리고 / 있어!!"처럼 어절이 중간에 꺾이지 않는다.
-    /// 어절 하나가 줄 폭 자체를 넘으면 그 어절만 어쩔 수 없이 글자 단위로 쪼갠다(고른 길이로, 들여 쓰지 않고).</summary>
+    /// <summary>어절(공백) 단위로 줄을 나눔 (어절이 중간에 꺾이지 않음)</summary>
+    /// <remarks>어절 하나가 줄 폭을 넘으면 그 어절만 글자 단위로 고르게 쪼갬 (들여쓰기 없음).</remarks>
+    /// <param name="maxWidth">줄 폭 상한(px)</param>
+    /// <param name="brokeWord">어절을 글자 단위로 쪼갰으면 true</param>
+    /// <returns>줄바꿈(\n)으로 이은 줄들</returns>
     private static string WrapByWords(Graphics g, string text, Font font, float maxWidth, out bool brokeWord) =>
         WrapByWords(g, text, font, maxWidth, out brokeWord, out _);
 
-    /// <summary>꺾인 어절의 조각이 가져야 할 평균 글자 수 — 이보다 잘게 꺾이는 크기는 쓰지 않는다(BrokenLines).</summary>
+    /// <summary>꺾인 어절 조각의 최소 평균 글자 수 (이보다 잘게 꺾이는 크기는 안 씀, BrokenLines)</summary>
     private const float MinPieceLetters = 2.5f;
 
-    /// <param name="pieceLetters">꺾인 어절 가운데 가장 잘게 꺾인 것의 조각당 평균 글자 수 — 꺾인 어절이 없으면 아주 큰 값.</param>
+    /// <summary>위와 같고 가장 잘게 꺾인 어절의 조각당 글자 수도 돌려줌</summary>
+    /// <param name="pieceLetters">가장 잘게 꺾인 어절의 조각당 평균 글자 수 (꺾인 어절이 없으면 아주 큰 값)</param>
     private static string WrapByWords(Graphics g, string text, Font font, float maxWidth, out bool brokeWord, out float pieceLetters)
     {
         float W(string t) => t.Length == 0 ? 0 : g.MeasureString(t, font).Width;
@@ -1206,7 +1244,7 @@ public static class TextRenderer
         brokeWord = false;
         pieceLetters = float.MaxValue;
         var lines = new List<string>();
-        foreach (var rawLine in text.Split('\n'))   // 사용자가 직접 넣은 줄바꿈은 존중
+        foreach (var rawLine in text.Split('\n'))   // 직접 넣은 줄바꿈은 존중
         {
             string line = "";
             foreach (var word in rawLine.Split(' ', StringSplitOptions.RemoveEmptyEntries))
@@ -1217,19 +1255,17 @@ public static class TextRenderer
                 if (line.Length > 0) { lines.Add(line); line = ""; }
                 if (W(word) <= maxWidth) { line = word; continue; }
 
-                // 어절 하나가 줄보다 길다 — 풍선을 살짝 벗어나더라도(35%까지) 통째로 둔다.
-                // "근처에/서"처럼 어절이 꺾이는 것보다 가독성이 낫다 (사용자 요청: 벗어나도 됨).
+                // 어절이 줄보다 길어도 WordOverflowAllow배까지는 통째로 둠: 꺾기보다 읽기 좋음 (사용자 결정)
                 if (W(word) <= maxWidth * WordOverflowAllow) { lines.Add(word); continue; }
 
-                // 그래도 너무 길면 글자 단위로 쪼갠다 — 조각 수는 줄 폭에 들어가는 가장 적은 수로, 길이는 고르게.
-                // 예전에는 줄 폭에 차는 대로 끊고 이어지는 줄을 공백 둘로 들여 썼는데, 좁은 풍선에서는 들여 쓴 만큼 줄이 좁아져
-                // "드 / 르륵 / 드 / 르륵"처럼 한두 자씩 엇갈려 쌓였다(실측 2026-11-16: 폭 98px 자리의 8자 어절 — 사용자: "들여쓰기가 되어 있어").
+                // 그래도 넘으면 글자 단위로 쪼갬 (조각 수는 줄에 들어가는 최소로, 길이는 고르게)
+                // 쪼갠 줄을 들여 쓰면 좁은 풍선에서 한두 자씩 쌓이므로 들이지 않음
                 brokeWord = true;
                 var runes = word.EnumerateRunes().Select(r => r.ToString()).ToArray();
                 string[] pieces = [word];
                 for (int n = 2; n <= runes.Length; n++)
                 {
-                    // n조각으로 고르게: 앞 조각부터 한 자씩 더 준다
+                    // n조각으로 고르게 (앞 조각부터 한 자씩 더 줌)
                     var cut = new string[n];
                     for (int k = 0, at = 0; k < n; k++)
                     {
@@ -1249,23 +1285,24 @@ public static class TextRenderer
         return string.Join("\n", lines);
     }
 
-    /// <summary>긴 어절을 통째로 둘 때 허용하는 줄 폭 초과 배율 — 말풍선을 살짝 벗어나는 건
-    /// 어절이 중간에 꺾이는 것보다 읽기 좋다 (사용자 피드백). DrawFitted의 폭 검사도 같이 쓴다.</summary>
+    /// <summary>긴 어절을 통째로 둘 때 허용하는 줄 폭 초과 배율: 꺾는 것보다 읽기 좋음 (사용자 결정)</summary>
     public const float WordOverflowAllow = 1.3f;
 
-    /// <summary>설정의 글꼴 이름을 FontFamily로. 미설치 이름이면 Malgun Gothic → GenericSansSerif 순으로 대체.</summary>
+    /// <summary>글꼴 이름을 FontFamily로 바꿈 (PC에 없으면 맑은 고딕, 그것도 없으면 기본 산세리프)</summary>
     private static FontFamily ResolveFamily(string name) => TryFamily(name) ?? TryFamily("Malgun Gothic") ?? FontFamily.GenericSansSerif;
 
-    /// <summary>그 이름의 글꼴 — PC에 없으면 null(GDI+가 던진다).</summary>
+    /// <summary>그 이름의 글꼴 (PC에 없으면 null, GDI+가 던지는 걸 잡음)</summary>
     private static FontFamily? TryFamily(string name)
     {
         try { return new FontFamily(name); }
         catch { return null; }
     }
 
+    /// <summary>"#RRGGBB"를 색으로 바꿈 (꼴이 틀리면 fallback)</summary>
     private static Color ParseColor(string hex, Color fallback) =>
         hex.StartsWith('#') && hex.Length == 7 ? ParseColor(hex) : fallback;
 
+    /// <summary>"#RRGGBB"를 색으로 바꿈 (꼴이 틀리거나 읽기 실패면 검정)</summary>
     private static Color ParseColor(string hex)
     {
         try

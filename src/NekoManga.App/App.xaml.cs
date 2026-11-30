@@ -6,33 +6,36 @@ using Application = System.Windows.Application;
 
 namespace NekoManga.App;
 
+/// <summary>앱 시작점 (설정·테마 적용, 창 띄우기, 미처리 예외 기록)</summary>
 public partial class App : Application
 {
     public static AppSettings Settings { get; private set; } = null!;
 
-    /// <summary>--demo-settings: 설정 창만 띄워 레이아웃을 확인한다 (UI 작업용).</summary>
+    /// <summary>--demo-settings: 설정 창만 띄움 (UI 확인용)</summary>
     public bool DemoSettings { get; set; }
 
-    /// <summary>--demo-setup: 설치 마법사만 띄운다 (UI 확인용 — 설정 파일 안 건드림).</summary>
+    /// <summary>--demo-setup: 설치 마법사만 띄움 (UI 확인용)</summary>
     public bool DemoSetup { get; set; }
 
-    /// <summary>--result &lt;경로…&gt;: 결과 보기 창만 띄운다 (UI 확인용).</summary>
+    /// <summary>--result &lt;경로…&gt;: 결과 보기 창만 띄움 (UI 확인용)</summary>
     public List<string>? ResultImages { get; set; }
 
-    /// <summary>--demo-files &lt;폴더&gt;: 메인 창 목록을 미리 채운다 (UI 확인용).</summary>
+    /// <summary>--demo-files &lt;폴더&gt;: 메인 창 목록을 미리 채움 (UI 확인용)</summary>
     public string? PreloadDir { get; set; }
 
-    /// <summary>--review &lt;이미지…&gt;: 검열 감지만 돌려 검토 창을 띄운다 (검토 흐름 UI 확인용 — 제거는 안 한다).</summary>
+    /// <summary>--review &lt;이미지…&gt;: 검열 감지만 돌려 검토 창을 띄움 (UI 확인용, 제거 안 함)</summary>
     public List<string>? ReviewImages { get; set; }
 
-    // ── 처리되지 않은 예외 (2026-11-13 점검 9번) ──
-    // 전에는 받는 곳이 없어, 화면 처리기에서 샌 예외 하나(잠긴 파일을 읽는 버튼 등)로 앱이 도는 작업째 꺼졌다. 기록하고 알린 뒤 창은 살려 둔다 —
-    // 몇 시간짜리 작업이 버튼 하나의 오류로 같이 죽는 것보다 낫다. 연달아 터지면(그리는 중의 오류가 되풀이되는 식) 붙잡지 않고 끝낸다.
+    // 처리 안 된 예외: 기록하고 알린 뒤 창은 살림 (긴 작업이 버튼 하나의 오류로 죽지 않게)
+    // 연달아 터지면 붙잡지 않고 끝냄
     internal static string CrashLogPath => Path.Combine(AppSettings.DataDir, "crash.log");
     private static readonly object CrashLock = new();
     private bool _crashDialogOpen;
-    private readonly Queue<DateTime> _recentCrashes = new();
+    private readonly Queue<DateTime> _recentCrashes = new();   // 최근 예외 시각 (폭주 감지용)
 
+    /// <summary>예외를 crash.log에 덧붙임 (기록 실패는 무시)</summary>
+    /// <param name="where">난 곳 (기록 머리글)</param>
+    /// <param name="ex">예외 (null이면 머리글만)</param>
     internal static void LogCrash(string where, Exception? ex)
     {
         try
@@ -41,7 +44,7 @@ public partial class App : Application
             {
                 Directory.CreateDirectory(AppSettings.DataDir);
                 var path = CrashLogPath;
-                if (File.Exists(path) && new FileInfo(path).Length > 1_000_000) File.Move(path, path + ".old", overwrite: true);   // 끝없이 자라지 않게
+                if (File.Exists(path) && new FileInfo(path).Length > 1_000_000) File.Move(path, path + ".old", overwrite: true);   // 1MB 넘으면 .old로 넘김 (무한 증가 방지)
                 var version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "?";
                 File.AppendAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] v{version} {where}{Environment.NewLine}{ex}{Environment.NewLine}{Environment.NewLine}");
             }
@@ -49,6 +52,7 @@ public partial class App : Application
         catch { }
     }
 
+    /// <summary>미처리 예외(화면·백그라운드·치명적) 처리기를 걸음</summary>
     private void HookUnhandledExceptions()
     {
         DispatcherUnhandledException += (_, e) =>
@@ -59,12 +63,12 @@ public partial class App : Application
             while (_recentCrashes.Count > 0 && now - _recentCrashes.Peek() > TimeSpan.FromSeconds(10)) _recentCrashes.Dequeue();
             if (_recentCrashes.Count >= 5)
             {
-                // 10초에 다섯 번 — 살려 둘 수 없는 상태다. 붙잡지 않고 두면 알림 창이 떠 있을 때는 그 예외가 알림 창의 catch에 먹혀 끝나지도 않는다(2026-11-14 검수): 스스로 끝낸다
+                // 10초에 5번 이상이면 스스로 끝냄 (알림 창의 catch가 예외를 먹어 안 끝날 수 있음)
                 LogCrash("연달아 터져 앱을 끝냅니다", null);   // loc:none
                 Environment.Exit(1);
             }
             e.Handled = true;
-            if (_crashDialogOpen) return;            // 알림 창이 떠 있는 동안 또 난 것은 기록만
+            if (_crashDialogOpen) return;            // 알림 창이 떠 있는 동안은 기록만
             _crashDialogOpen = true;
             try
             {
@@ -75,48 +79,50 @@ public partial class App : Application
             }
             catch { }
             finally { _crashDialogOpen = false; }
-            // 창이 하나도 뜨기 전이었으면(시작 도중) 살려 둘 것이 없다 — 창 없는 프로세스로 남지 않게 끝낸다
+            // 보이는 창이 없으면(시작 도중) 끝냄 (창 없는 프로세스 방지)
             if (!Windows.OfType<Window>().Any(w => w.IsVisible)) Shutdown(1);
         };
         TaskScheduler.UnobservedTaskException += (_, e) => { LogCrash("백그라운드 작업", e.Exception); e.SetObserved(); };   // loc:none
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             LogCrash("치명적", e.ExceptionObject as Exception);   // loc:none
-            // 이대로 죽는 길에는 ProcessExit가 오지 않는다 — 띄운 엔진을 여기서 끈다(안 끄면 다음 NekoManga가 끝날 때까지 남는다)
+            // 죽는 길엔 ProcessExit가 안 와서 띄운 엔진을 여기서 끔 (안 끄면 다음 앱이 끝날 때까지 남음)
             if (e.IsTerminating)
                 try { NekoManga.Core.Comfy.ComfyServer.AppExiting(); }
                 catch { }
         };
     }
 
+    /// <summary>앱 시작: 설정·언어·테마를 정하고 실행 옵션에 맞는 창을 띄움</summary>
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         HookUnhandledExceptions();
 
-        // 화면 언어 — 설정을 읽기 전에는 Windows의 언어로(설정을 못 읽었다는 알림도 그 언어로 나온다), 읽은 뒤에는 고른 언어로.
-        // 창을 만들기 전에 정한다: 창은 생성자에서 XAML의 글을 이 언어로 바꾼다(UiText)
+        // 화면 언어: 설정을 읽기 전엔 Windows 언어, 읽은 뒤엔 고른 언어
+        // 창 생성자가 XAML 글을 바꾸므로(UiText) 창보다 먼저 정함
         var windowsLanguage = System.Globalization.CultureInfo.CurrentUICulture;
         Loc.SetLanguage(Loc.Resolve(null, windowsLanguage));
         Settings = AppSettings.Load();
         Loc.SetLanguage(Loc.Resolve(Settings.UiLanguage, windowsLanguage));
         UiText.Init();
-        // 설정 파일을 못 읽었으면(백업에서 되살렸거나 기본값으로 시작) 말없이 넘어가지 않는다 — 못 읽은 파일을 어디에 남겼는지도 알려 준다
+        // 설정을 못 읽었으면 알림 (백업 복원·기본값 시작, 못 읽은 파일 위치 포함)
         if (AppSettings.LoadProblem is { } settingsProblem)
             System.Windows.MessageBox.Show(settingsProblem, Loc.T("NekoManga 설정"), MessageBoxButton.OK, MessageBoxImage.Warning);
 
-        // 일본 흑백 만화풍 테마 (화이트 기본 / 다크 반전) — 창이 뜨기 전에 적용해야 한다
+        // 테마는 창이 뜨기 전에 적용해야 함
         AppTheme.Apply(Settings.Theme);
-        MangaTextures.Refresh();   // 원고 격자·톤망점 타일 (테마 색 반영)
+        MangaTextures.Refresh();   // 격자·망점 타일 (테마 색 반영)
 
-        // 만화 선화 고양이 로고 — 스냅샷 브러시로 그린다 (라이브 브러시를 주면 Window.Icon이
-        // 얼려 버려 테마 전환이 크래시). 전환 때는 Theme_Changed가 RefreshLogo로 다시 만든다.
+        // 로고는 스냅샷 브러시로 그림 (라이브 브러시면 Window.Icon이 얼어 테마 전환 때 크래시)
+        // 전환 땐 SettingsWindow.Theme_Changed가 RefreshLogo로 다시 만듦
         AppTheme.RefreshLogo();
 
-        // 기존 설치 자동 감지 — 이미 ComfyUI·BT를 쓰고 있으면 재다운로드 없이 연결한다.
+        // 이미 깔린 ComfyUI가 있으면 재다운로드 없이 연결
         AutoLinkExistingInstalls();
+        // 시작 때마다 설정을 다시 저장함 (시험 실행은 NEKO_SETTINGS 사본으로)
         try { Settings.Save(); }
-        catch (Exception ex) { LogCrash("시작할 때 설정 저장", ex); }   // 못 써도(잠김·디스크 가득) 앱은 뜬다 — 다음에 설정을 바꿀 때 다시 저장한다 · loc:none
+        catch (Exception ex) { LogCrash("시작할 때 설정 저장", ex); }   // 못 써도(잠김·디스크 가득) 앱은 뜸 · loc:none
 
         if (DemoSettings)
         {
@@ -138,7 +144,7 @@ public partial class App : Application
 
         if (ReviewImages is { Count: > 0 })
         {
-            // 감지만 돌려 검토 창을 띄운다 — 마스크는 창을 닫을 때 같이 버린다
+            // 감지만 돌려 검토 창을 띄움 (마스크는 창을 닫을 때 버림)
             using var runner = new NekoManga.Core.Pipeline.PipelineRunner(Settings);
             var pages = new List<NekoManga.Core.Pipeline.PipelineRunner.ReviewPage>();
             foreach (var f in ReviewImages.Where(File.Exists))
@@ -159,23 +165,21 @@ public partial class App : Application
         var main = new MainWindow();
         MainWindow = main;
 
-        // 내장 엔진(번역·기본 검열제거)에 필요한 모델이 빠져 있으면 준비 마법사를 보여준다.
-        // ComfyUI(채색·재생성·커스텀 검열)는 선택 — 마법사에서도 선택으로 표시된다.
+        // 내장 엔진 모델이 빠져 있으면 준비 마법사를 띄움 (ComfyUI는 선택 항목)
         var installer = new ComponentInstaller(Settings);
-        // 파일만 받고 파이썬 패키지가 안 깔린 노드(v1.13.0까지의 설치)가 있어도 띄운다 — 그대로 두면 채색·재생성이 '워크플로 검증 실패'로 멈춘다
+        // 파일만 받고 파이썬 패키지가 안 깔린 노드가 있어도 띄움 (안 그러면 채색·재생성이 검증 실패로 멈춤)
         if (installer.MissingEngine().Count > 0 || installer.NeedsRepair().Count > 0)
         {
             new SetupWindow().ShowDialog();
-            main.SyncFromSettings();   // 메인 창은 위에서 이미 만들어졌다 — 준비 창이 바꾼 설정(PC 맞춤 설정이 끈 자동 채색 등)을 스위치에 다시 채운다
+            main.SyncFromSettings();   // 준비 창이 바꾼 설정을 메인 창 스위치에 다시 채움
         }
 
         main.Show();
 
-        // 옛 작업 폴더 치우기 — 끝난 작업은 제 폴더를 지우지만, 꺼지거나 죽어서 남은 것과 옛 버전이 쌓아 둔 것은 여기서(7일 넘은 것만, 백그라운드)
+        // 7일 넘은 옛 작업 폴더를 백그라운드로 치움 (꺼지거나 죽어서 남은 것)
         _ = Task.Run(() => { try { NekoManga.Core.Pipeline.WorkFolders.SweepOld(); } catch { } });
 
-        // --theme-test: 메인 창(아이콘 포함)이 뜬 뒤 테마를 자동 순환 — 아이콘이 로고 브러시를
-        // 얼려 전환이 크래시하던 회귀의 자동 검증용. 결과를 파일로 남기고 종료한다.
+        // --theme-test <파일>: 테마를 순환해 보고 결과를 파일에 적고 종료 (전환 크래시 회귀 확인용)
         var cliArgs = Environment.GetCommandLineArgs();
         var themeTestIdx = Array.IndexOf(cliArgs, "--theme-test");
         if (themeTestIdx >= 0 && themeTestIdx + 1 < cliArgs.Length)
@@ -204,8 +208,7 @@ public partial class App : Application
             timer.Start();
         }
 
-        // 채색 엔진 미리 켜기 — 첫 채색에서 1~2분 기다리지 않게 백그라운드로 데워 둔다.
-        // 실패해도 조용히 넘어간다 (채색을 쓸 때 어차피 다시 켠다).
+        // 채색 엔진을 백그라운드로 미리 켬 (첫 채색 대기 줄이기), 실패는 무시 (채색 때 다시 켬)
         if (Settings.PrewarmComfyOnLaunch && Settings.ComfyAvailable)
             _ = Task.Run(async () =>
             {
@@ -214,6 +217,7 @@ public partial class App : Application
             });
     }
 
+    /// <summary>기본 위치의 ComfyUI를 찾아 연결 설정에 넣음 (이미 있으면 그대로)</summary>
     private static void AutoLinkExistingInstalls()
     {
         if (string.IsNullOrWhiteSpace(App.Settings.LinkedComfyRoot))

@@ -6,11 +6,11 @@ using Application = System.Windows.Application;
 
 namespace NekoManga.App;
 
-/// <summary>만화 원고 느낌을 내는 타일 패턴 — 테마 브러시(먹색)로 그려 다크/화이트를 따라간다.
-/// 전부 DrawingBrush(Tile)라 창을 늘려도 끊김 없이 깔린다.</summary>
+/// <summary>만화 원고 느낌의 타일 패턴 (테마 브러시로 그려 다크/화이트를 따라감)</summary>
 public static class MangaTextures
 {
-    /// <summary>원고지 격자 (연한 먹선 정사각). 드롭존·캔버스 배경용.</summary>
+    /// <summary>원고지 격자 브러시 (연한 먹선 정사각, 드롭존·캔버스 배경용)</summary>
+    /// <returns>타일 브러시</returns>
     public static DrawingBrush Grid(double cell = 28, double thickness = 1, double opacity = 0.10)
     {
         var ink = (SolidColorBrush)AppTheme.GetBrush("NekoStroke");
@@ -28,7 +28,8 @@ public static class MangaTextures
         };
     }
 
-    /// <summary>스크린톤 도트 (옅은 망점). 큰 빈 배경에 은은한 질감.</summary>
+    /// <summary>스크린톤 도트 브러시 (옅은 망점, 큰 빈 배경의 질감용)</summary>
+    /// <returns>타일 브러시</returns>
     public static DrawingBrush Dots(double cell = 9, double radius = 1.1, double opacity = 0.08)
     {
         var ink = (SolidColorBrush)AppTheme.GetBrush("NekoStroke");
@@ -46,7 +47,7 @@ public static class MangaTextures
         };
     }
 
-    /// <summary>테마가 바뀌면 다시 만들어 리소스 키를 갱신한다 (DrawingBrush는 색 교체가 안 되므로).</summary>
+    /// <summary>테마가 바뀌면 브러시를 다시 만들어 리소스를 갱신함 (DrawingBrush는 색 교체가 안 됨)</summary>
     public static void Refresh()
     {
         var res = Application.Current.Resources;

@@ -11,12 +11,11 @@ using System.Windows.Media.Imaging;
 
 namespace NekoManga.App;
 
-/// <summary>일본 흑백 만화(잡지) 풍 고양이 로고 — 굵은 먹선 + 종이 흰 면.
-/// 기하를 여기 한 곳에 두고, 앱 내 표시(테마 브러시로 라이브 반전)와
-/// app.ico 생성(--render-logo)이 같은 그림을 공유한다.</summary>
+/// <summary>일본 흑백 만화풍 고양이 로고 (굵은 먹선 + 종이 흰 면)</summary>
+/// <remarks>앱 표시와 app.ico 생성(--render-logo)이 같은 그림을 씀</remarks>
 public static class LogoArt
 {
-    // 좌표계 0..100. 만화 선화 느낌: 각진 귀, 단순한 눈·ω입, 수염 획.
+    // 좌표계 0..100 (각진 귀, 단순한 눈·ω입, 수염 획)
     private static readonly Geometry Head = Geometry.Parse(
         "M 22,42 L 12,8 L 40,22 L 60,22 L 88,8 L 78,42 " +
         "C 88,50 90,66 82,78 C 70,92 30,92 18,78 C 10,66 12,50 22,42 Z");
@@ -27,6 +26,10 @@ public static class LogoArt
     private static readonly Geometry Whiskers = Geometry.Parse(
         "M 6,52 L 24,56 M 6,64 L 24,62 M 94,52 L 76,56 M 94,64 L 76,62");
 
+    /// <summary>로고 그림을 만듦</summary>
+    /// <param name="ink">먹선 브러시</param>
+    /// <param name="paper">종이 면 브러시</param>
+    /// <returns>로고 Drawing (좌표 0..100)</returns>
     public static Drawing Build(Brush ink, Brush paper)
     {
         var g = new DrawingGroup();
@@ -41,7 +44,8 @@ public static class LogoArt
         return g;
     }
 
-    /// <summary>--render-logo용: 흰 종이에 검정 먹선으로 PNG들을 렌더해 ICO로 묶는다.</summary>
+    /// <summary>--render-logo용: 흰 종이·검정 먹선 PNG들을 그려 ICO로 묶음</summary>
+    /// <param name="path">저장할 .ico 경로</param>
     public static void WriteIco(string path)
     {
         int[] sizes = [256, 48, 32, 16];
@@ -52,7 +56,7 @@ public static class LogoArt
             var dv = new DrawingVisual();
             using (var dc = dv.RenderOpen())
             {
-                // 테두리 획이 잘리지 않게 안쪽으로 살짝 축소
+                // 테두리 획이 안 잘리게 안쪽으로 살짝 축소
                 double s = size / 112.0;
                 dc.PushTransform(new TranslateTransform(size * 0.055, size * 0.055));
                 dc.PushTransform(new ScaleTransform(s, s));
@@ -67,7 +71,7 @@ public static class LogoArt
             pngs.Add(ms.ToArray());
         }
 
-        // ICO 컨테이너 (PNG 항목 — Vista 이후 전부 지원)
+        // ICO 컨테이너 (PNG 항목, Vista 이후 지원)
         using var f = new BinaryWriter(File.Create(path));
         f.Write((ushort)0); f.Write((ushort)1); f.Write((ushort)sizes.Length);
         int offset = 6 + 16 * sizes.Length;

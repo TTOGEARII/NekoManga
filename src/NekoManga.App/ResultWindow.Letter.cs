@@ -9,7 +9,7 @@ using NekoManga.Core;
 using NekoManga.Core.Engine;
 using NekoManga.Core.Pipeline;
 using OpenCvSharp;
-// UseWindowsForms가 켜져 있어 Brush·MouseEventArgs 등이 WinForms와 겹친다 — 별칭을 유지할 것.
+// UseWindowsForms 때문에 Brush·MouseEventArgs 등이 WinForms와 겹침 → 별칭 유지해야 함
 using WinPoint = System.Windows.Point;
 using CvPoint = OpenCvSharp.Point;
 using Size = OpenCvSharp.Size;
@@ -27,32 +27,30 @@ using MessageBox = System.Windows.MessageBox;
 
 namespace NekoManga.App;
 
-// 식자 탭 — 번역 블록 목록, 선택한 풍선의 글자 속성(글꼴·크기 px·외곽선…), 실제 식자 그림 위의 선택 상자(옮기기·여덟 방향 늘리기·돌리기·제자리 글과 줄 고치기),
-//           새 글 넣기, 되돌리기·다시 실행, 다시 식자
+// 식자 탭: 풍선 목록·글자 속성·선택 상자·제자리 글 고치기·새 글·되돌리기·다시 식자
 public partial class ResultWindow
 {
-    // ── 식자 탭 ─────────────────────────────────────────────
     private bool LetterMode => TabMode.SelectedItem == TabLetter;
 
-    // 편집 화면: 식자 전 원고에 지금 블록·속성으로 **실제 식자한 그림**(최종 렌더와 같은 TextRenderer.Render)을 깔고, 풍선마다 선택 상자를 띄운다.
-    // 전에는 풍선마다 WPF 텍스트박스로 글을 흉내 냈다 — 외곽선이 안 보이고 줄 나눔·크기가 최종 식자와 달라 "고쳐도 안 바뀐다"로 보였다(2026-11-17 사용자 보고).
-    private Mat? _letterLive;                                     // 편집 화면에 깔린 그림 — 글을 고치는 중인 풍선(_editBlock)만 빼고 다 그렸다
+    // 편집 화면: 식자 전 원고에 실제 식자한 그림(TextRenderer.Render)을 깔고 풍선마다 선택 상자를 띄움
+    private Mat? _letterLive;                                     // 편집 화면에 깔린 그림 (글 고치는 중인 풍선 _editBlock만 뺌)
     private List<TextRenderer.BlockLayout> _liveLayouts = [];     // 그 그림의 풍선별 자리·크기
-    private float[] _drawnSizes = [];                             // 그 그림의 풍선별 실제 글자 크기(px) — "자동" 크기를 pt로 보여 주는 데 쓴다
-    private bool _letterStale = true;                             // 블록·속성이 바뀌어 그림을 다시 그려야 한다
-    private int _editBlock = -1;                                  // 제자리에서 글을 고치는 중인 풍선(텍스트박스가 떠 있다) — 없으면 -1
-    private bool _rebuildingBoxes;
+    private float[] _drawnSizes = [];                             // 풍선별 실제 글자 크기(px) — "자동" 칸에 표시
+    private bool _letterStale = true;                             // 블록·속성이 바뀌어 그림을 다시 그려야 함
+    private int _editBlock = -1;                                  // 제자리에서 글을 고치는 중인 풍선 번호 (없으면 -1)
+    private bool _rebuildingBoxes;   // 선택 상자를 다시 만드는 중 (그때 포커스를 잃는 건 무시)
     private System.Windows.Threading.DispatcherTimer? _letterTimer;
 
-    // ── 되돌리기·다시 실행: 블록 목록의 스냅샷을 쌓는다(블록은 바뀌지 않는 record라 목록만 베끼면 된다). 쪽을 넘기면 비운다.
-    // 아래 [↩ 되돌리기]·Ctrl+Z는 식자 탭에서 이것을 먼저 되돌리고, 다 되돌렸으면 예전처럼 결과 그림([다시 식자] 앞의 그림)을 되돌린다.
+    // 되돌리기·다시 실행 스냅샷 (블록이 record라 목록만 복사), 쪽을 넘기면 비움
+    // 식자 탭의 되돌리기는 이것부터 되돌리고, 다 되돌렸으면 결과 그림을 되돌림
     private readonly List<(TextBlockInfo[] Blocks, int Selected)> _letterUndo = [], _letterRedo = [];
-    private string _undoKey = "";     // 마지막으로 쌓은 편집의 종류 — 같은 칸을 이어서 고치는 것(글자를 치는 중, ↑↓로 숫자를 올리는 중)은 한 걸음으로 모은다
+    private string _undoKey = "";     // 마지막 편집 종류 (같은 칸을 이어 고치면 한 걸음으로 모음)
     private DateTime _undoAt;
     private bool _addingBlock;        // [새 글 넣기]를 누르고 그림에서 자리를 고르는 중
-    private bool _selectAllOnEdit;    // 새로 넣은 글 — 제자리 텍스트박스가 뜨면 전체를 골라 바로 덮어쓸 수 있게
+    private bool _selectAllOnEdit;    // 새 글은 텍스트박스가 뜨면 전체 선택 (바로 덮어쓰게)
 
-    /// <summary>블록을 바꾸기 직전에 지금 상태를 쌓는다. key가 앞의 것과 같고 1.2초 안이면 쌓지 않는다(한 걸음으로 모은다).</summary>
+    /// <summary>블록을 바꾸기 직전 상태를 되돌리기 목록에 쌓음</summary>
+    /// <param name="key">편집 종류 (앞과 같고 1.2초 안이면 안 쌓고 모음)</param>
     private void PushLetterUndo(string key = "")
     {
         var now = DateTime.UtcNow;
@@ -64,7 +62,9 @@ public partial class ResultWindow
         UpdateLetterUndoUi();
     }
 
-    /// <summary>식자 탭의 편집을 한 걸음 되돌리거나(redo = false) 다시 한다. 할 것이 없으면 false.</summary>
+    /// <summary>식자 탭 편집을 한 걸음 되돌리거나 다시 함</summary>
+    /// <param name="redo">true면 다시 실행</param>
+    /// <returns>할 게 없으면 false</returns>
     private bool LetterUndo(bool redo)
     {
         var (from, to) = redo ? (_letterRedo, _letterUndo) : (_letterUndo, _letterRedo);
@@ -84,6 +84,7 @@ public partial class ResultWindow
         return true;
     }
 
+    /// <summary>되돌리기·다시 실행 버튼 상태를 맞춤 (식자 탭일 때만)</summary>
     private void UpdateLetterUndoUi()
     {
         if (!LetterMode) return;
@@ -91,19 +92,22 @@ public partial class ResultWindow
         BtnRedo.IsEnabled = _letterRedo.Count > 0;
     }
 
+    /// <summary>[↪ 다시 실행] — 식자 탭 편집을 다시 함</summary>
     private void BtnRedo_Click(object sender, RoutedEventArgs e) { if (!_busy && LetterMode && !_letterPreview) LetterUndo(redo: true); }
 
-    /// <summary>식자 탭의 단축키 — 텍스트박스에 커서가 있어도 받는다(창의 Preview 단계). 받았으면 true.
-    /// Ctrl+Z 되돌리기 · Ctrl+Y(Ctrl+Shift+Z) 다시 실행 · Esc 글 고치기/새 글 넣기 끝 · Ctrl+Enter 글 고치기 끝 · Delete 고른 풍선 숨기기(새로 넣은 글은 삭제).</summary>
+    /// <summary>식자 탭 단축키 처리 (텍스트박스 포커스 중에도 받음 — 창의 Preview 단계)</summary>
+    /// <remarks>Ctrl+Z 되돌리기 · Ctrl+Y(Ctrl+Shift+Z) 다시 실행 · Esc 글 고치기/새 글 넣기 끝
+    /// Ctrl+Enter 글 고치기 끝 · Delete 풍선 숨기기 (새 글은 삭제)</remarks>
+    /// <returns>키를 처리했으면 true</returns>
     private bool LetterKey(KeyEventArgs e)
     {
         if (_busy || _loading || _sidecar == null) return false;
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control), shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         var focus = Keyboard.FocusedElement as TextBox;
-        bool pageBox = focus != null && focus.Name.StartsWith("TxtL", StringComparison.Ordinal);   // 페이지 전체 기본의 칸 — 그 칸의 글자 되돌리기를 둔다
+        bool pageBox = focus != null && focus.Name.StartsWith("TxtL", StringComparison.Ordinal);   // 페이지 기본 칸은 칸 자체 되돌리기에 맡김
         switch (e.Key)
         {
-            case Key.Z when ctrl && !shift && !pageBox: return LetterUndo(redo: false);   // 쌓인 것이 없으면 false — 예전처럼 결과 그림을 되돌린다
+            case Key.Z when ctrl && !shift && !pageBox: return LetterUndo(redo: false);   // 쌓인 게 없으면 false → 결과 그림을 되돌림
             case Key.Y when ctrl && !pageBox:
             case Key.Z when ctrl && shift && !pageBox: LetterUndo(redo: true); return true;
             case Key.Escape when _addingBlock: CancelAddBlock(); return true;
@@ -115,6 +119,7 @@ public partial class ResultWindow
     }
 
     // ── 새 글 넣기 ──
+    /// <summary>[＋ 새 글 넣기] — 그림에서 자리를 고르는 모드로 들어감</summary>
     private void BtnBlockAdd_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _sidecar == null || _baseImg == null) return;
@@ -125,6 +130,7 @@ public partial class ResultWindow
         TxtStatus.Text = Loc.T("글을 넣을 곳을 클릭하라냥 — Esc로 취소");
     }
 
+    /// <summary>새 글 넣기 모드를 취소함</summary>
     private void CancelAddBlock()
     {
         if (!_addingBlock) return;
@@ -133,7 +139,8 @@ public partial class ResultWindow
         TxtStatus.Text = Loc.T("새 글 넣기를 취소했다냥");
     }
 
-    /// <summary>그림의 그 자리(편집 화면 좌표)에 새 글 상자를 넣고 바로 글을 적게 한다. 상자는 쪽 폭의 22% × 높이의 9%로 시작한다 — 손잡이로 늘린다.</summary>
+    /// <summary>그 자리에 새 글 상자를 넣고 바로 글을 적게 함 (쪽 폭 22% × 높이 9%로 시작)</summary>
+    /// <param name="at">편집 화면 좌표</param>
     private void AddBlockAt(System.Windows.Point at)
     {
         _addingBlock = false;
@@ -143,7 +150,7 @@ public partial class ResultWindow
         double w = _baseImg.Width * 0.22, h = _baseImg.Height * 0.09;
         double x = Math.Clamp(at.X / _scale - w / 2, 0, Math.Max(0, _baseImg.Width - w)), y = Math.Clamp(at.Y / _scale - h / 2, 0, Math.Max(0, _baseImg.Height - h));
         if (bs.CommitBox(default, new LetterBox(x, y, w, h)) is not { } r) return;
-        LetterCommon();   // 넣기 전의 블록들로 공통 크기를 붙든다 — 새 글이 다른 풍선의 크기를 바꾸지 않게
+        LetterCommon();   // 넣기 전 블록으로 공통 크기를 고정 (새 글이 다른 풍선 크기를 안 바꾸게)
         PushLetterUndo();
         _letterBlocks.Add(new TextBlockInfo(r.X1, r.Y1, r.X2, r.Y2, "", Loc.T("새 글"), 20, false, "#000000", ManualRect: true, Added: true));
         _letterDirty = true;
@@ -155,7 +162,7 @@ public partial class ResultWindow
         TxtStatus.Text = Loc.T("새 글을 넣었다냥 — 글을 적고 다른 곳을 클릭하라냥");
     }
 
-    /// <summary>[줄 직접 나누기] — 켜면 지금 그려진 줄들을 글에 그대로 박고(그 뒤로 자동 줄 나눔을 하지 않는다), 끄면 줄바꿈을 지우고 다시 자동으로 나눈다.</summary>
+    /// <summary>[줄 직접 나누기] — 켜면 지금 줄을 글에 박고, 끄면 줄바꿈을 지우고 자동으로 나눔</summary>
     private void ChkBManualLines_Changed(object sender, RoutedEventArgs e)
     {
         if (_syncingBlockUi || !IsLoaded || CmbBlocks.SelectedIndex < 0 || _sidecar == null || _baseImg == null) return;
@@ -178,35 +185,36 @@ public partial class ResultWindow
         TxtStatus.Text = on ? Loc.T("줄을 지금 모습대로 붙들었다냥 — Enter로 줄을 나누라냥") : Loc.T("줄을 다시 자동으로 나눈다냥");
     }
 
-    /// <summary>페이지 전체 기본(글꼴·크기 배율·색·외곽선)이 바뀌면 편집 화면을 다시 그린다.</summary>
+    /// <summary>페이지 전체 기본이 바뀌면 편집 화면을 다시 그림</summary>
     private void LetterStyle_Changed(object? sender, EventArgs e)
     {
         UpdateSwatches();
         QueueLetterRefresh();
     }
 
-    private double _letterCommon;   // 이 쪽의 붙든 공통 글자 크기(사이드카의 CommonSize, 없으면 처음 그릴 때 구한다) — 0 = 아직 없음
+    private double _letterCommon;   // 쪽 공통 글자 크기 (사이드카 CommonSize, 없으면 처음 그릴 때 구함), 0 = 없음
 
-    /// <summary>쪽 공통 글자 크기를 한 번 구해 붙든다 — 그 뒤로는 풍선 하나의 글·자리를 고쳐도 다른 풍선의 자동 크기가 따라 바뀌지 않는다
-    /// (전에는 식자할 때마다 풍선들의 중앙값을 다시 구해, 한 풍선을 고치면 손대지 않은 풍선의 글자가 커지거나 작아졌다 — 2026-11-17 사용자 보고).
-    /// 처음 부르는 때는 탭을 열어 그림을 처음 그릴 때라 블록은 아직 고치기 전이고, 값은 지금 결과물의 것과 같다.</summary>
+    /// <summary>쪽 공통 글자 크기를 한 번 구해 고정 (풍선 하나를 고쳐도 다른 풍선 크기가 안 바뀌게)</summary>
+    /// <remarks>처음 부를 땐 블록이 고치기 전이라 값이 지금 결과물과 같음</remarks>
+    /// <returns>공통 글자 크기 (못 구했으면 0)</returns>
     private double LetterCommon()
     {
         if (_letterCommon <= 0 && _sidecar != null && _baseImg != null)
         {
             var bs = LetterScaleNow(_sidecar, _baseImg);
             try { _letterCommon = TextRenderer.CommonSize(_baseImg, _letterBlocks, bs.X, bs.Y, LetterStyle()); }
-            catch { }   // 못 구하면 0 — 예전처럼 식자할 때마다 구한다
+            catch { }   // 못 구하면 0 → 식자할 때마다 구함
         }
         return _letterCommon;
     }
 
-    /// <summary>편집 화면에 깔 그림 — 바뀐 것이 있으면 다시 식자해서. 못 그리면(글꼴 오류 등) 지난 그림이나 식자 전 원고.</summary>
+    /// <summary>편집 화면에 깔 그림을 얻음 (바뀐 게 있으면 다시 식자)</summary>
+    /// <returns>식자한 그림 (못 그리면 지난 그림이나 식자 전 원고)</returns>
     private Mat LetterShown()
     {
         if ((_letterStale || _letterLive == null) && _sidecar != null && _baseImg != null)
         {
-            var bs = LetterScaleNow(_sidecar, _baseImg);   // 원본 → 결과 좌표 (축별 — 최종 식자와 같은 비율)
+            var bs = LetterScaleNow(_sidecar, _baseImg);   // 원본 → 결과 좌표 (축별, 최종 식자와 같은 비율)
             try
             {
                 var live = TextRenderer.Render(_baseImg, _letterBlocks, bs.X, bs.Y, LetterStyle(), out var sizes, out var layouts, _editBlock, LetterCommon());
@@ -218,7 +226,7 @@ public partial class ResultWindow
         return _letterLive ?? _baseImg!;
     }
 
-    /// <summary>편집 화면을 지금 다시 그린다(그림 + 선택 상자).</summary>
+    /// <summary>편집 화면을 지금 다시 그림 (그림 + 선택 상자)</summary>
     private void RefreshLetter()
     {
         _letterTimer?.Stop();
@@ -228,7 +236,7 @@ public partial class ResultWindow
         RebuildLetterBoxes();
     }
 
-    /// <summary>편집 화면을 조금 뒤에 다시 그린다 — 칸에 숫자를 치는 동안 글자마다 쪽 전체를 다시 식자하지 않게 모은다.</summary>
+    /// <summary>편집 화면을 조금 뒤에 다시 그림 (숫자 칸을 치는 동안 매 글자마다 다시 식자 안 하게)</summary>
     private void QueueLetterRefresh()
     {
         _letterStale = true;
@@ -242,7 +250,7 @@ public partial class ResultWindow
         _letterTimer.Start();
     }
 
-    /// <summary>편집 화면의 그림과 상태를 버린다 — 쪽을 넘기거나 창을 닫을 때.</summary>
+    /// <summary>편집 화면의 그림과 상태를 버림 (쪽을 넘기거나 창을 닫을 때)</summary>
     private void DropLetterLive()
     {
         _letterTimer?.Stop();
@@ -254,25 +262,28 @@ public partial class ResultWindow
         if (BtnRedo != null) BtnRedo.IsEnabled = false;
     }
 
+    /// <summary>풍선 목록 콤보를 다시 채우고 첫 풍선을 고름</summary>
     private void RefreshBlockCombo()
     {
         _syncingBlockUi = true;
         CmbBlocks.Items.Clear();
         for (int i = 0; i < _letterBlocks.Count; i++)
         {
-            // 글자 수로 자르지 않는다 — 항목은 폭에서 잘리면 XAML(ItemTemplate의 TextTrimming)이 "…"을 붙이고, 온 글은 툴팁에(2026-11-26, 전에는 22자에서 잘랐다).
-            // 줄바꿈(직접 나눈 줄의 \n, 번역기가 준 \r\n)과 겹친 빈칸은 빈칸 하나로 — CR이 남으면 TextBlock이 줄을 바꿔 "…"이 둘째 줄에만 붙는다
+            // 글자 수로 안 자름 (폭에서 잘리면 XAML ItemTemplate의 TextTrimming이 "…"을 붙이고, 온 글은 툴팁에)
+            // 줄바꿈(\n, \r\n)·겹친 빈칸은 빈칸 하나로 — CR이 남으면 TextBlock이 줄을 바꿔 "…"이 둘째 줄에만 붙음
             var t = string.Join(" ", _letterBlocks[i].Translation.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-            // ⚠ = 번역을 확인할 줄(다른 번역기로 메움·못 옮김 — 2026-11-27), ↻ = 화 전체 검수가 고친 줄(2026-11-28). 목록은 쪽을 열 때 만든다 — 글을 고쳐도 다음에 열 때까지 머리표는 남는다(까닭 줄은 바로 사라진다)
+            // ⚠ = 번역 확인할 줄, ↻ = 화 전체 검수가 고친 줄
+            // 쪽을 열 때 만든 목록이라 글을 고쳐도 머리표는 다음에 열 때까지 남음
             CmbBlocks.Items.Add($"{i + 1}. {(!_letterBlocks[i].NeedsReview() ? "" : _letterBlocks[i].Review == ReviewMark.Revised ? "↻ " : "⚠ ")}{(_letterBlocks[i].Hidden ? Loc.T("(숨김) ") : "")}{(_letterBlocks[i].Sfx ? Loc.T("[효과음] ") : "")}{t}");
         }
         if (_letterBlocks.Count > 0) CmbBlocks.SelectedIndex = 0;
         TxtBlockText.Text = _letterBlocks.Count > 0 ? _letterBlocks[0].Translation : "";
         if (_letterBlocks.Count > 0) LoadBlockStyleUi(_letterBlocks[0]);
-        else ShowBlockSource(null);   // 블록이 없는 장(읽지 못한 장)에서 앞 장의 원문이 남지 않게 — 글 칸을 비우는 윗줄과 짝(검수 2026-11-26)
+        else ShowBlockSource(null);   // 블록 없는 장에 앞 장 원문이 안 남게 (글 칸 비우기와 짝)
         _syncingBlockUi = false;
     }
 
+    /// <summary>풍선 콤보에서 고른 풍선으로 선택을 옮김</summary>
     private void CmbBlocks_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingBlockUi || CmbBlocks.SelectedIndex < 0) return;
@@ -282,8 +293,8 @@ public partial class ResultWindow
         DrawShapes();
     }
 
-    /// <summary>풍선 하나를 고른다 — 목록·글 칸·속성 칸을 그 풍선 값으로 채우고 선택 상자를 옮긴다(그림은 다시 그리지 않는다).
-    /// 속성 칸도 같이 채워야 한다: 목록만 옮기면 칸에 앞 풍선의 값이 남아, 다음에 칸 하나를 바꿀 때 그 값들이 통째로 이 풍선에 적혔다.</summary>
+    /// <summary>풍선 하나를 고름 (목록·글 칸·속성 칸을 채우고 선택 상자를 옮김, 그림은 안 다시 그림)</summary>
+    /// <remarks>속성 칸을 안 채우면 앞 풍선 값이 남아, 칸 하나만 바꿔도 그 값들이 이 풍선에 통째로 적힘</remarks>
     private void SelectBlock(int i)
     {
         if (i < 0 || i >= _letterBlocks.Count || i >= CmbBlocks.Items.Count) return;
@@ -299,9 +310,13 @@ public partial class ResultWindow
         StyleBoxes();
     }
 
+    /// <summary>숫자를 문화권과 무관한 문자열로 바꿈</summary>
     private static string Num(double v, string format) => v.ToString(format, CultureInfo.InvariantCulture);
 
-    /// <summary>#RRGGBB(앞의 #은 없어도 된다)면 그 값, 비었으면 빈 값(= 페이지 설정), 치는 중이라 아직 색이 아니면 fallback.</summary>
+    /// <summary>색 칸의 글을 #RRGGBB로 정리함</summary>
+    /// <param name="text">칸의 글 (앞의 #은 없어도 됨)</param>
+    /// <param name="fallback">치는 중이라 아직 색이 아닐 때 돌려줄 값</param>
+    /// <returns>#RRGGBB, 비었으면 빈 값 (= 페이지 설정)</returns>
     private static string HexOr(string text, string fallback)
     {
         var t = text.Trim();
@@ -310,14 +325,14 @@ public partial class ResultWindow
         return t.Length == 7 && t[1..].All(Uri.IsHexDigit) ? t.ToUpperInvariant() : fallback;
     }
 
-    /// <summary>선택한 풍선의 속성(과 원문 칸)을 칸에 채운다 (_syncingBlockUi 상태에서 호출). 자동인 크기·외곽선은 지금 그려진 값을 보여 준다(ShowAutoValues).</summary>
+    /// <summary>선택한 풍선의 속성·원문을 칸에 채움 (_syncingBlockUi 켜고 부름)</summary>
     private void LoadBlockStyleUi(TextBlockInfo b)
     {
         ShowBlockSource(b);
         ComboBoxItem? font = null;
         foreach (ComboBoxItem it in CmbBFont.Items)
             if (string.Equals((string?)it.Tag, b.FontFamily, StringComparison.OrdinalIgnoreCase)) { font = it; break; }
-        if (font == null) CmbBFont.Items.Add(font = new ComboBoxItem { Content = b.FontFamily, Tag = b.FontFamily });   // 이 PC에 없는 글꼴이 적힌 사이드카 — 값은 지킨다
+        if (font == null) CmbBFont.Items.Add(font = new ComboBoxItem { Content = b.FontFamily, Tag = b.FontFamily });   // 이 PC에 없는 글꼴이 적힌 사이드카 — 값은 지킴
         CmbBFont.SelectedItem = font;
         ChkBSizeAuto.IsChecked = b.SizePx <= 0;
         if (b.SizePx > 0) TxtBSize.Text = Num(b.SizePx, "0.#");
@@ -327,7 +342,7 @@ public partial class ResultWindow
             if ((string?)it.Tag == b.BoldOverride.ToString()) { CmbBBold.SelectedItem = it; break; }
         ChkBItalic.IsChecked = b.Italic;
         ChkBSfx.IsChecked = b.Sfx;
-        // 0 = 페이지 기본 따름 — 빈 칸으로 표시
+        // 0 = 페이지 기본 따름 → 빈 칸으로 표시
         TxtBLineSp.Text = b.LineSpacing <= 0 ? "" : Num(b.LineSpacing, "0.##");
         TxtBColor.Text = b.ColorOverride;
         ChkBOutAuto.IsChecked = b.OutlinePx < 0;
@@ -338,8 +353,8 @@ public partial class ResultWindow
         UpdateSwatches();
     }
 
-    /// <summary>고른 풍선의 원문(OCR 글)을 번역 글 칸 위에 보여 준다(2026-11-26 사용자 요청 — 번역을 고칠 때 원문을 보며 고치게).
-    /// 원문이 없으면([새 글 넣기]로 만든 글, 또는 블록이 없어 null) 칸을 접는다.</summary>
+    /// <summary>고른 풍선의 원문(OCR 글)을 번역 글 칸 위에 보여 줌 (번역을 고칠 때 원문을 보게)</summary>
+    /// <param name="b">고른 풍선 (null이거나 원문이 없으면 칸을 접음)</param>
     private void ShowBlockSource(TextBlockInfo? b)
     {
         var src = b?.ShownSource() ?? "";
@@ -348,12 +363,13 @@ public partial class ResultWindow
         ShowBlockReview(b);
     }
 
-    /// <summary>번역을 확인할 줄이면 그 까닭을 글 칸 위에 보여 준다(2026-11-27 — 고른 번역기가 못 옮겨 다른 번역기로 메운 줄, 끝내 못 옮긴 줄). 전에는 그런 줄도 아무 표시 없이 식자됐다.
-    /// 글이 번역기가 낸 그대로일 때만 보인다(TextBlockInfo.NeedsReview) — 고치면 사라지고, 되돌리면 다시 나온다.</summary>
+    /// <summary>번역을 확인할 줄이면 까닭을 글 칸 위에 보여 줌 (다른 번역기로 메움·못 옮김)</summary>
+    /// <remarks>글이 번역기가 낸 그대로일 때만 보임 (NeedsReview) — 고치면 사라지고 되돌리면 다시 나옴</remarks>
+    /// <param name="b">고른 풍선 (null이면 숨김)</param>
     private void ShowBlockReview(TextBlockInfo? b)
     {
         bool show = b != null && b.NeedsReview();
-        bool revised = show && b!.Review == ReviewMark.Revised;   // 화 전체 검수가 고친 줄 — 실패가 아니라 '바뀐 줄'이다. 전의 글을 보여 주고 되돌릴 수 있게 한다
+        bool revised = show && b!.Review == ReviewMark.Revised;   // 검수가 고친 줄 (실패가 아니라 '바뀐 줄' — 전의 글을 보여 주고 되돌리게 함)
         TxtBlockReview.Text = !show ? ""
             : revised ? Loc.F($"↻ 화 전체 검수가 고친 줄이다냥 — 전의 글: {string.Join(" ", b!.Prior.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))}")
             : b!.Review == ReviewMark.Filled ? Loc.T("⚠ 고른 번역기가 못 옮겨 다른 번역기(Google)로 메운 줄이다냥 — 글을 확인해 줘냥")
@@ -362,21 +378,21 @@ public partial class ResultWindow
         BtnRestorePrior.Visibility = revised && b!.Prior.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>[전의 글로 되돌리기] — 화 전체 검수가 고치기 전의 글을 번역 칸에 다시 넣는다(칸의 글이 바뀌면 블록에 담기고 다시 식자된다 — 손으로 친 것과 같은 길).
-    /// 되돌린 글은 번역기의 글(Machine)과 달라 '내가 고친 글'이 된다: 표시가 꺼지고, 다음 검수·다시 번역이 건드리지 않는다.
-    /// 다만 검수 전에 '확인할 줄'(다른 번역기로 메움·못 옮김)이었으면 그 표시와 번역기의 글까지 전으로 되돌린다(ChapterReview.Restore) — ⚠가 다시 보인다.
-    /// 전에는 그런 줄도 '내가 고친 글'이 되어, 못 옮긴 글이 표시 없이 남고 다시 번역해도 지켜졌다.</summary>
+    /// <summary>[전의 글로 되돌리기] — 화 전체 검수가 고치기 전의 글을 번역 칸에 다시 넣음</summary>
+    /// <remarks>되돌린 글은 '내가 고친 글'이라 다음 검수·재번역이 안 건드림
+    /// 검수 전에 '확인할 줄'이었으면 표시·번역기 글도 전으로 되돌림 (ChapterReview.Restore, ⚠가 다시 보임)</remarks>
     private void BtnRestorePrior_Click(object sender, RoutedEventArgs e)
     {
         int i = CmbBlocks.SelectedIndex;
         if (i < 0 || i >= _letterBlocks.Count || string.IsNullOrEmpty(_letterBlocks[i].Prior)) return;
         var restored = ChapterReview.Restore(_letterBlocks[i]);
-        // 표시·번역기의 글부터 되돌려 두고(글은 아직 그대로) 글은 칸으로 넣는다 — 칸의 글이 바뀌는 길이 다시 식자와 제자리 글 상자 맞추기를 맡는다
+        // 표시·번역기 글을 먼저 되돌리고 글은 칸으로 넣음 (칸의 글이 바뀌는 길이 다시 식자·글 상자 맞추기를 맡음)
         if (restored.Machine != _letterBlocks[i].Machine) SetBlock(i, restored with { Translation = _letterBlocks[i].Translation }, "text:" + i);
         TxtBlockText.Text = restored.Translation;
     }
 
-    /// <summary>자동인 크기·외곽선 칸에 지금 그려진 값(px)을 적는다 — 그 숫자에서 고쳐 나갈 수 있게. 치는 중인 칸은 건드리지 않는다(force가 아니면).</summary>
+    /// <summary>자동인 크기·외곽선 칸에 지금 그려진 값(px)을 적음 (그 숫자에서 고쳐 나가게)</summary>
+    /// <param name="force">true면 치는 중인 칸도 덮어씀</param>
     private void ShowAutoValues(bool force = false)
     {
         int i = CmbBlocks.SelectedIndex;
@@ -392,19 +408,20 @@ public partial class ResultWindow
         _syncingBlockUi = was;
     }
 
-    /// <summary>"선택한 풍선" 칸이 바뀌면 그 풍선에 저장하고 편집 화면을 다시 그린다.</summary>
+    /// <summary>"선택한 풍선" 칸이 바뀌면 그 풍선에 저장하고 편집 화면을 다시 그림</summary>
     private void BlockStyle_Changed(object sender, RoutedEventArgs e)
     {
         if (_syncingBlockUi || !IsLoaded || CmbBlocks.SelectedIndex < 0) return;
         int i = CmbBlocks.SelectedIndex;
         var b = _letterBlocks[i];
 
-        // 크기·외곽선 칸에 직접 적으면 그 값으로 정한다 — "자동"을 끈다
+        // 크기·외곽선 칸에 직접 적으면 "자동"을 끄고 그 값으로 정함
         _syncingBlockUi = true;
         if (ReferenceEquals(sender, TxtBSize)) ChkBSizeAuto.IsChecked = false;
         if (ReferenceEquals(sender, TxtBOut)) ChkBOutAuto.IsChecked = false;
         _syncingBlockUi = false;
 
+        // 숫자로 읽어 [min, max]로 제한, 못 읽으면 fb
         static double D(string t, double fb, double min, double max) =>
             double.TryParse(t.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
                 ? Math.Clamp(v, min, max) : fb;
@@ -412,9 +429,9 @@ public partial class ResultWindow
         bool sizeTouched = ReferenceEquals(sender, TxtBSize) || ReferenceEquals(sender, ChkBSizeAuto);
         SetBlock(i, b with
         {
-            // 못 읽는 값(치는 중·빈 칸)이면 앞의 값을 둔다
+            // 못 읽는 값(치는 중·빈 칸)이면 앞의 값 유지
             SizePx = ChkBSizeAuto.IsChecked == true ? 0 : D(TxtBSize.Text, b.SizePx, 4, 1000),
-            StyleScale = sizeTouched ? 1.0 : b.StyleScale,   // 옛 "크기×" 배율은 크기를 만지면 푼다 — 자동은 풍선에 맞춘 크기 그대로
+            StyleScale = sizeTouched ? 1.0 : b.StyleScale,   // 옛 "크기×" 배율은 크기를 만지면 풂 (자동은 풍선에 맞춘 크기 그대로)
             FontFamily = (CmbBFont.SelectedItem as ComboBoxItem)?.Tag as string ?? b.FontFamily,
             Align = (CmbBAlign.SelectedItem as ComboBoxItem)?.Tag as string ?? b.Align,
             BoldOverride = int.TryParse((CmbBBold.SelectedItem as ComboBoxItem)?.Tag as string, out var bo) ? bo : b.BoldOverride,
@@ -431,7 +448,7 @@ public partial class ResultWindow
         TxtStatus.Text = Loc.T("풍선 속성을 바꿨다냥 — [다시 식자]로 반영하라냥");
     }
 
-    /// <summary>[속성 초기화] — 이 풍선의 글자 속성을 자동·페이지 설정으로 되돌린다(글·자리·숨김은 그대로).</summary>
+    /// <summary>[속성 초기화] — 이 풍선의 글자 속성을 자동·페이지 설정으로 되돌림 (글·자리·숨김은 그대로)</summary>
     private void BtnBlockReset_Click(object sender, RoutedEventArgs e)
     {
         int i = CmbBlocks.SelectedIndex;
@@ -448,7 +465,7 @@ public partial class ResultWindow
         TxtStatus.Text = Loc.T("풍선 속성을 자동·페이지 설정으로 되돌렸다냥");
     }
 
-    /// <summary>숫자 칸에서 ↑↓ — Tag에 적힌 걸음만큼(Shift는 10배) 올리고 내린다 (포토샵의 숫자 칸처럼).</summary>
+    /// <summary>숫자 칸에서 ↑↓ — Tag에 적힌 걸음만큼(Shift는 10배) 올리고 내림</summary>
     private void NumBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key is not (Key.Up or Key.Down) || sender is not TextBox box) return;
@@ -456,7 +473,7 @@ public partial class ResultWindow
         e.Handled = true;
     }
 
-    /// <summary>커서가 있는 숫자 칸 위에서 휠 — ↑↓와 같다. 커서가 없는 칸은 건드리지 않는다(지나가다 굴린 휠에 값이 바뀌지 않게).</summary>
+    /// <summary>숫자 칸 위의 휠 — ↑↓와 같음 (커서 없는 칸은 지나가다 값이 바뀌지 않게 무시)</summary>
     private void NumBox_MouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (sender is not TextBox { IsKeyboardFocusWithin: true } box) return;
@@ -464,6 +481,8 @@ public partial class ResultWindow
         e.Handled = true;
     }
 
+    /// <summary>숫자 칸의 값을 Tag의 걸음만큼 올리거나 내림 (Shift는 10배)</summary>
+    /// <param name="dir">1이면 올림, -1이면 내림</param>
     private static void NudgeNumBox(TextBox box, int dir)
     {
         if (!double.TryParse(box.Tag as string, NumberStyles.Float, CultureInfo.InvariantCulture, out var step)) return;
@@ -471,33 +490,34 @@ public partial class ResultWindow
             v = step < 0.1 ? 1 : 0;   // 빈 줄간격 칸(= 페이지 설정)은 1에서 시작
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) step *= 10;
         v = Math.Round(v + dir * step, 2);
-        box.Text = Num(v, "0.##");   // → TextChanged → BlockStyle_Changed가 범위를 맞춰 저장한다
+        box.Text = Num(v, "0.##");   // → TextChanged → BlockStyle_Changed가 범위를 맞춰 저장함
         box.CaretIndex = box.Text.Length;
     }
 
-    /// <summary>색 칸 옆의 색 조각을 누르면 색 고르기 창을 띄워 그 칸에 #RRGGBB로 적는다(ColorSwatch — 설정 창과 같이 쓴다).</summary>
+    /// <summary>색 조각을 누르면 색 고르기 창을 띄워 그 칸에 적음 (ColorSwatch, 설정 창과 공용)</summary>
     private void Swatch_Click(object sender, MouseButtonEventArgs e)
     {
         if (sender is Border { Tag: TextBox box }) ColorSwatch.Pick(this, box);
     }
 
-    /// <summary>색 조각을 칸의 색으로 칠한다 — 빈 칸(자동·페이지 설정)이나 아직 색이 아닌 글이면 비운다.</summary>
+    /// <summary>색 조각을 칸의 색으로 칠함 (빈 칸이나 색이 아닌 글이면 비움)</summary>
     private void UpdateSwatches()
     {
         foreach (var (sw, box) in new[] { (SwBColor, TxtBColor), (SwBOutColor, TxtBOutColor), (SwLColor, TxtLColor), (SwLOutColor, TxtLOutColor) })
             ColorSwatch.Paint(sw, box);
     }
 
+    /// <summary>번역 글 칸을 고치면 블록에 저장하고 편집 화면에 반영함</summary>
     private void TxtBlockText_Changed(object sender, TextChangedEventArgs e)
     {
         if (_syncingBlockUi || CmbBlocks.SelectedIndex < 0) return;
         int i = CmbBlocks.SelectedIndex;
         SetBlock(i, _letterBlocks[i] with { Translation = TxtBlockText.Text.Replace("\r\n", "\n") }, "text:" + i);
-        ShowBlockReview(_letterBlocks[i]);   // 글을 고치면 '확인할 줄' 까닭이 사라진다
-        // 칸은 높이 상한 없이 늘어나므로(2026-11-26) 치는 자리가 패널 아래로 내려가면 바깥 ScrollViewer가 따라오게 — TextBox는 제 안의 스크롤만 맞춘다
+        ShowBlockReview(_letterBlocks[i]);   // 글을 고치면 '확인할 줄' 까닭이 사라짐
+        // 칸이 높이 상한 없이 늘어나니 치는 자리를 바깥 ScrollViewer가 따라가게 함 (TextBox는 제 안만 스크롤)
         if (TxtBlockText.IsKeyboardFocusWithin)
             try { TxtBlockText.BringIntoView(TxtBlockText.GetRectFromCharacterIndex(TxtBlockText.CaretIndex)); } catch { }
-        // 제자리에서 고치는 중이면 그 텍스트박스에도 바로 반영 (박스는 Grid 컨테이너 안에 있다) — 아니면 그림을 다시 그린다
+        // 제자리 고치는 중이면 그 텍스트박스에 바로 반영 (Grid 안에 있음), 아니면 그림을 다시 그림
         if (_editBlock == i)
         {
             foreach (var child in EditLayer.Children)
@@ -509,12 +529,12 @@ public partial class ResultWindow
         else QueueLetterRefresh();
     }
 
-    /// <summary>[이 블록 숨기기] ↔ [숨김 해제] — 지우지 않고 Hidden 플래그만 바꾼다(되살릴 수 있게, 사이드카에도 남는다).</summary>
+    /// <summary>[이 블록 숨기기] ↔ [숨김 해제] — 지우지 않고 Hidden만 바꿈 (사이드카에도 남음)</summary>
     private void BtnBlockHide_Click(object sender, RoutedEventArgs e)
     {
         int i = CmbBlocks.SelectedIndex;
         if (i < 0 || i >= _letterBlocks.Count) return;
-        if (_letterBlocks[i].Added) { RemoveBlock(i); return; }   // 새로 넣은 글은 원문이 없다 — 숨겨 둘 까닭이 없어 목록에서 뺀다(되돌리기로 되살린다)
+        if (_letterBlocks[i].Added) { RemoveBlock(i); return; }   // 새 글은 숨길 까닭이 없어 목록에서 뺌 (되돌리기로 되살림)
         bool hide = !_letterBlocks[i].Hidden;
         SetBlock(i, _letterBlocks[i] with { Hidden = hide });
         if (hide && _editBlock == i) _editBlock = -1;
@@ -524,7 +544,7 @@ public partial class ResultWindow
         TxtStatus.Text = hide ? Loc.T("블록을 숨겼다냥 — [숨김 해제]로 되살린다냥") : Loc.T("블록을 다시 보인다냥");
     }
 
-    /// <summary>새로 넣은 글을 목록에서 뺀다.</summary>
+    /// <summary>새로 넣은 글을 목록에서 뺌</summary>
     private void RemoveBlock(int i)
     {
         if (i < 0 || i >= _letterBlocks.Count) return;
@@ -538,7 +558,9 @@ public partial class ResultWindow
         TxtStatus.Text = Loc.T("새 글을 지웠다냥 — Ctrl+Z로 되살린다냥");
     }
 
-    /// <summary>블록 하나를 바꾼다 — 실제로 달라졌을 때만 '고친 것'으로 표시한다(<see cref="_letterDirty"/>). 화면을 맞추느라 같은 값을 다시 넣는 경우(텍스트박스 ↔ 글 칸 동기화)는 세지 않는다.</summary>
+    /// <summary>블록 하나를 바꿈 — 실제로 달라졌을 때만 '고친 것'으로 표시함 (_letterDirty)</summary>
+    /// <remarks>화면을 맞추느라 같은 값을 다시 넣는 경우(텍스트박스 ↔ 글 칸 동기화)는 안 셈</remarks>
+    /// <param name="undoKey">되돌리기에서 한 걸음으로 모을 편집 종류</param>
     private void SetBlock(int i, TextBlockInfo block, string undoKey = "")
     {
         if (_letterBlocks[i] == block) return;
@@ -548,13 +570,13 @@ public partial class ResultWindow
         _letterStale = true;
     }
 
-    /// <summary>식자 탭의 편집(블록 글·숨김·블록별 스타일)을 사이드카 json에 쓴다 — [다시 식자]와 [지우기] 직전에, 그리고 고친 장(✎)을 떠날 때.
-    /// 안 쓰면 다시 렌더링이 원래 블록으로 식자해 편집이 사라진다(v1.8.3까지의 결함). 페이지 전역 스타일(글꼴 등)은 설정값이라 사이드카에 자리가 없다.
-    /// 썼거나 쓸 것이 없으면 true — 못 썼으면(읽는 중·쓰기 실패) 상태 줄에 까닭을 남기고 false.</summary>
+    /// <summary>식자 탭의 편집을 사이드카 json에 씀 ([다시 식자]·[지우기] 직전, 고친 장을 떠날 때)</summary>
+    /// <remarks>안 쓰면 다시 렌더링이 원래 블록으로 식자해 편집이 사라짐. 페이지 전역 스타일은 설정값이라 사이드카에 없음</remarks>
+    /// <returns>썼거나 쓸 게 없으면 true, 실패(읽는 중·쓰기 오류)면 상태 줄에 까닭을 남기고 false</returns>
     private bool SaveLetterSidecar()
     {
         if (_sidecar == null) return true;
-        if (_loading) return false;   // 화면의 블록은 떠난 장의 것, _index는 새 장 — 남의 사이드카에 쓰지 않는다
+        if (_loading) return false;   // 화면 블록은 떠난 장 것, _index는 새 장 → 남의 사이드카에 안 씀
         try
         {
             _sidecar = _sidecar with { Blocks = [.. _letterBlocks], CommonSize = _letterCommon > 0 ? _letterCommon : _sidecar.CommonSize };
@@ -565,7 +587,8 @@ public partial class ResultWindow
         catch (Exception ex) { TxtStatus.Text = Loc.T("식자 편집 저장 실패다냥: ") + ex.Message; return false; }
     }
 
-    /// <summary>식자 탭의 스타일 값들로 재식자 전용 설정을 만든다 (전역 설정은 건드리지 않는다).</summary>
+    /// <summary>식자 탭의 스타일 값들로 재식자 전용 설정을 만듦 (전역 설정은 안 건드림)</summary>
+    /// <returns>재식자용 설정</returns>
     private AppSettings LetterStyle()
     {
         static string Hex(string t, string fb)
@@ -583,13 +606,13 @@ public partial class ResultWindow
             LetterColorHex = AppSettings.IsAutoColor(TxtLColor.Text) ? AppSettings.LetterColorAuto : Hex(TxtLColor.Text, "#000000"),
             LetterOutlineScale = double.TryParse(TxtLOutScale.Text, out var os) ? Math.Clamp(os, 0, 4) : 1.0,
             LetterOutlineColorHex = Hex(TxtLOutColor.Text, "#FFFFFF"),
-            // 페이지 기본 정렬·기울임·줄간격은 설정 전역을 따른다 (블록별 지정이 우선)
+            // 페이지 기본 정렬·기울임·줄간격은 설정 전역을 따름 (블록별 지정이 우선)
             LetterAlign = App.Settings.LetterAlign,
             LetterItalic = App.Settings.LetterItalic,
             LetterLineSpacing = App.Settings.LetterLineSpacing,
             LetterWordSpacing = App.Settings.LetterWordSpacing,
-            LetterAutoContrast = App.Settings.LetterAutoContrast,   // 빠져 있었다(검토 2026-11-28): 설정에서 꺼도 편집 화면·다시 식자는 늘 켠 채로 그렸다
-            // 원문 글자 따라가기(크기·굵기·명조, 2026-11-27)도 설정 전역을 따른다 — 여기서 빠지면 편집 화면만 새 기본값으로 그려져 처음 식자한 결과와 달라진다
+            LetterAutoContrast = App.Settings.LetterAutoContrast,   // 빠지면 설정에서 꺼도 편집 화면·다시 식자는 켠 채로 그려짐
+            // 원문 글자 따라가기(크기·굵기·명조)도 설정 전역을 따름 (빠지면 편집 화면만 새 기본값으로 그려져 결과와 달라짐)
             LetterSizeMode = App.Settings.LetterSizeMode,
             LetterAutoWeight = App.Settings.LetterAutoWeight,
             LetterAutoFamily = App.Settings.LetterAutoFamily,
@@ -597,15 +620,15 @@ public partial class ResultWindow
         };
     }
 
-    /// <summary>식자 전 원고(base)에 현재 블록·스타일로 글자를 다시 그린다. 그렸으면 true — 못 그렸으면 상태 줄에 까닭을 남기고 false
-    /// (식자 전 원고가 잠겨 있으면 렌더가 던진다 — 전에는 받는 곳이 없어 앱이 꺼졌다, 2026-11-13 점검 9번).</summary>
+    /// <summary>식자 전 원고에 현재 블록·스타일로 글자를 다시 그림</summary>
+    /// <returns>그렸으면 true, 실패(원고 잠김 등)면 상태 줄에 까닭을 남기고 false</returns>
     private bool ApplyLettering()
     {
         if (_sidecar == null) return false;
         var tmp = Path.Combine(Path.GetTempPath(), $"neko-relett-{Guid.NewGuid():N}.png");
         try
         {
-            // 사이드카에 박제한 원본 크기로 환산한다 — 원고를 옮겼거나 지웠어도 편집 화면(LetterShown)처럼 제자리에 그린다
+            // 사이드카의 원본 크기로 환산 (원고를 옮기거나 지워도 편집 화면처럼 제자리에 그림)
             TextRenderer.RenderBlocks(_sidecar.BasePath, _sidecar.Source, _sidecar.SrcW, _sidecar.SrcH, _letterBlocks, tmp, LetterStyle(), LetterCommon());
             var rendered = ImgIo.Read(tmp);
             if (rendered.Empty()) { rendered.Dispose(); TxtStatus.Text = Loc.T("다시 식자에 실패했다냥"); return false; }
@@ -614,11 +637,11 @@ public partial class ResultWindow
             BtnUndo.IsEnabled = true;
             _dirty = true;
             BtnSave.IsEnabled = true;
-            _letterPreview = true;   // 최종 렌더 결과를 보여준다 — 그림 클릭으로 편집 복귀
+            _letterPreview = true;   // 최종 렌더 결과를 보여 줌 (그림 클릭으로 편집 복귀)
             _editBlock = -1; _letterStale = true;
             bool blocksSaved = SaveLetterSidecar();   // 고친 블록이 다음 다시 렌더링에도 쓰이게
-            _letterDirty = false;    // 고친 글은 이제 결과 그림(_img)에 들어 있다 — 결과물로 쓰는 것은 [저장]의 몫(_dirty)
-            RefreshManualMaskBase(); // 저장 마스크 없는 장의 마스크 보기 바닥도 새 결과물로
+            _letterDirty = false;    // 고친 글은 이제 _img에 들어 있음 (결과물에 쓰는 건 [저장]의 몫)
+            RefreshManualMaskBase(); // 저장 마스크 없는 장의 마스크 보기 바탕도 새 결과물로
             Redraw();
             TxtStatus.Text = Loc.F($"최종 렌더링 미리보기 (블록 {_letterBlocks.Count}개)다냥 — [저장] 또는 그림 클릭으로 다시 편집")
                            + (blocksSaved ? "" : Loc.T(" · ⚠ 고친 글을 저장하지 못했다냥(다시 렌더링하면 옛 글로 돌아간다냥)"));
@@ -628,8 +651,8 @@ public partial class ResultWindow
         finally { try { File.Delete(tmp); } catch { } }
     }
 
-    /// <summary>풍선 자리마다 선택 상자를 띄운다 (포토샵의 이동 도구처럼). 글은 아래 깔린 그림(LetterShown — 실제 식자)이 보여 준다.
-    /// 클릭 = 선택, 끌기 = 옮기기, 오른쪽 아래 손잡이 = 늘리기, 두 번 클릭 = 그 자리에서 글 고치기(그 풍선만 텍스트박스가 뜬다).</summary>
+    /// <summary>풍선 자리마다 선택 상자를 띄움 (글은 아래 깔린 그림 LetterShown이 보여 줌)</summary>
+    /// <remarks>클릭 선택 · 끌기 옮기기 · 손잡이 늘리기·돌리기 · 두 번 클릭 제자리 글 고치기</remarks>
     private void RebuildLetterBoxes()
     {
         _rebuildingBoxes = true;
@@ -637,29 +660,30 @@ public partial class ResultWindow
         finally { _rebuildingBoxes = false; }
         if (_sidecar == null || _baseImg == null) return;
 
-        var bs = LetterScaleNow(_sidecar, _baseImg);   // 원본 → 결과 좌표 (축별 — 최종 식자와 같은 비율)
-        var layouts = _liveLayouts;                    // 깔린 그림과 같은 계산 — 풍선마다의 자리와 글자 크기
+        var bs = LetterScaleNow(_sidecar, _baseImg);   // 원본 → 결과 좌표 (축별, 최종 식자와 같은 비율)
+        var layouts = _liveLayouts;                    // 깔린 그림과 같은 계산 (풍선별 자리·글자 크기)
         int selected = CmbBlocks.SelectedIndex;
 
         for (int n = 0; n < _letterBlocks.Count && n < layouts.Count; n++)
         {
             int i = n;
             var b = _letterBlocks[i];
-            if (b.Hidden) continue;   // 숨긴 블록은 상자도 없다 (PlanLayout도 Size 0을 준다)
+            if (b.Hidden) continue;   // 숨긴 블록은 상자도 없음 (PlanLayout도 Size 0을 줌)
 
-            // 자리(풍선 쪽으로 넓힌 사각형)와 크기는 렌더와 같은 값 — 손으로 잡은 블록은 블록 사각형을 조금 안으로 들인 글 자리(90% × 94%)
+            // 자리·크기는 렌더와 같은 값 (손으로 잡은 블록은 사각형을 안으로 들인 90% × 94%가 글 자리)
             var rect = layouts[i].Rect;
             double w = rect.Width * _scale, h = rect.Height * _scale;
             if (w < 8 || h < 8) continue;
 
-            // 포토샵처럼 옮기고(끌기) 늘리는(오른쪽 아래 모서리) 컨테이너 — 배경이 투명해도 클릭을 받는다
+            // 선택 상자 컨테이너 (배경이 투명해도 클릭을 받음)
             var host = new Grid { Width = w, Height = h, Tag = i, Background = Brushes.Transparent, Cursor = Cursors.SizeAll };
-            // 이 상자가 놓인 자리(식자할 그림 좌표) — 띄운 자리로 시작해, 옮기거나 늘려서 놓을 때마다 그 자리로 바뀐다.
-            // 누르기만 하고 놓았는지를 이것으로 가린다. 확대 배율과 비율은 상자를 띄운 지금 값을 쥐고 있다가 놓을 때 그대로 되돌린다.
+            // placed = 상자가 놓인 자리(식자할 그림 좌표), 놓을 때마다 바뀜 — 누르기만 했는지 가리는 데 씀
+            // 확대 배율·비율은 띄울 때 값을 쥐고 있다가 놓을 때 그대로 되돌림
             double zoom = _scale;
             LetterBox placed = default;
             void Commit() => placed = CommitBoxRect(host, placed, zoom, bs);
-            // 돌린 글은 상자도 같이 돌려 보여 준다(가운데 기준 — 식자도 자리 가운데를 축으로 돌린다). Thumb의 끌기 값은 돌아간 상자 기준이라 화면 방향으로 되돌려 쓴다.
+            // 돌린 글은 상자도 같이 돌려 보임 (가운데 기준, 식자와 같음)
+            // Thumb 끌기 값은 돌아간 상자 기준이라 화면 방향으로 되돌려 씀
             var turn = new RotateTransform(b.RotationDeg);
             host.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
             host.RenderTransform = turn;
@@ -669,30 +693,30 @@ public partial class ResultWindow
                 return (dx * c - dy * s, dx * s + dy * c);
             }
 
-            host.Children.Add(new System.Windows.Shapes.Rectangle { IsHitTestVisible = false, SnapsToDevicePixels = true });   // 테두리 — StyleBoxes가 칠한다
-            // 상자에 마우스를 올리면 원문(OCR 글)이 뜬다 — 풍선을 고르지 않고도 어느 대사인지 본다(2026-11-26 사용자 요청). 원문이 없는 글([새 글 넣기])은 안 띄운다
+            host.Children.Add(new System.Windows.Shapes.Rectangle { IsHitTestVisible = false, SnapsToDevicePixels = true });   // 테두리 (StyleBoxes가 칠함)
+            // 마우스를 올리면 원문(OCR 글) 툴팁 — 풍선을 안 골라도 대사 확인. 원문 없는 글은 안 띄움
             if (b.ShownSource() is { Length: > 0 } srcTip)
                 host.ToolTip = new System.Windows.Controls.TextBlock
                 {
                     Text = srcTip, TextWrapping = TextWrapping.Wrap, MaxWidth = 360,
-                    Language = System.Windows.Markup.XmlLanguage.GetLanguage("ja-JP"),   // 원문은 대개 일본어(manga-ocr) — 한국어 화면에서도 한자를 일본 글꼴 자형으로(원문 칸과 같게)
+                    Language = System.Windows.Markup.XmlLanguage.GetLanguage("ja-JP"),   // 원문은 대개 일본어라 한자를 일본 글꼴 자형으로 (원문 칸과 같게)
                 };
 
             if (i == _editBlock)
             {
-                // 글을 고치는 중인 풍선: 그림에서는 빠져 있고(Render의 skip) 이 텍스트박스가 글을 보여 준다. 줄 나눔은 최종 식자와 조금 다를 수 있다.
+                // 글 고치는 중인 풍선은 그림에서 빠지고(Render의 skip) 이 텍스트박스가 글을 보여 줌 (줄 나눔은 최종과 조금 다를 수 있음)
                 float px = i < _drawnSizes.Length && _drawnSizes[i] > 0 ? _drawnSizes[i] : layouts[i].Size > 0 ? layouts[i].Size : 16;
                 var style = LetterStyle();
-                // 굵기·글꼴은 식자와 같은 판정으로(원문의 굵기·명조를 따라가는 블록 — TextRenderer.WithSourceStyle이 블록의 속성으로 풀어 준다)
+                // 굵기·글꼴은 식자와 같은 판정으로 (원문 따라가기는 TextRenderer.WithSourceStyle이 풀어 줌)
                 var shown = TextRenderer.WithSourceStyle(_letterBlocks, style)[i];
                 bool bold = shown.BoldOverride switch { 0 => false, 1 => true, _ => style.LetterBold };
-                // 식자(TextRenderer.Render)와 같은 규칙: 블록별 지정 > 쪽 설정(기본 검정, "auto"면 원문 색)
+                // 식자와 같은 규칙: 블록별 지정 > 쪽 설정 (기본 검정, "auto"면 원문 색)
                 var fg = !string.IsNullOrWhiteSpace(b.ColorOverride) ? ToMedia(b.ColorOverride, "#000000")
                     : AppSettings.IsAutoColor(style.LetterColorHex) ? ToMedia(b.FontColorHex, "#000000")
                     : ToMedia(style.LetterColorHex, "#000000");
                 var alignName = string.IsNullOrEmpty(b.Align) ? style.LetterAlign : b.Align;
-                // 텍스트박스에는 지금 그려진 줄들을 그대로 띄운다 — 줄을 직접 나눈 블록은 적은 그대로, 자동인 블록은 식자가 나눈 줄대로.
-                // 여기서 글을 건드리면 그 줄들이 블록에 박힌다(ManualLines) — 보이는 줄이 곧 식자되는 줄이다.
+                // 텍스트박스엔 지금 그려진 줄을 그대로 띄움 (직접 나눈 블록은 적은 대로, 자동은 식자가 나눈 대로)
+                // 여기서 글을 고치면 그 줄이 블록에 박힘(ManualLines)
                 string editText = b.Translation;
                 if (!b.ManualLines)
                     try { if (TextRenderer.DrawnLines(_baseImg, _letterBlocks, bs.X, bs.Y, style, i, LetterCommon()) is { Length: > 0 } drawn) editText = string.Join("\n", drawn); }
@@ -709,7 +733,7 @@ public partial class ResultWindow
                     FontStyle = b.Italic || style.LetterItalic ? FontStyles.Italic : FontStyles.Normal,
                     FontSize = Math.Max(6, px * _scale),
                     Foreground = new SolidColorBrush(fg),
-                    Style = null,   // 테마(WPF-UI)의 텍스트박스 틀을 쓰지 않는다 — 어두운 테마에서는 커서가 들어가면 바탕이 짙은 회색이 되어 원고 위의 글이 묻혔다
+                    Style = null,   // 테마 틀을 안 씀 (어두운 테마에선 바탕이 짙은 회색이 돼 원고 위 글이 묻힘)
                     Background = new SolidColorBrush(Color.FromArgb(170, 255, 255, 255)),
                     CaretBrush = new SolidColorBrush(fg),
                     BorderThickness = new Thickness(0),
@@ -719,7 +743,7 @@ public partial class ResultWindow
                 };
                 tb.TextChanged += LetterBox_TextChanged;
                 tb.PreviewKeyDown += (_, a) => { if (a.Key == Key.Escape) { a.Handled = true; EndLetterEdit(); } };
-                // 다른 칸으로 커서가 가면 글 고치기를 끝낸다. 상자를 다시 띄우느라(확대 등) 사라지는 것은 끝이 아니다.
+                // 다른 칸으로 커서가 가면 글 고치기를 끝냄 (상자를 다시 띄우느라 사라지는 건 끝이 아님)
                 tb.LostKeyboardFocus += (_, _) =>
                 {
                     if (_rebuildingBoxes) return;
@@ -731,7 +755,7 @@ public partial class ResultWindow
             }
             else
             {
-                // 클릭 = 선택, 끌기 = 옮기기, 두 번 클릭 = 글 고치기. 몸통은 보이지 않는 Thumb이 덮어 끌기를 받는다.
+                // 몸통을 보이지 않는 Thumb이 덮어 끌기를 받음 (클릭 선택, 두 번 클릭 글 고치기)
                 var body = new System.Windows.Controls.Primitives.Thumb { Template = InvisibleThumb, Cursor = Cursors.SizeAll, Tag = "body" };
                 double movedX = 0, movedY = 0;
                 bool moving = false;
@@ -739,8 +763,8 @@ public partial class ResultWindow
                 body.DragDelta += (_, a) =>
                 {
                     movedX += a.HorizontalChange; movedY += a.VerticalChange;
-                    if (!moving && Math.Abs(movedX) + Math.Abs(movedY) < 4) return;   // 클릭하다 조금 흔들린 것은 옮기기가 아니다
-                    // 처음 움직일 때 그동안 쌓인 만큼을 한꺼번에 옮긴다 — 커서와 상자가 어긋나지 않게
+                    if (!moving && Math.Abs(movedX) + Math.Abs(movedY) < 4) return;   // 클릭하다 조금 흔들린 건 옮기기가 아님
+                    // 처음 움직일 때 쌓인 만큼 한꺼번에 옮김 (커서와 상자가 안 어긋나게)
                     var (dx, dy) = ToCanvas(moving ? a.HorizontalChange : movedX, moving ? a.VerticalChange : movedY);
                     moving = true;
                     Canvas.SetLeft(host, Canvas.GetLeft(host) + dx);
@@ -748,15 +772,15 @@ public partial class ResultWindow
                 };
                 body.DragCompleted += (_, _) => { if (moving) Commit(); moving = false; };
                 host.Children.Add(body);
-                // 터널링 단계에서 받는다 — Thumb이 누름을 먹기 전에 선택·두 번 클릭을 본다
+                // 터널링 단계에서 받음 (Thumb이 누름을 먹기 전에 선택·두 번 클릭을 봄)
                 host.PreviewMouseLeftButtonDown += (_, a) =>
                 {
                     if (_busy) { a.Handled = true; return; }
-                    if (_spaceDown) { a.Handled = true; StartPan(a); return; }   // 손 도구 — 상자 위에서도 화면을 끈다
-                    if (_addingBlock) { a.Handled = true; AddBlockAt(a.GetPosition(EditLayer)); return; }   // 새 글 자리를 고르는 중 — 다른 풍선 위여도 그 자리에 넣는다
+                    if (_spaceDown) { a.Handled = true; StartPan(a); return; }   // 손 도구 — 상자 위에서도 화면을 끎
+                    if (_addingBlock) { a.Handled = true; AddBlockAt(a.GetPosition(EditLayer)); return; }   // 새 글 자리를 고르는 중 — 다른 풍선 위여도 그 자리에 넣음
                     if (_editBlock >= 0)
                     {
-                        // 다른 풍선의 글 고치기를 끝낸다 — 상자들이 새로 떠서 이 상자는 사라졌다
+                        // 다른 풍선의 글 고치기를 끝냄 (상자들이 새로 떠서 이 상자는 사라짐)
                         a.Handled = true;
                         EndLetterEdit();
                         SelectBlock(i);
@@ -766,7 +790,7 @@ public partial class ResultWindow
                     if (a.ClickCount >= 2 && a.OriginalSource is DependencyObject src && IsInside(src, body)) { a.Handled = true; BeginLetterEdit(i); }
                 };
 
-                // 여덟 방향 손잡이(포토샵의 변형 상자처럼) — 잡은 쪽만 움직이고 맞은편 변·모서리는 제자리에 있다(돌린 상자에서도).
+                // 여덟 방향 손잡이 — 잡은 쪽만 움직이고 맞은편 변·모서리는 제자리 (돌린 상자에서도)
                 foreach (var (hx, hy, tag, cursor) in BoxHandles)
                 {
                     var grip = new System.Windows.Controls.Primitives.Thumb
@@ -780,7 +804,7 @@ public partial class ResultWindow
                     {
                         double w0 = host.Width, h0 = host.Height;
                         double w1 = Math.Max(24, w0 + hx * a.HorizontalChange), h1 = Math.Max(20, h0 + hy * a.VerticalChange);
-                        var (cx, cy) = ToCanvas(hx * (w1 - w0) / 2, hy * (h1 - h0) / 2);   // 상자 가운데가 옮겨 갈 만큼(화면 방향)
+                        var (cx, cy) = ToCanvas(hx * (w1 - w0) / 2, hy * (h1 - h0) / 2);   // 상자 가운데가 옮겨 갈 만큼 (화면 방향)
                         Canvas.SetLeft(host, Canvas.GetLeft(host) + cx - (w1 - w0) / 2);
                         Canvas.SetTop(host, Canvas.GetTop(host) + cy - (h1 - h0) / 2);
                         host.Width = w1; host.Height = h1;
@@ -789,7 +813,7 @@ public partial class ResultWindow
                     host.Children.Add(grip);
                 }
 
-                // 돌리기 손잡이: 위쪽 가운데에서 조금 떨어진 동그라미. 끌면 상자 가운데를 축으로 돈다 — Shift는 15°씩, 0° 근처는 0°에 붙는다.
+                // 돌리기 손잡이 (위쪽 동그라미) — 상자 가운데를 축으로 돎. Shift는 15°씩, 0° 근처는 0°에 붙음
                 host.Children.Add(new Border
                 {
                     Width = 1.5, Height = 16, Background = Brushes.HotPink, IsHitTestVisible = false, Tag = "stem",
@@ -801,7 +825,7 @@ public partial class ResultWindow
                     VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, -29, 0, 0),
                     ToolTip = Loc.T("끌어서 돌린다냥 (Shift: 15°씩)"),
                 };
-                double armX = 0, armY = 0;   // 상자 가운데에서 손잡이까지(화면 방향)
+                double armX = 0, armY = 0;   // 상자 가운데에서 손잡이까지 (화면 방향)
                 spin.DragStarted += (_, _) => (armX, armY) = ToCanvas(0, -(host.Height / 2 + 22));
                 spin.DragDelta += (_, a) =>
                 {
@@ -836,10 +860,10 @@ public partial class ResultWindow
         { bool was = _syncingBlockUi; _syncingBlockUi = true; TxtBlockText.Text = _letterBlocks[selected].Translation; _syncingBlockUi = was; }
     }
 
-    /// <summary>상자의 몸통을 덮는 보이지 않는 Thumb의 틀 — 투명한 바탕만 있다(클릭·끌기는 받는다).</summary>
+    /// <summary>보이지 않는 몸통 Thumb의 틀 (투명 바탕, 클릭·끌기는 받음)</summary>
     private static readonly ControlTemplate InvisibleThumb = MakeInvisibleThumb();
 
-    /// <summary>여덟 방향 손잡이 — (가로 쪽, 세로 쪽, 이름, 커서). 오른쪽 아래의 이름 "size"는 손잡이가 하나뿐이던 때부터의 것이다.</summary>
+    /// <summary>여덟 방향 손잡이 (가로 쪽, 세로 쪽, 이름, 커서)</summary>
     private static readonly (int X, int Y, string Tag, System.Windows.Input.Cursor Cursor)[] BoxHandles =
     [
         (-1, -1, "nw", Cursors.SizeNWSE), (0, -1, "n", Cursors.SizeNS), (1, -1, "ne", Cursors.SizeNESW),
@@ -847,9 +871,12 @@ public partial class ResultWindow
         (-1, 1, "sw", Cursors.SizeNESW), (0, 1, "s", Cursors.SizeNS), (1, 1, "size", Cursors.SizeNWSE),
     ];
 
-    /// <summary>손잡이의 틀 — 흰 바탕에 분홍 테두리(어두운 그림·밝은 그림 어디서나 보이게). 돌리기 손잡이는 동그랗다.</summary>
+    /// <summary>손잡이 틀 (흰 바탕에 분홍 테두리라 어두운·밝은 그림 어디서나 보임), 돌리기 손잡이는 동그라미</summary>
     private static readonly ControlTemplate HandleThumb = MakeHandleThumb(1.5), RoundThumb = MakeHandleThumb(7);
 
+    /// <summary>손잡이 Thumb의 틀을 만듦</summary>
+    /// <param name="radius">모서리 둥글기</param>
+    /// <returns>봉인된 틀</returns>
     private static ControlTemplate MakeHandleThumb(double radius)
     {
         var border = new FrameworkElementFactory(typeof(Border));
@@ -862,6 +889,8 @@ public partial class ResultWindow
         return template;
     }
 
+    /// <summary>보이지 않는(투명 바탕) Thumb의 틀을 만듦</summary>
+    /// <returns>봉인된 틀</returns>
     private static ControlTemplate MakeInvisibleThumb()
     {
         var border = new FrameworkElementFactory(typeof(Border));
@@ -871,6 +900,7 @@ public partial class ResultWindow
         return template;
     }
 
+    /// <summary>node가 ancestor 안에 있는지 (비주얼·논리 트리를 따라 올라가며 봄)</summary>
     private static bool IsInside(DependencyObject? node, DependencyObject ancestor)
     {
         for (; node != null; node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
@@ -878,7 +908,7 @@ public partial class ResultWindow
         return false;
     }
 
-    /// <summary>선택한 풍선의 상자만 또렷하게(분홍 테두리 + 여덟 방향 손잡이 + 돌리기 손잡이), 나머지는 옅은 점선으로.</summary>
+    /// <summary>선택한 풍선의 상자만 또렷하게(분홍 테두리·손잡이), 나머지는 옅은 점선으로</summary>
     private void StyleBoxes()
     {
         int selected = CmbBlocks.SelectedIndex;
@@ -900,11 +930,11 @@ public partial class ResultWindow
                 else if (inner is Border { Tag: "stem" } stem)
                     stem.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
             }
-            Canvas.SetZIndex(host, on ? 1 : 0);   // 겹친 상자에서는 고른 것이 위 — 손잡이를 잡을 수 있게
+            Canvas.SetZIndex(host, on ? 1 : 0);   // 겹친 상자에선 고른 것이 위 (손잡이를 잡을 수 있게)
         }
     }
 
-    /// <summary>그 풍선의 글을 그 자리에서 고치기 시작한다 — 그림에서 그 풍선을 빼고 텍스트박스를 띄운다.</summary>
+    /// <summary>그 풍선의 글을 그 자리에서 고치기 시작함 (그림에서 그 풍선을 빼고 텍스트박스를 띄움)</summary>
     private void BeginLetterEdit(int i)
     {
         if (i < 0 || i >= _letterBlocks.Count || _letterBlocks[i].Hidden) return;
@@ -913,31 +943,30 @@ public partial class ResultWindow
         TxtStatus.Text = Loc.T("글을 고치는 중이다냥 — Enter로 줄 나눔, 다른 곳 클릭이나 Esc로 끝");
     }
 
-    /// <summary>제자리 글 고치기를 끝낸다 — 고친 글로 다시 식자한 그림을 보여 준다.</summary>
+    /// <summary>제자리 글 고치기를 끝냄 (고친 글로 다시 식자한 그림을 보여 줌)</summary>
     private void EndLetterEdit()
     {
         if (_editBlock < 0) return;
         int i = _editBlock;
         _editBlock = -1;
         _selectAllOnEdit = false;
-        // 아무것도 적지 않은 새 글은 남기지 않는다(포토샵이 빈 글 레이어를 지우듯)
+        // 아무것도 안 적은 새 글은 남기지 않음
         if (i < _letterBlocks.Count && _letterBlocks[i].Added && string.IsNullOrWhiteSpace(_letterBlocks[i].Translation)) { RemoveBlock(i); return; }
         RefreshLetter();
     }
 
-    /// <summary>상자의 화면 좌표를 식자할 그림 좌표로(÷ 확대 배율).</summary>
+    /// <summary>상자의 화면 좌표를 식자할 그림 좌표로 바꿈 (÷ 확대 배율)</summary>
     private static LetterBox BoxOf(Grid host, double zoom) =>
         new(Canvas.GetLeft(host) / zoom, Canvas.GetTop(host) / zoom, host.Width / zoom, host.Height / zoom);
 
-    /// <summary>상자를 놓았을 때(끌기를 끝냈거나 손잡이의 DragCompleted) — 옮기거나 늘렸으면 그 자리를 원본 좌표로 되돌려 블록에 저장한다.
-    /// ManualRect가 켜져 이후 렌더에서 자동 폭 넓히기를 건너뛴다. 돌려주는 값은 상자가 지금 놓인 자리(다음에 놓을 때의 기준).
-    /// <para>placed(상자를 띄운 자리, 또는 지난번에 놓은 자리) 그대로면 아무것도 바꾸지 않는다 — 손잡이를 누르기만 하고 놓아도 DragCompleted가 온다.
-    /// v1.8.2까지는 그때도 상자 자리를 블록에 저장해서, 자동으로 놓인 블록이 손으로 잡은 블록이 되고 손으로 잡은 블록은 누를 때마다 줄었다.</para>
-    /// <para>저장하는 사각형은 상자 그대로가 아니라 상자가 '글 자리'가 되는 블록이다(<see cref="LetterScale.CommitBox"/>) — 렌더가 손으로 잡은 블록을
-    /// 안으로 들여 그리는 만큼 넓혀 둬야 다시 띄운 상자와 최종 식자가 놓은 자리에 온다.</para>
-    /// <para>shownWith는 이 상자를 띄울 때 쓴 비율이다. 화면 → 결과 좌표(÷ 확대 배율) → 원본 좌표(÷ 축별 비율)를 띄울 때와 같은 값으로 되돌려야
-    /// 저장한 블록이 놓은 자리에 그려진다 — 가로 비율 하나로 되돌리면 채색한 쪽에서 세로가 어긋났고, 놓는 순간의 비율을 다시 구하면
-    /// 띄울 때 원본이 잠겨 비율 1로 띄운 상자(원본 크기가 0인 사이드카)가 잠금이 풀린 뒤 실제 비율로 되돌려져 쪽 밖 좌표로 저장됐다(글이 알림 없이 빠진다).</para></summary>
+    /// <summary>상자를 놓았을 때 옮기거나 늘렸으면 그 자리를 원본 좌표로 블록에 저장함</summary>
+    /// <remarks>placed 그대로면 안 바꿈 (손잡이만 눌러도 DragCompleted가 옴). 저장하면 ManualRect가 켜져 자동 폭 넓히기를 건너뜀
+    /// 저장 사각형은 상자 그대로가 아니라 상자가 '글 자리'가 되는 블록 (LetterScale.CommitBox)
+    /// 비율은 띄울 때 값(shownWith)으로 되돌림 — 놓을 때 다시 구하면 원본이 잠겼던 상자가 쪽 밖 좌표로 저장돼 글이 빠짐</remarks>
+    /// <param name="placed">상자를 띄운 자리나 지난번에 놓은 자리 (식자할 그림 좌표)</param>
+    /// <param name="zoom">띄울 때의 확대 배율</param>
+    /// <param name="shownWith">띄울 때 쓴 비율</param>
+    /// <returns>상자가 지금 놓인 자리 (다음에 놓을 때의 기준)</returns>
     private LetterBox CommitBoxRect(Grid host, LetterBox placed, double zoom, LetterScale shownWith)
     {
         var now = BoxOf(host, zoom);
@@ -945,40 +974,43 @@ public partial class ResultWindow
         if (shownWith.CommitBox(placed, now) is not { } r) return placed;
         SetBlock(i, _letterBlocks[i] with { X1 = r.X1, Y1 = r.Y1, X2 = r.X2, Y2 = r.Y2, ManualRect = true });
         TxtStatus.Text = Loc.T("블록 자리·크기를 바꿨다냥 — [다시 식자]로 반영하라냥");
-        // 놓은 자리에 다시 식자해 보여 준다 — 지금은 손잡이의 이벤트 안이라 상자를 갈아 끼우는 일은 이벤트가 끝난 뒤로 미룬다
+        // 놓은 자리에 다시 식자해 보임 — 지금은 손잡이 이벤트 안이라 상자 교체는 이벤트가 끝난 뒤로 미룸
         Dispatcher.BeginInvoke(RefreshLetter);
         return now;
     }
 
-    // 같은 쪽(같은 사이드카·같은 식자 전 원고)이면 지난 비율을 다시 쓴다 — 원본 크기(SrcW·SrcH)가 0인 사이드카는 원본 파일을 읽어야
-    // 크기를 아는데, 편집 화면은 속성 입력마다 다시 그린다. 쪽이 바뀌면 참조가 달라 저절로 다시 구한다(ToBitmapCached와 같은 방식).
-    // 앱이 쓴 식자 사이드카는 처음(v0.6.0)부터 원본 크기를 저장한다 — 0은 손으로 만들거나 고친 사이드카에서만 온다.
+    // 같은 쪽(같은 사이드카·식자 전 원고)이면 지난 비율을 재사용 — 원본 크기가 0인 사이드카는 파일을 읽어야 해서 입력마다 구하면 느림
+    // 쪽이 바뀌면 참조가 달라 저절로 다시 구함 (ToBitmapCached와 같은 방식)
     private (LetterSidecar Sidecar, Mat Base, LetterScale Scale)? _letterScale;
 
-    /// <summary>블록 좌표(원본 기준) → 식자 전 원고 좌표의 축별 비율. 최종 식자(TextRenderer.RenderBlocks — [다시 식자], --reletter)와
-    /// 같은 계산(<see cref="LetterScale.Resolve"/>)이라 원본 크기가 0인 사이드카(손으로 만든 것)도 최종과 같은 자리에 상자를 띄운다.</summary>
+    /// <summary>원본 기준 블록 좌표 → 식자 전 원고 좌표의 축별 비율 (최종 식자와 같은 계산)</summary>
+    /// <returns>축별 비율 (원본이 잠겨 못 구하면 1)</returns>
     private LetterScale LetterScaleNow(LetterSidecar sc, Mat baseImg)
     {
         if (_letterScale is { } c && ReferenceEquals(c.Sidecar, sc) && ReferenceEquals(c.Base, baseImg)) return c.Scale;
         LetterScale scale;
-        // 원본이 잠겨 있으면 Resolve가 던진다(최종 식자도 그때는 실패한다) — 창을 죽이지 않게 비율 1로 띄우고, 다음에 다시 읽게 기억하지 않는다.
-        // 그렇게 띄운 상자를 놓으면 띄울 때의 비율(1)로 되돌린다 — 상자마다 띄울 때의 비율을 쥐고 있다(RebuildLetterBoxes → CommitBoxRect).
+        // 원본이 잠겨 Resolve가 던지면 (최종 식자도 실패) 창이 안 죽게 비율 1로 띄우고 기억은 안 함
+        // 그 상자는 놓을 때도 띄울 때 비율(1)로 되돌림 (RebuildLetterBoxes → CommitBoxRect)
         try { scale = LetterScale.Resolve(baseImg.Width, baseImg.Height, sc.SrcW, sc.SrcH, sc.Source); }
         catch { return LetterScale.One; }
         _letterScale = (sc, baseImg, scale);
         return scale;
     }
 
+    /// <summary>제자리 텍스트박스를 고치면 블록에 저장하고 글 칸에도 반영함</summary>
     private void LetterBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (sender is not TextBox tb || tb.Tag is not int i || i >= _letterBlocks.Count) return;
-        if (_syncingBlockUi) return;   // 글 칸에서 친 것을 받아 적는 중 — 블록은 글 칸 쪽이 이미 바꿨다
-        // 텍스트박스에 보이는 줄이 곧 식자되는 줄이다 — 여기서 고친 글은 줄을 직접 나눈 것으로 둔다
+        if (_syncingBlockUi) return;   // 글 칸에서 친 걸 받아 적는 중 — 블록은 글 칸 쪽이 이미 바꿈
+        // 텍스트박스에 보이는 줄이 곧 식자되는 줄 — 여기서 고친 글은 줄을 직접 나눈 것으로 둠
         SetBlock(i, _letterBlocks[i] with { Translation = tb.Text.Replace("\r\n", "\n"), ManualLines = true }, "text:" + i);
         if (CmbBlocks.SelectedIndex == i)
         { _syncingBlockUi = true; TxtBlockText.Text = tb.Text; ChkBManualLines.IsChecked = true; _syncingBlockUi = false; }
     }
 
+    /// <summary>#RRGGBB를 WPF 색으로 바꿈</summary>
+    /// <param name="hex">#RRGGBB (비었으면 fallbackHex를 씀)</param>
+    /// <returns>WPF 색 (못 읽으면 검정)</returns>
     private static Color ToMedia(string hex, string fallbackHex)
     {
         var h = string.IsNullOrWhiteSpace(hex) ? fallbackHex : hex;

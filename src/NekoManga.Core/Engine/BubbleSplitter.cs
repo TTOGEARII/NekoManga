@@ -2,29 +2,27 @@ using OpenCvSharp;
 
 namespace NekoManga.Core.Engine;
 
-/// <summary>맞닿은 말풍선 묶음을 풍선별 블록으로 나눈다.
-/// CTD의 blk 검출은 가까운 텍스트를 한 블록으로 묶기 때문에, 테두리가 붙은 말풍선 2~3개가
-/// 블록 하나로 잡히면 OCR·번역·식자가 전부 한 덩어리로 흘러 풍선 경계를 무시한 식자가 된다
-/// (실제 원고 07p — 세 풍선의 대사가 한 문단으로 합쳐짐).
-///
-/// 판별 근거(실측): 검출기가 텍스트 마스크를 이미 7px 팽창시켜 두므로, 같은 풍선 안의
-/// 글 기둥들은 여기서 5px만 더 불리면 반드시 한 덩어리로 붙는다 (단일 풍선 4곳 전부 1덩어리).
-/// 반면 다른 풍선의 글 사이에는 테두리·여백이 있어 떨어져 남는다 (2풍선→2, 3풍선→3 일치).
-/// 결합 풍선(내부 흰 영역이 이어진 형태)도 글 간격은 유지되므로 이 기준이 통한다 —
-/// 흰 영역 분리나 침식(목 자르기)은 결합 풍선에서 전부 실패했다.</summary>
+/// <summary>말풍선 블록을 풍선 단위로 나누고 합침 (Split · MergeSiblings · SplitOffGiants)</summary>
+/// <remarks>CTD는 가까운 글을 한 블록으로 묶어서 테두리가 붙은 풍선 2~3개가 블록 하나로 잡히면 OCR·번역·식자가 한 덩어리가 됨.
+/// 나누는 기준: 검출기가 마스크를 7px 불려 두므로 같은 풍선 안의 글 기둥은 5px만 더 불려도 붙고, 다른 풍선의 글 사이엔 테두리·여백이 있어 떨어짐.
+/// 결합 풍선도 글 간격은 유지돼 통함 (흰 영역 분리나 침식은 결합 풍선에서 다 실패)</remarks>
 public static class BubbleSplitter
 {
-    /// <summary>블록 안 텍스트가 떨어진 덩어리 여럿이면 덩어리별 블록, 아니면 원래 블록 하나.</summary>
+    /// <summary>블록 안 글이 떨어진 덩어리 여럿이면 덩어리(풍선)별 블록으로 나눔</summary>
+    /// <param name="img">쪽 그림 (BGR)</param>
+    /// <param name="textMask">감지기의 글자 마스크 (쪽 크기)</param>
+    /// <param name="block">나눌 블록</param>
+    /// <returns>풍선별 블록들 (나눌 게 없거나 실패하면 원래 블록 하나)</returns>
     public static List<DetectedBlock> Split(Mat img, Mat textMask, DetectedBlock block)
     {
         var one = new List<DetectedBlock> { block };
         try
         {
             var rect = new Rect(block.X1, block.Y1, block.X2 - block.X1, block.Y2 - block.Y1);
-            // 1.25배로는 가장자리 글이 잘려 덩어리 수를 틀리게 센다 (실측) — 넉넉히 1.6배
+            // 1.25배면 가장자리 글이 잘려 덩어리 수를 틀리게 셈 → 1.6배
             var roi = BubbleSolver.Enlarge(rect, 1.6, img.Width, img.Height);
             using var tm = new Mat(textMask, roi);
-            if (Cv2.CountNonZero(tm) < 300) return one;
+            if (Cv2.CountNonZero(tm) < 300) return one;   // 글자 픽셀이 너무 적음
 
             using var tdil = new Mat();
             Cv2.Dilate(tm, tdil, Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(5, 5)));
@@ -32,7 +30,7 @@ public static class BubbleSplitter
             using var tStats = new Mat();
             using var tCent = new Mat();
             int nText = Cv2.ConnectedComponentsWithStats(tdil, tLabels, tStats, tCent, PixelConnectivity.Connectivity8);
-            if (nText <= 2) return one; // 덩어리 하나 — 풍선 하나
+            if (nText <= 2) return one; // 덩어리 하나 = 풍선 하나
 
             long totalArea = 0;
             var comps = new List<(int Area, Rect Box)>();
@@ -47,25 +45,25 @@ public static class BubbleSplitter
                     tStats.At<int>(ti, (int)ConnectedComponentsTypes.Height))));
             }
 
-            // 잡티(획 조각·테두리 잔상)는 버리고, 의미 있는 덩어리가 둘 이상일 때만 분할.
-            // 1.6배 ROI에 끌려 들어온 이웃 블록의 글(원래 박스 밖)은 제외 — 중복 블록 방지.
+            // 잡티(획 조각·테두리 잔상)는 버리고 덩어리가 둘 이상일 때만 나눔
+            // ROI에 끌려 들어온 이웃 블록의 글(원래 박스 밖)은 제외 (중복 블록 방지)
             var origLocal = new Rect(rect.X - roi.X, rect.Y - roi.Y, rect.Width, rect.Height);
             var majors = comps.Where(c =>
             {
-                if (c.Area < Math.Max(150, totalArea * 0.06)) return false;
+                if (c.Area < Math.Max(150, totalArea * 0.06)) return false;   // 잡티
                 var inter = c.Box.Intersect(origLocal);
                 return inter.Width > 0 && inter.Height > 0 &&
                        (double)inter.Width * inter.Height >= 0.3 * c.Box.Width * c.Box.Height;
             }).ToList();
             if (majors.Count < 2) return one;
 
-            // 같은 풍선 안에서 세로로 띄어 쓴 덩어리 재결합 — 같은 글 기둥(x 겹침 큼)이고
-            // 사이에 먹선(풍선 테두리)이 없으면 한 풍선이다 (p05 'ええっ!?'가 둘로 갈라진 실측 오분할).
-            // 다른 풍선이면 x가 어긋나거나(결합 풍선) 사이에 테두리 먹선이 지나간다.
+            // 세로로 띄어 쓴 덩어리는 다시 합침: 같은 글 기둥(x 겹침 큼)이고 사이에 먹선(풍선 테두리)이 없으면 한 풍선
+            // 다른 풍선이면 x가 어긋나거나 (결합 풍선) 사이에 테두리 먹선이 지나감
             using var imRoi = new Mat(img, roi);
             using var gray = new Mat();
             Cv2.CvtColor(imRoi, gray, ColorConversionCodes.BGR2GRAY);
-            // 단, 겹친 풍선(이음선 없이 안이 이어진 풍선)이 위아래로 놓이면 사이에 먹선이 없다 — 목이 가르면 다시 붙이지 않는다(NeckBetween).
+            // 겹친 풍선(안이 이어진 풍선)은 위아래로 놓여도 사이에 먹선이 없으므로, 목이 가르면 다시 안 붙임 (NeckBetween)
+            // 쪽 그레이는 처음 쓸 때 한 번만 만듦
             Mat? pageGray = null;
             bool Neck(Rect a, Rect b)
             {
@@ -104,21 +102,18 @@ public static class BubbleSplitter
         }
         catch
         {
-            return one; // 분할은 보너스 — 실패하면 원래 블록 그대로
+            return one; // 분할은 보너스: 실패하면 원래 블록 그대로
         }
     }
 
-    /// <summary>같은 풍선 안에서 따로 잡힌 이웃 블록을 하나로 합친다 — Split의 반대 방향 보정.
-    ///
-    /// 실측(401ちゃん 05·06·11·12·13·22p): 세로쓰기 풍선의 글 기둥들이 기둥마다 블록으로 갈라졌다
-    /// ("ここんとこ" | "ずっとじゃないですかー", "そう" | "だなぁ...", "して" | "いっぱい", "すまんな..." | "不器用で").
-    /// 기둥 하나는 폭이 40~60px뿐이라 각 블록이 좁은 세로 띠 안에 번역문을 억지로 넣고, 옆 기둥의 번역과
-    /// 겹쳐 그려졌다. 원문도 반 토막씩 번역돼 "요즘" / "맨날이잖아요ー"처럼 문장이 끊긴다.
-    ///
-    /// 기준: 두 블록이 ① 나란히(세로 겹침 ≥ 작은 쪽 높이의 35%, 가로 틈 ≤ 글자 크기)거나
-    /// ② 위아래로(가로 겹침 ≥ 작은 쪽 폭의 절반, 세로 틈 ≤ 글자 크기) 붙어 있고, ③ 사이에 먹선(풍선 테두리)이
-    /// 없으면 같은 풍선이다. 글자 크기는 블록의 짧은 변(세로쓰기면 기둥 폭, 가로쓰기면 줄 높이)으로 잡는다.
-    /// 다른 풍선끼리는 테두리가 사이를 지나가거나(결합 풍선 포함) 틈이 글자 크기보다 훨씬 넓다.</summary>
+    /// <summary>같은 풍선 안에서 따로 잡힌 이웃 블록을 하나로 합침 (Split의 반대 방향 보정)</summary>
+    /// <remarks>세로쓰기 풍선의 글 기둥이 기둥마다 블록으로 갈라지면 번역문이 좁은 띠에 억지로 들어가 옆 기둥과 겹치고 문장도 끊김.
+    /// 같은 풍선 기준: 두 블록이 나란히 (세로 겹침 ≥ 작은 쪽 높이의 35%) 또는 위아래로 (가로 겹침 ≥ 작은 쪽 폭의 절반) 글자 크기 이내 틈으로 붙어 있고, 사이에 먹선(풍선 테두리)이 없음.
+    /// 글자 크기 = 블록의 짧은 변 (세로쓰기면 기둥 폭, 가로쓰기면 줄 높이). 다른 풍선끼리는 테두리가 사이를 지나가거나 틈이 글자 크기보다 훨씬 넓음</remarks>
+    /// <param name="img">쪽 그림 (BGR)</param>
+    /// <param name="textMask">감지기의 글자 마스크 (쪽 크기)</param>
+    /// <param name="blocks">블록들</param>
+    /// <returns>합친 블록들 (위→아래, 오른→왼 차례. 합칠 게 없거나 실패하면 그대로)</returns>
     public static List<DetectedBlock> MergeSiblings(Mat img, Mat textMask, IReadOnlyList<DetectedBlock> blocks)
     {
         if (blocks.Count < 2) return blocks.ToList();
@@ -127,8 +122,8 @@ public static class BubbleSplitter
             using var gray = new Mat();
             Cv2.CvtColor(img, gray, ColorConversionCodes.BGR2GRAY);
 
-            // 붙어 있는 짝마다의 판정(같은 흰 영역인가·목이 가르는가)은 서로 상관없이 그림만 읽는다 — 나란히 재고, 합치기는 전과 같은 차례로 한다(결과는 같다).
-            // 목 판정은 흰 영역이 창에 다 들어올 때까지 창을 넓혀 가며 쪽 전체를 여러 번 훑기도 한다(실측 2026-11-27: 한 쪽에 0.24~0.57초, 그 대부분이 이 판정)
+            // 짝마다 판정(같은 흰 영역인가·목이 가르는가)은 서로 무관하게 그림만 읽으므로 나란히 재고, 합치기는 차례대로 함
+            // 목 판정은 흰 영역이 창에 다 들어올 때까지 창을 넓혀 가며 쪽 전체를 여러 번 훑기도 해서 느림
             var pairs = new List<(int A, int B)>();
             for (int a = 0; a < blocks.Count; a++)
                 for (int b = a + 1; b < blocks.Count; b++)
@@ -155,17 +150,18 @@ public static class BubbleSplitter
         }
         catch
         {
-            return blocks.ToList(); // 합치기는 보너스 — 실패하면 그대로
+            return blocks.ToList(); // 합치기는 보너스: 실패하면 그대로
         }
     }
 
-    /// <summary>대사 블록에 붙어 잡힌 **손글씨 효과음의 획**을 갈라낸다 — 풍선 안의 글과, 그 풍선 밖에 놓인 훨씬 굵고 큰 획이 한 블록이면 둘로 나누고 뒤쪽에 <see cref="DetectedBlock.HandLettered"/>를 단다.
-    /// 2026-11-26 사용자 "이런 부분은 효과음이야"(실제 05쪽): 풍선 안 대사와 그 아래 그림 위의 큰 "ぐぷ"가 감지기 마스크에서 이어져(Split이 한 덩어리로 보고, MergeSiblings가 옆 기둥과 다시 합쳐)
-    /// 한 블록이 됐고, 대사를 지우면서 효과음의 획까지 LaMa로 지워졌다. OCR은 대사만 읽어 글로는 효과음인지 알 길이 없다 — 그림으로 가른다.
-    /// 기준(그 블록의 실측: 풍선이 마스크의 35%를 품고, 밖의 덩어리는 넓이 38,729px·굵기 120px, 안의 글 덩어리는 굵기 45px. 다른 31블록의 풍선 밖 조각은 넓이 1,600px·굵기 27px 이하):
-    /// ① 글을 가장 많이 품은 밝은 닫힌 영역(풍선 — 톤의 1~2px 줄·점은 닫기 연산으로 지우고 본다)이 창 가장자리에 닿지 않고 ② 블록 마스크의 <see cref="GiantCoverMin"/>~<see cref="GiantCoverMax"/>를 품으며
-    /// ③ 풍선 밖 덩어리의 넓이가 쪽의 <see cref="GiantAreaFrac"/> 이상이고 굵기가 쪽 너비의 <see cref="GiantThickFrac"/> 이상이면서 풍선 안 글 덩어리 굵기(중앙값)의 <see cref="GiantThickRatio"/>배 이상.
-    /// 풍선 밖으로 벗어난 **같은 크기의 대사**는 ③에 걸리지 않아 그대로다(갈라내면 번역되지 않고 남는다). 풍선이 없는 블록(그림 위의 글)은 가를 근거가 없어 그대로 둔다.</summary>
+    /// <summary>대사 블록에 붙은 손글씨 효과음 획을 떼어 냄 (뒤쪽 블록에 <see cref="DetectedBlock.HandLettered"/> 표시)</summary>
+    /// <remarks>풍선 안의 글과 풍선 밖의 훨씬 굵고 큰 획이 마스크에서 이어져 한 블록이 되면 대사를 지울 때 효과음 획까지 LaMa로 지워짐. OCR은 글로는 효과음인지 알 수 없어서 그림으로 가름.
+    /// 조건: 글을 가장 많이 품은 밝은 닫힌 영역(풍선)이 창 가장자리에 안 닿고, 풍선 밖에 풍선 안 글보다 훨씬 굵고 큰 덩어리가 있음 (문턱은 <see cref="GiantCoverMin"/> 등 Giant* 상수).
+    /// 풍선 밖으로 벗어난 같은 크기의 대사는 안 갈라냄 (갈라내면 번역되지 않고 남음). 풍선이 없는 블록(그림 위의 글)은 가를 근거가 없어 그대로 둠</remarks>
+    /// <param name="img">쪽 그림 (BGR)</param>
+    /// <param name="textMask">감지기의 글자 마스크 (쪽 크기)</param>
+    /// <param name="blocks">블록들</param>
+    /// <returns>가른 블록들 (가른 블록은 대사 + 효과음 둘)</returns>
     public static List<DetectedBlock> SplitOffGiants(Mat img, Mat textMask, IReadOnlyList<DetectedBlock> blocks)
     {
         var result = new List<DetectedBlock>(blocks.Count + 1);
@@ -180,7 +176,7 @@ public static class BubbleSplitter
                     if (gray == null) { gray = new Mat(); Cv2.CvtColor(img, gray, ColorConversionCodes.BGR2GRAY); }
                     parts = GiantOutsideBubble(gray, textMask, b);
                 }
-                catch { }   // 가르기는 보너스 — 실패하면 원래 블록 그대로
+                catch { }   // 가르기는 보너스: 실패하면 원래 블록 그대로
                 if (parts is { } p) { result.Add(p.Text); result.Add(p.Giant); }
                 else result.Add(b);
             }
@@ -189,18 +185,23 @@ public static class BubbleSplitter
         return result;
     }
 
-    /// <summary><see cref="SplitOffGiants"/>: 풍선이 품어야 하는 블록 마스크의 비율 범위 · 풍선 밖 덩어리의 넓이 하한(쪽 넓이 대비) · 굵기 하한(쪽 너비 대비) · 풍선 안 글 굵기 대비 배율.</summary>
+    /// <summary>SplitOffGiants: 풍선이 품어야 할 블록 마스크 비율 범위 · 풍선 밖 덩어리 넓이·굵기 하한 (쪽 대비) · 풍선 안 글 굵기 대비 배율</summary>
     internal const double GiantCoverMin = 0.10, GiantCoverMax = 0.90, GiantAreaFrac = 0.001, GiantThickFrac = 0.025, GiantThickRatio = 2.0;
-    /// <summary><see cref="SplitOffGiants"/>: 밝은 성분의 이 비율 넘게 블록 마스크가 덮으면 풍선이 아니라 글자 · 가른 뒤 어느 블록에도 못 드는 풍선 밖 마스크가 이 픽셀 수와 블록 마스크의 이 비율 가운데 큰 쪽을 넘으면 가르지 않는다.</summary>
+    /// <summary>SplitOffGiants: 밝은 성분을 이 비율 넘게 덮으면 풍선이 아니라 글자 · 가른 뒤 어느 블록에도 안 드는 풍선 밖 마스크가 이 픽셀 수·블록 비율 중 큰 쪽을 넘으면 안 가름</summary>
     internal const double GlyphLikeCover = 0.8, OrphanMaxShare = 0.05;
     internal const int OrphanMaxPx = 300;
 
+    /// <summary>블록 하나에서 풍선 안의 글과 풍선 밖의 거대한 획을 가름</summary>
+    /// <param name="gray">쪽 그림 (그레이)</param>
+    /// <param name="textMask">감지기의 글자 마스크 (쪽 크기)</param>
+    /// <param name="block">나눌 블록</param>
+    /// <returns>(대사 블록, 효과음 블록), 가를 근거가 없으면 null</returns>
     private static (DetectedBlock Text, DetectedBlock Giant)? GiantOutsideBubble(Mat gray, Mat textMask, DetectedBlock block)
     {
         var page = new Rect(0, 0, gray.Width, gray.Height);
         var rect = new Rect(block.X1, block.Y1, block.X2 - block.X1, block.Y2 - block.Y1) & page;
         if (rect.Width < 8 || rect.Height < 8) return null;
-        // 풍선 전체가 들어오게 넉넉한 창 — 긴 변의 절반(작은 블록은 150px)
+        // 풍선 전체가 들어오게 넉넉한 창 (긴 변의 절반, 작은 블록은 150px)
         int pad = Math.Max(150, Math.Max(rect.Width, rect.Height) / 2);
         var win = new Rect(rect.X - pad, rect.Y - pad, rect.Width + 2 * pad, rect.Height + 2 * pad) & page;
 
@@ -209,9 +210,9 @@ public static class BubbleSplitter
         using (var dst = new Mat(blockMask, new Rect(rect.X - win.X, rect.Y - win.Y, rect.Width, rect.Height)))
             src.CopyTo(dst);
         int total = Cv2.CountNonZero(blockMask);
-        if (total < 300) return null;
+        if (total < 300) return null;   // 글자 픽셀이 너무 적음
 
-        // 밝은 영역: 톤의 가는 줄·점(1~2px)은 3×3 닫기로 지우고 본다 — 줄무늬 풍선도 한 덩어리가 된다
+        // 밝은 영역: 톤의 가는 줄·점(1~2px)은 3×3 닫기로 지우고 봄 (줄무늬 풍선도 한 덩어리가 됨)
         using var g = new Mat(gray, win);
         using var closed = new Mat();
         using (var k3 = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 3))) Cv2.MorphologyEx(g, closed, MorphTypes.Close, k3);
@@ -221,20 +222,20 @@ public static class BubbleSplitter
         int n = Cv2.ConnectedComponentsWithStats(bright, labels, stats, cent, PixelConnectivity.Connectivity4);
         if (n <= 1) return null;
 
-        // 풍선 후보 = 블록 마스크와 가장 많이 겹치는 밝은 성분들. 속이 빈 효과음 글자의 흰 속도 밝은 성분이라(획이 굵으면 풍선보다 더 많이 겹친다)
-        // 하나만 보지 않고 위에서 셋까지 차례로 본다: "안은 가는 글, 밖은 굵은 획"이 성립하는 후보가 풍선이다(효과음의 속을 풍선으로 잡으면 밖이 가는 글이라 성립하지 않는다)
+        // 풍선 후보 = 블록 마스크와 가장 많이 겹치는 밝은 성분 (속 빈 효과음 글자의 흰 속도 해당하므로 위에서 셋까지 봄)
+        // "안은 가는 글, 밖은 굵은 획"이 성립하는 후보가 풍선 (효과음의 속을 풍선으로 잡으면 밖이 가는 글이라 안 성립함)
         var candidates = new List<(int Label, int Count)>();
         for (int i = 1; i < n; i++)
         {
-            if (stats.At<int>(i, (int)ConnectedComponentsTypes.Area) < 400) continue;
+            if (stats.At<int>(i, (int)ConnectedComponentsTypes.Area) < 400) continue;   // 작은 밝은 성분은 풍선이 아님
             var box = new Rect(stats.At<int>(i, (int)ConnectedComponentsTypes.Left), stats.At<int>(i, (int)ConnectedComponentsTypes.Top),
                 stats.At<int>(i, (int)ConnectedComponentsTypes.Width), stats.At<int>(i, (int)ConnectedComponentsTypes.Height));
             using var lab = new Mat(labels, box); using var comp = new Mat(); using var hit = new Mat();
             Cv2.InRange(lab, new Scalar(i), new Scalar(i), comp);
             using (var bm = new Mat(blockMask, box)) Cv2.BitwiseAnd(comp, bm, hit);
             int count = Cv2.CountNonZero(hit);
-            // 마스크에 거의 다 덮인 밝은 성분은 풍선이 아니라 글자다(먹 바탕의 흰 글, 속 빈 글자의 흰 속) — 풍선의 흰 안쪽은 글 획 밖으로 넓게 퍼져 있다.
-            // 이것을 풍선으로 보면 흰 글의 작은 글자가 '풍선', 큰 글자가 '풍선 밖의 거대한 획'이 되어 큰 글자가 효과음으로 떨어져 나간다(검토 2026-11-27)
+            // 마스크에 거의 다 덮인 밝은 성분은 글자 (먹 바탕의 흰 글, 속 빈 글자의 흰 속). 풍선의 흰 안쪽은 글 획 밖으로 넓게 퍼져 있음
+            // 풍선으로 보면 흰 글의 큰 글자가 풍선 밖 거대한 획이 되어 효과음으로 떨어져 나감
             if (count >= GlyphLikeCover * stats.At<int>(i, (int)ConnectedComponentsTypes.Area)) continue;
             if (count > 0) candidates.Add((i, count));
         }
@@ -244,16 +245,22 @@ public static class BubbleSplitter
         return null;
     }
 
-    /// <summary><see cref="GiantOutsideBubble"/>의 후보 하나: 밝은 성분 label을 풍선으로 보고, 풍선 안의 글과 풍선 밖의 굵고 큰 획으로 갈리는지 본다.</summary>
+    /// <summary>후보 밝은 성분 하나를 풍선으로 보고, 풍선 안의 글과 풍선 밖의 굵고 큰 획으로 갈리는지 봄</summary>
+    /// <param name="bestLabel">풍선으로 볼 밝은 성분의 라벨</param>
+    /// <param name="blockMask">블록의 글자 마스크 (창 크기)</param>
+    /// <param name="total">블록 마스크의 글자 픽셀 수</param>
+    /// <param name="win">창 (쪽 좌표)</param>
+    /// <param name="page">쪽 전체 영역</param>
+    /// <returns>(대사 블록, 효과음 블록), 안 갈리면 null</returns>
     private static (DetectedBlock Text, DetectedBlock Giant)? GiantOutside(Mat labels, Mat stats, int bestLabel, Mat blockMask, int total, Rect win, Rect page, DetectedBlock block)
     {
         var bb = new Rect(stats.At<int>(bestLabel, (int)ConnectedComponentsTypes.Left), stats.At<int>(bestLabel, (int)ConnectedComponentsTypes.Top),
             stats.At<int>(bestLabel, (int)ConnectedComponentsTypes.Width), stats.At<int>(bestLabel, (int)ConnectedComponentsTypes.Height));
-        // 창 가장자리에 닿은 영역은 다 못 본 것이다(쪽 가장자리는 예외) — 닫힌 풍선인지 모른다
+        // 창 가장자리에 닿은 영역은 다 못 본 것 (쪽 가장자리는 예외), 닫힌 풍선인지 모름
         bool cut = (bb.X <= 0 && win.X > 0) || (bb.Y <= 0 && win.Y > 0) || (bb.Right >= win.Width && win.Right < page.Width) || (bb.Bottom >= win.Height && win.Bottom < page.Height);
         if (cut) return null;
 
-        // 풍선 = 그 성분 + 성분에 둘러싸인 구멍(글자 획): 바깥에서 흘려 넣어 닿지 않는 곳이 안이다
+        // 풍선 = 그 성분 + 둘러싸인 구멍(글자 획). 바깥에서 흘려 넣어 안 닿는 곳이 안
         using var bubble = new Mat();
         Cv2.InRange(labels, new Scalar(bestLabel), new Scalar(bestLabel), bubble);
         using (var padded = new Mat())
@@ -272,7 +279,7 @@ public static class BubbleSplitter
         Cv2.BitwiseNot(bubble, notBubble);
         Cv2.BitwiseAnd(blockMask, notBubble, outside);
         double cover = Cv2.CountNonZero(inside) / (double)total;
-        if (cover < GiantCoverMin || cover > GiantCoverMax) return null;
+        if (cover < GiantCoverMin || cover > GiantCoverMax) return null;   // 풍선 안팎에 다 글이 있어야 함
 
         var insideComps = Thicknesses(inside, minArea: 60);
         if (insideComps.Count == 0) return null;
@@ -281,12 +288,12 @@ public static class BubbleSplitter
         double minArea = GiantAreaFrac * page.Width * page.Height;
         double minThick = Math.Max(GiantThickFrac * page.Width, GiantThickRatio * medianThick);
         var giants = Thicknesses(outside, minArea: 60).Where(c => c.Area >= minArea && c.Thick >= minThick).ToList();
-        if (giants.Count == 0) return null;
+        if (giants.Count == 0) return null;   // 풍선 밖에 거대한 획이 없음
 
         var giantBox = giants.Select(c => c.Box).Aggregate((a, b) => a.Union(b));
         var textBox = insideComps.Select(c => c.Box).Aggregate((a, b) => a.Union(b));
-        // 풍선 밖에 거대한 획 말고도 글이 남으면(풍선 밖으로 이어진 보통 크기의 대사) 가르지 않는다 — 그 글은 대사 블록(풍선 안)에도 효과음 블록에도 들지 못해
-        // 읽히지도 번역되지도 지워지지도 않는다(검토 2026-11-27). 효과음에 딸린 작은 조각(탁점)은 효과음 상자 안에 있어 세지 않는다
+        // 거대한 획 말고도 풍선 밖에 글이 남으면 (밖으로 이어진 보통 크기의 대사) 안 가름: 그 글이 어느 블록에도 못 들어 안 읽히고 안 지워짐
+        // 효과음에 딸린 작은 조각(탁점)은 효과음 상자 안이라 안 셈
         using (var orphans = outside.Clone())
         {
             var near = new Rect(giantBox.X - 8, giantBox.Y - 8, giantBox.Width + 16, giantBox.Height + 16) & new Rect(0, 0, orphans.Cols, orphans.Rows);
@@ -299,7 +306,9 @@ public static class BubbleSplitter
         return (At(textBox, false), At(giantBox, true));
     }
 
-    /// <summary>마스크의 덩어리(8연결, minArea 이상)마다 상자·넓이·굵기(거리 변환 최댓값의 두 배 — 가장 굵은 곳의 폭).</summary>
+    /// <summary>마스크의 덩어리(8연결)마다 상자·넓이·굵기를 잼</summary>
+    /// <param name="minArea">이 넓이 미만 덩어리는 뺌</param>
+    /// <returns>덩어리마다 (상자, 넓이, 굵기 = 거리 변환 최댓값의 두 배 = 가장 굵은 곳의 폭)</returns>
     private static List<(Rect Box, int Area, double Thick)> Thicknesses(Mat mask, int minArea)
     {
         var list = new List<(Rect Box, int Area, double Thick)>();
@@ -322,6 +331,8 @@ public static class BubbleSplitter
         return list;
     }
 
+    /// <summary>두 블록이 나란히 또는 위아래로 붙어 있는지 (틈이 글자 크기 이내)</summary>
+    /// <returns>붙어 있으면 true</returns>
     private static bool Adjacent(DetectedBlock a, DetectedBlock b)
     {
         int wa = a.X2 - a.X1, ha = a.Y2 - a.Y1, wb = b.X2 - b.X1, hb = b.Y2 - b.Y1;
@@ -337,12 +348,11 @@ public static class BubbleSplitter
         return ox >= 0.5 * Math.Min(wa, wb) && gapY <= maxGap;               // 위아래로 이어진 줄
     }
 
-    /// <summary>두 블록이 같은 흰 영역(풍선 내부) 안에 있는가 — 밝은 픽셀(≥200) 또는 글자 획(textMask)을
-    /// 지나갈 수 있는 길로 보고, 두 블록 주변을 4-연결 성분으로 나눠 같은 성분이면 같은 풍선.
-    /// 풍선 테두리·결합 풍선의 이음선은 연속된 먹선이라 성분을 가른다. 망점 톤은 점 사이가 밝아 이어진다
-    /// (프레임 없는 글이 톤 위에 나란히 있으면 합쳐지는데, 틈이 글자 크기 이하라 한 대사일 가능성이 높다).
-    /// 틈 사이만 훑던 이전 방식은 이음선이 블록 bbox 안쪽(글자 옆 여백)에 걸리면 못 봤다 — 실측 21p 결합 풍선
-    /// "しおいたち…"|"どうなっちゃうか"가 합쳐져 글이 두 풍선에 걸쳐 그려짐.</summary>
+    /// <summary>두 블록이 같은 흰 영역(풍선 내부) 안에 있는지</summary>
+    /// <remarks>밝은 픽셀(≥200)을 길로 보고 두 블록 주변을 4-연결 성분으로 나눠 같은 성분이면 같은 풍선 (테두리·이음선은 연속된 먹선이라 성분을 가름).
+    /// 망점 톤은 점 사이가 밝아 이어짐 (프레임 없는 글이 톤 위에 나란히 있으면 합쳐지지만 틈이 글자 크기 이하라 한 대사일 가능성이 높음).
+    /// 틈 사이만 훑으면 이음선이 블록 bbox 안쪽(글자 옆 여백)에 걸릴 때 놓쳐서 블록 주변 전체를 봄</remarks>
+    /// <returns>같은 풍선이면 true</returns>
     private static bool SameWhiteRegion(Mat gray, Mat textMask, DetectedBlock a, DetectedBlock b)
     {
         const int Margin = 24;
@@ -351,8 +361,8 @@ public static class BubbleSplitter
         var roi = new Rect(x1, y1, x2 - x1, y2 - y1);
         if (roi.Width < 2 || roi.Height < 2) return false;
 
-        // 밝은 픽셀만 통로 — 글자 마스크(검출기가 7px 팽창)를 통로에 넣으면 글자 옆에 바짝 붙은 이음선까지
-        // 덮어 두 풍선이 이어진다 (실측 21p "…" 옆 이음선). 글자 획은 벽이어도 자간의 흰 틈으로 풍선 안이 이어진다.
+        // 밝은 픽셀만 통로: 글자 마스크(7px 불림)를 통로에 넣으면 글자 옆에 바짝 붙은 이음선까지 덮어 두 풍선이 이어짐
+        // 글자 획은 벽이어도 자간의 흰 틈으로 풍선 안은 이어짐
         using var g = new Mat(gray, roi);
         using var passable = new Mat();
         Cv2.Threshold(g, passable, 199, 255, ThresholdTypes.Binary);
@@ -381,52 +391,49 @@ public static class BubbleSplitter
         return la != 0 && la == lb2;
     }
 
-    /// <summary>두 블록이 겹친 풍선(이음선 없이 안이 통째로 이어진 풍선 둘)의 서로 다른 풍선에 있는가 — 같은 흰 영역이어도 합치지 않는다.
-    ///
-    /// 겹친 풍선의 윤곽은 두 풍선이 만나는 곳에서 **양쪽이 마주 보고 패어** 잘록한 목이 된다. 한 풍선(타원·상자)의 윤곽은 볼록해서 그런 짝이 없다.
-    /// 흰 영역의 바깥 윤곽에서 볼록 껍질에 못 미치는 패임(convexity defect)을 찾고, 패임 둘의 가장 깊은 점을 이은 선(목)이
-    ///   ① 두 블록 중심 사이를 가르고(중심을 이은 선분과 만난다), ② 흰 영역 안을 지나고,
-    ///   ③ 패임마다 깊이가 목 길이의 5% 이상(이면서 4px 이상)이고, ④ 패임이 걸친 껍질 변이 목 길이의 절반 이상이고
-    ///      (두 풍선 사이의 패임은 풍선 크기만큼 넓다 — 구름·외침 풍선의 촘촘한 패임과 꼬리 옆 패임은 좁다),
-    ///   ⑤ 목이 양쪽 풍선의 폭(블록 중심을 지나 목과 나란한 흰 구간)의 90% 이하일 때만 겹친 풍선이다.
-    /// 흰 영역이 살피는 범위 밖으로 나가면(테두리 없는 글·열린 풍선) 따지지 않는다 — 예전처럼 합친다.
-    ///
-    /// 근거(2026-11-16, 같은 책의 원본·한글 번역본 204쪽을 쪽마다 맞대어 잼): 원본에서 이 기준(목 위에 글·그림이 없는 것)에 든 풍선 184개 중
-    /// 179개(97%)가 번역본에서 풍선마다 따로 식자돼 있었다 — 목 위에 글이 없고, 양쪽 글의 양 비율이 원본과 같고(차이 중앙값 0.04),
-    /// 글 덩어리 중심이 제 풍선 중심에 있다(어긋남 중앙값 = 풍선 크기의 5%). 목/풍선 폭 비율은 중앙값 0.43, 최대 0.86.
-    /// 예전의 PinchedBetween(거리 변환의 잘록함만 봄)은 한 풍선 안의 글 기둥까지 갈라 되돌렸다 — 그래서 윤곽의 마주 보는 패임을 요구한다.</summary>
+    /// <summary>두 블록이 겹친 풍선(안이 통째로 이어진 풍선 둘)의 서로 다른 풍선에 있는지 (같은 흰 영역이어도 합치지 않음)</summary>
+    /// <remarks>겹친 풍선의 윤곽은 만나는 곳에서 양쪽이 마주 보고 패여 잘록한 목이 됨 (한 풍선의 윤곽은 볼록해서 그런 짝이 없음).
+    /// 흰 영역 윤곽의 패임(convexity defect) 둘의 가장 깊은 점을 이은 선(목)이 두 블록 중심 사이를 가르고 흰 영역 안을 지나며, 패임이 깊고 넓고 (구름·외침 풍선의 촘촘한 패임과 꼬리 옆 패임은 좁아서 걸러짐) 목이 양쪽 풍선 폭의 90% 이하일 때만 겹친 풍선.
+    /// 흰 영역이 살피는 범위 밖으로 나가면 (테두리 없는 글·열린 풍선) 따지지 않고 합침. 거리 변환의 잘록함만 보면 한 풍선 안의 글 기둥까지 갈라서 마주 보는 패임을 요구함</remarks>
+    /// <returns>겹친 풍선의 서로 다른 풍선이면 true</returns>
     private static bool NeckBetween(Mat gray, DetectedBlock a, DetectedBlock b) => NeckLobes(gray, a, b) != null;
 
-    /// <summary><see cref="NeckBetween"/>의 목(두 끝점, gray 좌표) — 겹친 풍선이 아니면 null. 식자(TextRenderer.PlanLayout)가 풍선을 잴 때 이 선을 벽으로 삼는다.</summary>
+    /// <summary>NeckBetween의 목 (두 끝점, gray 좌표)</summary>
+    /// <remarks>식자(TextRenderer.PlanLayout)가 풍선을 잴 때 이 선을 벽으로 삼음</remarks>
+    /// <returns>목의 두 끝점, 겹친 풍선이 아니면 null</returns>
     internal static (Point P, Point Q)? NeckLine(Mat gray, DetectedBlock a, DetectedBlock b) =>
         NeckLobes(gray, a, b) is { } n ? (n.P, n.Q) : null;
 
-    /// <summary><see cref="NeckLine"/>의 목과, 목으로 가른 두 풍선의 안쪽 사각형(gray 좌표) — LobeA는 a가 놓인 풍선, LobeB는 b가 놓인 풍선.
-    /// 사각형은 그 조각의 무게중심을 지나는 가로·세로 구간과 그 반쯤 위아래·좌우 구간 가운데 가장 좁은 것이다(TextRenderer.MeasureBubble이 흰 안쪽을 재는 방식과 같다).
-    /// 조각의 무게중심이 조각 밖이면(심하게 굽은 풍선) 빈 사각형 — 그때는 식자가 예전처럼 블록에서 잰다.</summary>
+    /// <summary>목과 목으로 가른 두 풍선의 안쪽 사각형을 구함 (gray 좌표)</summary>
+    /// <remarks>LobeA = a가 놓인 풍선, LobeB = b가 놓인 풍선. 사각형은 조각의 무게중심을 지나는 가로·세로 구간과 그 반쯤 위아래·좌우 구간 중 가장 좁은 것 (TextRenderer.MeasureBubble과 같은 방식).
+    /// 무게중심이 조각 밖이면 (심하게 굽은 풍선) 빈 사각형이라 식자가 블록에서 잼</remarks>
+    /// <returns>목과 두 안쪽 사각형, 겹친 풍선이 아니면 null</returns>
     internal static (Point P, Point Q, Rect LobeA, Rect LobeB)? NeckLobes(Mat gray, DetectedBlock a, DetectedBlock b)
     {
         try
         {
-            // 풍선 전체가 들어오게 넉넉히 — 블록(글 자리)은 풍선보다 작다. 그래도 흰 영역이 가장자리에 닿으면 두 배씩 넓혀 다시 본다
-            // (사슬로 이어진 풍선은 블록보다 훨씬 크다). 쪽의 끝에 닿은 것은 닿은 대로 본다(NeckIn).
+            // 풍선 전체가 들어오게 넉넉히 (블록은 풍선보다 작음), 흰 영역이 가장자리에 닿으면 두 배씩 넓혀 다시 봄 (사슬 풍선은 훨씬 큼)
             int margin = Math.Max(24, 2 * Math.Max(Math.Max(a.X2 - a.X1, a.Y2 - a.Y1), Math.Max(b.X2 - b.X1, b.Y2 - b.Y1)));
             for (; ; margin *= 2)
             {
                 int x1 = Math.Max(0, Math.Min(a.X1, b.X1) - margin), y1 = Math.Max(0, Math.Min(a.Y1, b.Y1) - margin);
                 int x2 = Math.Min(gray.Cols, Math.Max(a.X2, b.X2) + margin), y2 = Math.Min(gray.Rows, Math.Max(a.Y2, b.Y2) + margin);
                 var roi = new Rect(x1, y1, x2 - x1, y2 - y1);
+                // null = 흰 영역이 창 가장자리에 닿아 다 못 본 것 → 창을 넓혀 다시
                 if (NeckIn(gray, roi, a, b, out var neck) is { } found) return found ? neck : null;
                 if (roi.Width >= gray.Cols && roi.Height >= gray.Rows) return null;
             }
         }
         catch
         {
-            return null;   // 판정은 보너스 — 실패하면 예전처럼 합친다
+            return null;   // 판정은 보너스: 실패하면 합치는 쪽으로
         }
     }
 
-    /// <summary><see cref="NeckBetween"/>의 한 번 — roi 안에서 판정한다. 두 블록의 흰 영역이 roi 가장자리에 닿아 다 못 봤으면 null.</summary>
+    /// <summary>roi 안에서 겹친 풍선의 목을 한 번 찾음</summary>
+    /// <param name="roi">살필 범위 (gray 좌표)</param>
+    /// <param name="neck">찾은 목과 두 풍선의 안쪽 사각형</param>
+    /// <returns>겹친 풍선이면 true, 아니면 false, roi 가장자리에 닿아 다 못 봤으면 null</returns>
     private static bool? NeckIn(Mat gray, Rect roi, DetectedBlock a, DetectedBlock b, out (Point P, Point Q, Rect LobeA, Rect LobeB) neck)
     {
         neck = default;
@@ -456,11 +463,10 @@ public static class BubbleSplitter
                 return count.Count == 0 ? 0 : count.MaxBy(kv => kv.Value).Key;
             }
             int la = Dominant(a);
-            if (la == 0 || la != Dominant(b)) return false;
+            if (la == 0 || la != Dominant(b)) return false;   // 두 블록이 같은 흰 영역이 아님
 
-            // 흰 영역이 살피는 범위의 가장자리에 닿았다 — 다 못 봤다. 다만 그 가장자리가 쪽의 끝이면 거기가 영역의 끝이다:
-            // 쪽 가장자리에 잘린 풍선도 풍선이다(실측 2026-11-16: 위 풍선이 쪽 위에 잘린 겹친 풍선의 두 대사가 한 블록으로 합쳐져 큰 풍선 가운데에 좁게 쌓였다).
-            // 쪽 끝에 닿은 넓은 흰 영역은 풍선이 아니라 쪽 바탕(칸 밖 여백)이다 — 따지지 않는다(쪽의 12% = 번역본 대조 때 풍선으로 본 크기의 상한).
+            // 흰 영역이 살피는 범위 가장자리에 닿으면 다 못 본 것 (null). 그 가장자리가 쪽 끝이면 거기가 영역의 끝: 쪽 끝에 잘린 풍선도 풍선임
+            // 다만 쪽 끝에 닿은 넓은 흰 영역은 풍선이 아니라 쪽 바탕(칸 밖 여백)이라 따지지 않음 (PageEdgeBubbleMax)
             int left = stats.At<int>(la, (int)ConnectedComponentsTypes.Left), top = stats.At<int>(la, (int)ConnectedComponentsTypes.Top);
             int w = stats.At<int>(la, (int)ConnectedComponentsTypes.Width), h = stats.At<int>(la, (int)ConnectedComponentsTypes.Height);
             if ((left <= 0 && roi.X > 0) || (top <= 0 && roi.Y > 0)
@@ -479,8 +485,8 @@ public static class BubbleSplitter
 
             var hull = Cv2.ConvexHullIndices(contour);
             if (hull.Length < 3) return false;
-            // 패임 하나에 뾰족한 곳(목의 끝)이 여럿일 수 있다 — 풍선 셋이 사슬로 이어지면 껍질 변 하나가 세 풍선의 꼭대기를 지나
-            // 목 둘을 한 패임으로 덮고, 가장 깊은 점은 그중 하나뿐이다. 패임 자리(껍질 변과 윤곽 사이)의 볼록 껍질 꼭짓점이 그 뾰족한 곳들이다.
+            // 패임 하나에 뾰족한 곳(목의 끝)이 여럿일 수 있음: 풍선 셋이 사슬이면 껍질 변 하나가 목 둘을 한 패임으로 덮고 가장 깊은 점은 그중 하나뿐
+            // 패임 자리(껍질 변과 윤곽 사이)의 볼록 껍질 꼭짓점이 그 뾰족한 곳들
             var defects = new List<(Point Start, Point End, Point Far, double Depth)>();   // Start·End = 패임이 걸친 껍질 변의 두 끝
             foreach (var d in Cv2.ConvexityDefects(contour, hull))
             {
@@ -493,7 +499,7 @@ public static class BubbleSplitter
                 double DepthOf(Point p) => edge < 1 ? 0 : Math.Abs(Cross(e.X - s.X, e.Y - s.Y, p.X - s.X, p.Y - s.Y)) / edge;
                 var tips = Cv2.ConvexHullIndices(arc).Where(k => k > 1 && k < count - 2 && DepthOf(arc[k]) >= Math.Max(4, 0.5 * depth))
                     .OrderBy(k => k).ToList();
-                // 둥근 끝은 꼭짓점 여럿으로 잡힌다 — 붙어 있는 것끼리 묶어 가장 깊은 하나만
+                // 둥근 끝은 꼭짓점 여럿으로 잡히니 붙은 것끼리 묶어 가장 깊은 하나만
                 int near = Math.Max(3, count / 30);
                 for (int k = 0; k < tips.Count;)
                 {
@@ -504,7 +510,7 @@ public static class BubbleSplitter
                     k = m + 1;
                 }
             }
-            if (defects.Count < 2) return false;
+            if (defects.Count < 2) return false;   // 마주 보는 패임이 있을 수 없음
 
             bool Inside(double x, double y)
             {
@@ -520,7 +526,7 @@ public static class BubbleSplitter
                     for (int k = 1; Inside(cx + s * ux * k, cy + s * uy * k); k++) len++;
                 return len;
             }
-            // 뾰족한 곳이 풍선 안쪽으로 파고든 방향(껍질 변에서 그 점으로) 쪽에 q가 있는가 — 마주 보는 짝만 목이다(같은 쪽에 나란한 둘은 아니다)
+            // 패임이 파고든 방향(껍질 변에서 그 점으로) 쪽에 q가 있는지: 마주 보는 짝만 목이고 같은 쪽에 나란한 둘은 아님
             bool Faces((Point Start, Point End, Point Far, double Depth) d, Point q)
             {
                 double ex = d.End.X - d.Start.X, ey = d.End.Y - d.Start.Y, e2 = ex * ex + ey * ey;
@@ -536,33 +542,30 @@ public static class BubbleSplitter
                     var (p, q) = (defects[i].Far, defects[j].Far);
                     double dx = q.X - p.X, dy = q.Y - p.Y, len = Math.Sqrt(dx * dx + dy * dy);
                     if (len < 8) continue;
-                    if (defects[i].Depth < NeckDepth * len || defects[j].Depth < NeckDepth * len) continue;
-                    if (defects[i].Start.DistanceTo(defects[i].End) < NeckSpan * len || defects[j].Start.DistanceTo(defects[j].End) < NeckSpan * len) continue;
-                    if (!Faces(defects[i], q) || !Faces(defects[j], p)) continue;
+                    if (defects[i].Depth < NeckDepth * len || defects[j].Depth < NeckDepth * len) continue;   // 패임이 목 길이에 견줘 얕음
+                    if (defects[i].Start.DistanceTo(defects[i].End) < NeckSpan * len || defects[j].Start.DistanceTo(defects[j].End) < NeckSpan * len) continue;   // 패임이 걸친 껍질 변이 목 길이에 견줘 짧음
+                    if (!Faces(defects[i], q) || !Faces(defects[j], p)) continue;   // 마주 보는 짝이 아님
                     int steps = (int)len, inside = 0;
                     for (int k = 1; k < steps; k++)
                         if (Inside(p.X + dx * k / steps, p.Y + dy * k / steps)) inside++;
-                    if (inside < 0.9 * (steps - 1)) continue;
+                    if (inside < 0.9 * (steps - 1)) continue;   // 목이 풍선 안을 벗어남
                     necks.Add((i, j, len));
                 }
             foreach (var (i, j, len) in necks)
             {
-                // 같은 끝에서 더 짧은 후보가 있으면 이것은 엇갈린 짝이다 — 사슬로 이어진 풍선에서 왼쪽 목의 위 끝과 오른쪽 목의 아래 끝을 이은 대각선이
-                // 가운데 풍선 안의 두 기둥을 갈랐다(합성 시험)
+                // 같은 끝에서 더 짧은 후보가 있으면 엇갈린 짝 (사슬 풍선에서 양쪽 목의 위·아래 끝을 이은 대각선이 가운데 풍선의 두 기둥을 가름)
                 if (necks.Any(o => o.Len < 0.9 * len && (o.I == i || o.J == i || o.I == j || o.J == j))) continue;
                 var (p, q) = (defects[i].Far, defects[j].Far);
                 double dx = q.X - p.X, dy = q.Y - p.Y;
-                // 목이 두 블록을 가른다: 풍선 안을 목에서 자르면 두 블록이 서로 다른 쪽에 있다.
-                // 처음에는 "두 중심이 목의 양쪽에 있고 목의 두 끝이 중심을 이은 선의 양쪽에 있다"로 봤는데, 블록이 제 풍선의 한쪽에 치우치면
-                // (효과음까지 품어 길쭉해진 블록 등) 중심선이 목을 비켜 지나가 겹친 풍선을 놓쳤다 — 실측 2026-11-16, 비스듬히 겹친 뾰족한 풍선 두 쌍:
-                // 중심선이 목의 연장선을 목 길이의 8%·39% 밖에서 지났다.
+                // 목이 두 블록을 가름: 풍선 안을 목에서 자르면 두 블록이 서로 다른 쪽에 있음
+                // (중심선과 목의 교차로 보면 블록이 제 풍선 한쪽에 치우칠 때 중심선이 목을 비켜 지나가 겹친 풍선을 놓침)
                 using var cut = filled.Clone();
                 double ux = dx / len, uy = dy / len;
                 Cv2.Line(cut, new Point((int)Math.Round(p.X - 3 * ux), (int)Math.Round(p.Y - 3 * uy)),
                     new Point((int)Math.Round(q.X + 3 * ux), (int)Math.Round(q.Y + 3 * uy)), Scalar.Black, 3);
                 using var parts = new Mat();
                 Cv2.ConnectedComponents(cut, parts, PixelConnectivity.Connectivity4);
-                // 블록이 놓인 쪽(블록 자리의 풍선 안 픽셀이 가장 많은 조각)과 그 픽셀들의 무게중심 — 조각 하나에 70% 넘게 있어야 그쪽이라고 본다
+                // 블록이 놓인 쪽(블록 자리의 풍선 안 픽셀이 가장 많은 조각)과 그 픽셀들의 무게중심, 조각 하나에 70% 넘게 있어야 그쪽으로 침
                 (int Part, double X, double Y) SideOf(DetectedBlock blk)
                 {
                     var r = new Rect(blk.X1 - roi.X, blk.Y1 - roi.Y, blk.X2 - blk.X1, blk.Y2 - blk.Y1).Intersect(new Rect(0, 0, parts.Cols, parts.Rows));
@@ -583,11 +586,11 @@ public static class BubbleSplitter
                 }
                 var sa = SideOf(a);
                 var sb = SideOf(b);
-                if (sa.Part == 0 || sb.Part == 0 || sa.Part == sb.Part) continue;
+                if (sa.Part == 0 || sb.Part == 0 || sa.Part == sb.Part) continue;   // 목이 두 블록을 못 가름
                 double lobe = Math.Min(Chord(sa.X, sa.Y, ux, uy), Chord(sb.X, sb.Y, ux, uy));
-                if (len <= NeckRatio * lobe)
+                if (len <= NeckRatio * lobe)   // 목이 풍선 폭의 NeckRatio 이하일 때만
                 {
-                    // 조각의 안쪽 사각형: 무게중심을 지나는 구간과, 중심에서 끝까지의 반쯤 되는 곳의 구간 중 가장 좁은 것
+                    // 조각의 안쪽 사각형: 무게중심을 지나는 구간과 중심~끝의 반쯤 되는 곳의 구간 중 가장 좁은 것
                     Rect LobeOf(int part)
                     {
                         using var m = new Mat();
@@ -622,14 +625,16 @@ public static class BubbleSplitter
         }
     }
 
+    /// <summary>두 벡터의 외적</summary>
     private static double Cross(double ax, double ay, double bx, double by) => ax * by - ay * bx;
 
-    /// <summary>겹친 풍선의 목: 풍선 폭 대비 목 길이의 상한 · 목 길이 대비 패임 깊이의 하한 · 목 길이 대비 패임이 걸친 껍질 변의 하한.</summary>
+    /// <summary>겹친 풍선의 목: 풍선 폭 대비 목 길이 상한 · 목 길이 대비 패임 깊이 하한 · 목 길이 대비 패임이 걸친 껍질 변 하한</summary>
     private const double NeckRatio = 0.9, NeckDepth = 0.05, NeckSpan = 0.5;
-    /// <summary>쪽 가장자리에 닿은 흰 영역을 풍선으로 보는 넓이의 상한(쪽 넓이 대비) — 그보다 넓으면 쪽 바탕이다.</summary>
+    /// <summary>쪽 가장자리에 닿은 흰 영역을 풍선으로 보는 넓이의 상한 (쪽 넓이 대비), 넘으면 쪽 바탕</summary>
     private const double PageEdgeBubbleMax = 0.12;
 
-    /// <summary>(보관) 두 블록 사이 틈에 먹선이 지나가는가 — 마주 보는 변 사이만 훑어 bbox 안쪽 이음선을 놓친다.</summary>
+    /// <summary>(안 씀, 보관) 두 블록 사이 틈에 먹선이 지나가는지: 마주 보는 변 사이만 훑어 bbox 안쪽 이음선을 놓침</summary>
+    /// <returns>먹선이 지나가면 true</returns>
     private static bool InkBetween(Mat gray, Mat textMask, DetectedBlock a, DetectedBlock b)
     {
         int gapX = Math.Max(a.X1, b.X1) - Math.Min(a.X2, b.X2);
@@ -637,7 +642,7 @@ public static class BubbleSplitter
         var samples = new List<(Point From, Point To)>();
         if (gapX > 0 && gapX >= gapY)
         {
-            // 나란히: 세로 겹침 구간을 따라 가로로 훑는다
+            // 나란히: 세로 겹침 구간을 따라 가로로 훑음
             var (l, r) = a.X2 <= b.X1 ? (a, b) : (b, a);
             int y1 = Math.Max(a.Y1, b.Y1), y2 = Math.Min(a.Y2, b.Y2);
             if (y2 <= y1) { y1 = Math.Min(a.Y1, b.Y1); y2 = Math.Max(a.Y2, b.Y2); }
@@ -674,7 +679,7 @@ public static class BubbleSplitter
                 int x = p.X + (q.X - p.X) * s / Math.Max(1, steps);
                 int y = p.Y + (q.Y - p.Y) * s / Math.Max(1, steps);
                 if (x < 0 || y < 0 || x >= gray.Cols || y >= gray.Rows) continue;
-                if (textMask.At<byte>(y, x) != 0) { darkRun = 0; continue; } // 글자 획은 먹선이 아니다
+                if (textMask.At<byte>(y, x) != 0) { darkRun = 0; continue; } // 글자 획은 먹선이 아님
                 if (gray.At<byte>(y, x) < 160) { if (++darkRun >= 2) hit = true; }
                 else darkRun = 0;
             }
@@ -683,12 +688,13 @@ public static class BubbleSplitter
         return inked * 2 >= samples.Count;
     }
 
-    /// <summary>두 텍스트 덩어리가 같은 풍선 안인가 — 같은 글 기둥(x 겹침 ≥ 절반)이고
-    /// 중심을 잇는 길에 먹선(어두운 픽셀 2연속)이 없으면 같은 풍선으로 본다.</summary>
+    /// <summary>두 글 덩어리가 같은 풍선 안인지 (같은 글 기둥이고 중심을 잇는 길에 먹선이 없으면 같은 풍선)</summary>
+    /// <remarks>같은 글 기둥 = x 겹침이 작은 쪽 폭의 절반 이상, 먹선 = 어두운 픽셀 2연속</remarks>
+    /// <returns>같은 풍선이면 true</returns>
     private static bool SameBubble(Mat gray, Rect a, Rect b)
     {
         int ox = Math.Min(a.Right, b.Right) - Math.Max(a.X, b.X);
-        if (ox < 0.5 * Math.Min(a.Width, b.Width)) return false; // 기둥이 어긋남 — 딴 풍선 취급
+        if (ox < 0.5 * Math.Min(a.Width, b.Width)) return false; // 기둥이 어긋나면 딴 풍선
 
         var ca = new Point(a.X + a.Width / 2, a.Y + a.Height / 2);
         var cb = new Point(b.X + b.Width / 2, b.Y + b.Height / 2);
@@ -700,7 +706,7 @@ public static class BubbleSplitter
             int x = ca.X + (cb.X - ca.X) * s / steps;
             int y = ca.Y + (cb.Y - ca.Y) * s / steps;
             if (x < 0 || y < 0 || x >= gray.Cols || y >= gray.Rows) continue;
-            // 덩어리 자신의 글자 획은 먹선이 아니다 — 박스 안은 건너뛴다
+            // 덩어리 자신의 글자 획은 먹선이 아니므로 박스 안은 건너뜀
             bool inA = x >= a.X - 2 && x <= a.Right + 2 && y >= a.Y - 2 && y <= a.Bottom + 2;
             bool inB = x >= b.X - 2 && x <= b.Right + 2 && y >= b.Y - 2 && y <= b.Bottom + 2;
             if (inA || inB) { darkRun = 0; continue; }

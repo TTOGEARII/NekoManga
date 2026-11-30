@@ -4,32 +4,27 @@ using OpenCvSharp;
 
 namespace NekoManga.Core.Engine;
 
-/// <summary>manga-ocr(ONNX)로 말풍선 블록을 통째로 인식한다. 세로쓰기·후리가나 포함 일본어 특화.
-/// ViT 인코더(224×224, (x−0.5)/0.5 정규화) + 자기회귀 디코더([CLS]=2 시작, [SEP]=3 종료) 그리디 생성.
-///
-/// **한 쪽의 블록을 한 묶음으로 읽는다** (2026-11-10). 디코더는 KV 캐시가 없어 글자 하나를 낼 때마다 한 번씩 돌려야 하는데,
-/// 블록마다 따로 돌리면 실행 횟수가 "블록 수 × 글자 수"가 된다(실측: 블록당 0.33초, 10블록 쪽 3초 남짓 — 사용자가 다른 도구보다 느리다고 지적).
-/// 묶어서 돌리면 실행 횟수가 "가장 긴 블록의 글자 수"로 줄어든다. 먼저 끝난 블록은 채움 토큰을 이어 붙이고 결과만 무시한다
-/// (디코더는 앞쪽 글자만 보므로 뒤에 붙는 것은 앞의 결과에 영향이 없다).</summary>
+/// <summary>manga-ocr(ONNX)로 말풍선 블록을 읽음. 일본어 특화 (ViT 인코더 + 자기회귀 디코더)</summary>
+/// <remarks>한 쪽의 블록을 한 묶음으로 돌림 (디코더에 KV 캐시가 없어 따로 돌리면 실행 횟수가 블록 수 × 글자 수)</remarks>
 public class MangaOcr(OnnxEnv env) : ITextRecognizer
 {
     public const string EncoderFile = "ocr_encoder.onnx";
     public const string DecoderFile = "ocr_decoder.onnx";
     public const string VocabFile = "ocr_vocab.txt";
     private const int MaxTokens = 96;
-    /// <summary>한 번에 묶는 블록 수 (그래픽 메모리를 지나치게 쓰지 않게).</summary>
+    /// <summary>한 번에 묶는 블록 수 (그래픽 메모리를 많이 안 쓰게)</summary>
     private const int BatchSize = 16;
+    // 특수 토큰 번호: 시작 [CLS], 종료 [SEP], 채움
     private const long Cls = 2, Sep = 3, Pad = 0;
 
     private string[]? _vocab;
-    private bool _batchBroken;   // 이 모델이 묶음 실행을 못 받으면 한 블록씩으로 내려간다
+    private bool _batchBroken;   // 묶음 실행이 안 되는 모델이면 한 블록씩으로 내려감
 
     public bool IsReady => env.ModelExists(EncoderFile) && env.ModelExists(DecoderFile) && env.ModelExists(VocabFile);
 
-    /// <summary>블록 크롭(BGR)을 인식해 텍스트를 돌려준다. 빈 결과면 "".</summary>
-    public string Recognize(Mat crop) => RecognizeBatch([crop])[0];
-
-    /// <summary>블록 크롭 여러 장을 한꺼번에 인식한다. 돌려주는 순서는 넣은 순서와 같다.</summary>
+    /// <summary>블록 조각들을 한꺼번에 읽음. 묶음 실행이 안 되면 한 블록씩으로 내려감</summary>
+    /// <param name="crops">블록 조각들 (BGR)</param>
+    /// <returns>조각마다 읽은 글 (넣은 순서대로)</returns>
     public string[] RecognizeBatch(IReadOnlyList<Mat> crops)
     {
         _vocab ??= File.ReadAllLines(env.ModelPath(VocabFile));
@@ -45,7 +40,7 @@ public class MangaOcr(OnnxEnv env) : ITextRecognizer
             }
             catch (OnnxRuntimeException) when (part.Count > 1)
             {
-                // 묶음 크기가 고정된 모델이거나 그래픽 메모리가 모자란다 — 한 블록씩 읽는다
+                // 묶음 크기가 고정된 모델이거나 그래픽 메모리가 모자라면 한 블록씩 읽음
                 _batchBroken = true;
                 texts = part.Select(c => Run([c])[0]).ToArray();
                 step = 1;
@@ -55,6 +50,9 @@ public class MangaOcr(OnnxEnv env) : ITextRecognizer
         return result;
     }
 
+    /// <summary>블록 조각 한 묶음을 읽음. 인코더 한 번 + 디코더를 가장 긴 글자 수만큼 되풀이</summary>
+    /// <param name="crops">한 묶음의 블록 조각들 (BGR)</param>
+    /// <returns>조각마다 읽은 글</returns>
     private string[] Run(IReadOnlyList<Mat> crops)
     {
         int n = crops.Count;
@@ -80,10 +78,10 @@ public class MangaOcr(OnnxEnv env) : ITextRecognizer
             }
         }
 
-        // Guard: GPU에서 실행 오류가 나면 CPU로 내려 한 번 더 (OnnxEnv.Guard)
+        // GPU 실행 오류면 CPU로 내려 한 번 더 (Guard)
         using var encOut = env.Guard(() => env.Get(EncoderFile).Run(new[] { NamedOnnxValue.CreateFromTensor("pixel_values", pixel) }), EncoderFile);
         var hiddenSrc = encOut.First().AsTensor<float>();
-        // 디코더 호출마다 재사용할 수 있게 복사해 둔다 (encOut dispose 대비)
+        // 디코더 호출마다 재사용하려고 복사 (encOut이 해제돼도 안전하게)
         var hidden = new DenseTensor<float>(hiddenSrc.ToArray(), hiddenSrc.Dimensions.ToArray());
 
         var ids = Enumerable.Range(0, n).Select(_ => new List<long> { Cls }).ToArray();
@@ -101,10 +99,11 @@ public class MangaOcr(OnnxEnv env) : ITextRecognizer
             }), DecoderFile);
             var logits = decOut.First().AsTensor<float>(); // [n, length, vocab]
             int vocabSize = logits.Dimensions[2];
-            // 인덱서([i, t, v])는 느리다 — 평탄 버퍼에서 마지막 자리의 줄만 훑는다
+            // 인덱서([i, t, v])가 느려서 평탄 버퍼의 마지막 자리 줄만 훑음
             var buffer = logits is DenseTensor<float> dense ? dense.Buffer.Span : logits.ToArray().AsSpan();
             for (int i = 0; i < n; i++)
             {
+                // 먼저 끝난 블록은 채움만 이어 붙임 (디코더는 앞쪽 글자만 봐서 결과에 영향 없음)
                 if (done[i]) { ids[i].Add(Pad); continue; }
                 var row = buffer.Slice((i * length + length - 1) * vocabSize, vocabSize);
                 int best = 0; float bestV = float.MinValue;
@@ -123,7 +122,7 @@ public class MangaOcr(OnnxEnv env) : ITextRecognizer
             {
                 if (id < 5 || id >= _vocab!.Length) continue; // 특수 토큰(채움 포함) 제외
                 var tok = _vocab[id];
-                if (tok.StartsWith("##")) tok = tok[2..];
+                if (tok.StartsWith("##")) tok = tok[2..];   // WordPiece 접두 ## 뗌
                 if (tok.StartsWith("<unused")) continue;
                 sb.Append(tok);
             }

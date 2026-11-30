@@ -3,70 +3,81 @@ using System.Text.Json.Serialization;
 
 namespace NekoManga.Core;
 
-/// <summary>앱 전체 설정. %AppData%\NekoManga\settings.json 에 저장된다.</summary>
+/// <summary>앱 전체 설정. %AppData%\NekoManga\settings.json에 저장됨</summary>
 public class AppSettings
 {
     // ── 기능 토글 ──────────────────────────────────────────────
     public bool EnableAutoColor { get; set; } = true;
     public bool EnableDecensor { get; set; } = false;
     public bool EnableTranslate { get; set; } = true;
-    /// <summary>말풍선 밖의 효과음은 번역하지 않는다(2026-11-18 사용자 "번역은 말풍선 안에 있는 것만") — 풍선 밖으로 보이고(<see cref="Engine.BubbleSolver.IsInBubble"/>)
-    /// 효과음처럼 생긴(<see cref="Engine.EmbeddedTranslator.LooksLikeSfx"/>) 글은 번역·지움·식자하지 않고 그대로 둔다. 그런 글은 번역기가 폭주하기 쉽고 식자해도 그림을 가린다.
-    /// 풍선 판정만으로 거르지 않는다 — 실제 원고에서 테두리가 닫히지 않는 풍선이 많아 대사가 빠진다(notes/translate-letter.md).</summary>
+    /// <summary>말풍선 밖 효과음은 번역하지 않음 (사용자 결정)</summary>
+    /// <remarks>
+    /// 풍선 밖(BubbleSolver.IsInBubble)이고 효과음처럼 생긴(EmbeddedTranslator.LooksLikeSfx) 글은 그대로 둠
+    /// 번역기가 폭주하기 쉽고 식자해도 그림을 가림. 풍선 판정만으론 안 거름 (테두리 안 닫힌 풍선이 많아 대사가 빠짐)
+    /// </remarks>
     public bool TranslateBubbleOnly { get; set; } = true;
-    /// <summary>풍선 밖 효과음을 어떻게 할까(2026-11-26, CarrotMangaTranslator 참고 — **시험 중**): "Keep"(기본 — 전처럼 그대로 둔다) | "Replace"(LaMa로 지우고 번역으로 덮는다:
-    /// 용어집 → 내장 의성어 사전 → 번역기, 굵게, 높이가 폭의 1.5배를 넘으면 글자를 세로로 쌓는다 — TextBlockInfo.Sfx). <see cref="TranslateBubbleOnly"/>가 꺼져 있으면 효과음을 가르지 않으니 뜻이 없다.</summary>
+    /// <summary>풍선 밖 효과음 처리 (시험 중): "Keep"(기본, 그대로) | "Replace"(LaMa로 지우고 번역으로 덮음)</summary>
+    /// <remarks>
+    /// Replace는 용어집 → 의성어 사전 → 번역기 순으로 번역하고 굵게 쓰며, 높이가 폭의 1.5배를 넘으면 세로로 쌓음 (TextBlockInfo.Sfx)
+    /// TranslateBubbleOnly가 꺼져 있으면 효과음을 안 가르니 뜻이 없음. CarrotMangaTranslator 참고
+    /// </remarks>
     public string SfxMode { get; set; } = "Keep";
-    /// <summary>번역 용어집(2026-11-26) — 한 줄에 하나 "원문=번역"(탭으로 갈라도 된다, #은 주석). DeepSeek·Grok에는 지시문으로, Google·DeepL에는 원문의 용어를 번역어로 바꿔 보낸다. 효과음에도 먼저 쓴다.</summary>
+    /// <summary>번역 용어집. 한 줄에 하나 "원문=번역" (탭 구분도 됨, #은 주석)</summary>
+    /// <remarks>DeepSeek·Grok에는 지시문으로, Google·DeepL에는 원문 용어를 번역어로 바꿔 보냄. 효과음에도 먼저 씀</remarks>
     public string TranslateGlossary { get; set; } = "";
-    /// <summary>번역 지침(3단계, 2026-11-27 — Carrot의 번역 지침): 이름 뒤의 경칭(ちゃん·くん·さん…)을 "Keep"(그대로 — 기본, 전의 번역과 같다) | "Natural"(목표 언어에서 자연스럽게) | "Drop"(뺀다). DeepSeek·Grok에만 쓴다.</summary>
+    /// <summary>경칭(ちゃん·くん·さん…) 처리: "Keep"(기본) | "Natural"(자연스럽게) | "Drop"(뺌). DeepSeek·Grok만 씀</summary>
     public string TranslateHonorifics { get; set; } = "Keep";
-    /// <summary>번역의 말투: "Natural"(자연스러운 입말 — 기본) | "Literal"(원문에 가깝게).</summary>
+    /// <summary>번역 말투: "Natural"(자연스러운 입말, 기본) | "Literal"(원문에 가깝게)</summary>
     public string TranslateTone { get; set; } = "Natural";
-    /// <summary>인물과 말투 — 한 줄에 하나 "이름=말투"(#은 주석). 프롬프트에는 앞에서부터 60줄까지 들어간다(<see cref="Engine.TranslateGuide.MaxCharacters"/>).</summary>
+    /// <summary>인물과 말투. 한 줄에 하나 "이름=말투" (#은 주석). 프롬프트에는 앞 60줄까지 (TranslateGuide.MaxCharacters)</summary>
     public string TranslateCharacters { get; set; } = "";
-    /// <summary>작품 메모(자유 글 — 줄거리·분위기·지켜야 할 표현). 프롬프트에는 4,000자까지(<see cref="Engine.TranslateGuide.MaxNotesChars"/>).</summary>
+    /// <summary>작품 메모 (줄거리·분위기·지킬 표현 등 자유 글). 프롬프트에는 4,000자까지 (TranslateGuide.MaxNotesChars)</summary>
     public string TranslateNotes { get; set; } = "";
-    /// <summary>쪽 그림도 번역기에 같이 보낸다(**시험 중**, 기본 끔 — 사용자 결정 "선택 기능으로 넣는다, 기본 끔"): 그림을 읽는 모델만 받는다(못 받는 모델이면 그 쪽이 오류로 끝난다). 원고가 번역 서비스로 올라간다.</summary>
+    /// <summary>쪽 그림도 번역기에 같이 보냄. 시험 중이라 기본 끔 (사용자 결정)</summary>
+    /// <remarks>그림을 읽는 모델만 받음 (아니면 그 쪽이 오류로 끝남). 원고가 번역 서비스로 올라감</remarks>
     public bool TranslateSendImage { get; set; }
-    /// <summary>앞 쪽의 대사(원문→번역, 최근 30줄)를 DeepSeek·Grok에 문맥으로 같이 보낸다(2026-11-26) — 인물의 말투·호칭이 쪽 사이에 흔들리지 않게. Google·DeepL은 쓰지 않는다.</summary>
+    /// <summary>앞 쪽 대사(원문→번역, 최근 30줄)를 문맥으로 같이 보냄 (쪽 사이 말투·호칭 유지)</summary>
+    /// <remarks>DeepSeek·Grok만 씀. Google·DeepL은 안 씀</remarks>
     public bool TranslateCarryContext { get; set; } = true;
-    /// <summary>결과 창·검수 표로 고친 번역은 같은 원고를 다시 돌려도 그대로 둔다(2026-11-27 — 사용자의 Carrot 규칙 "사용자가 확정한 문자열은 다시 번역하지 않는다"). 끄면 전처럼 전부 새 번역으로 바뀐다.
-    /// 고친 글 = 식자 정보에 남은 번역기의 글(<see cref="Engine.TextBlockInfo.Machine"/>)과 다른 글 — 이 기능이 생기기 전의 결과는 알 수 없어 지키지 못한다.</summary>
+    /// <summary>결과 창·검수 표로 고친 번역은 다시 돌려도 그대로 둠 (사용자 결정). 끄면 전부 새 번역</summary>
+    /// <remarks>고친 글 = 식자 정보에 남은 번역기 글(TextBlockInfo.Machine)과 다른 글. 이 기능 전의 결과는 알 수 없어 못 지킴</remarks>
     public bool TranslateKeepEdited { get; set; } = true;
-    /// <summary>작업이 끝나면 화 전체 검수도 한다(2026-11-28, 시험 중 — 기본 끔): 끝난 장들의 원문·번역을 LLM 번역기에 통째로 한 번 더 보내 이름·용어 표기와 말투가 쪽마다 흔들린 줄만 고친다
-    /// (<see cref="Pipeline.ChapterReview"/>). 메인 창의 [📑 번역 표] 메뉴로 따로 돌릴 수도 있다. DeepSeek·Grok에서만 — 다른 번역기면 안 된다고 알린다.</summary>
+    /// <summary>작업이 끝나면 화 전체 검수도 함 (시험 중, 기본 끔)</summary>
+    /// <remarks>
+    /// 끝난 장의 원문·번역을 LLM 번역기에 통째로 보내 이름·용어·말투가 쪽마다 흔들린 줄만 고침 (ChapterReview)
+    /// 메인 창 [📑 번역 표] 메뉴로 따로 돌릴 수도 있음. DeepSeek·Grok에서만 됨 (다른 번역기면 안 된다고 알림)
+    /// </remarks>
     public bool TranslateChapterReview { get; set; }
 
     // ── 경로 ──────────────────────────────────────────────────
-    /// <summary>ComfyUI·BallonsTranslator·모델이 설치되는 루트. 용량이 커서(약 15GB) 여유 있는 드라이브 권장.</summary>
+    /// <summary>ComfyUI·BallonsTranslator·모델이 설치되는 루트 (약 15GB라 여유 있는 드라이브 권장)</summary>
     public string RuntimeRoot { get; set; } = DefaultRuntimeRoot();
-    /// <summary>결과물 저장 폴더. 비워두면 입력 파일 옆에 "이름_neko" 폴더를 만든다.</summary>
+    /// <summary>결과물 저장 폴더. 비우면 입력 파일 옆에 "이름_neko" 폴더를 만듦</summary>
     public string OutputRoot { get; set; } = "";
-    /// <summary>이미 설치된 ComfyUI portable 루트를 연결해 재다운로드를 피한다 (예: D:\ComfyUI\ComfyUI_windows_portable).</summary>
+    /// <summary>이미 설치된 ComfyUI portable 루트 연결 (재다운로드 방지). 예: D:\ComfyUI\ComfyUI_windows_portable</summary>
     public string LinkedComfyRoot { get; set; } = "";
-    /// <summary>채색에만 쓰는 구성요소(태거·IPAdapter 등 약 5GB)도 받는다 — 준비 창의 '채색도 설치'. 끄면 번역·검열 제거(기본·재생성)에 드는 것만 받는다
-    /// (2026-11-18 사용자 결정: 재생성까지는 늘 받고 채색은 고른다).</summary>
+    /// <summary>채색에만 쓰는 구성요소(태거·IPAdapter 등 약 5GB)도 받을지 (준비 창의 '채색도 설치')</summary>
+    /// <remarks>끄면 번역·검열 제거(기본·재생성)에 드는 것만 받음 (재생성까지는 늘 받고 채색만 고름, 사용자 결정)</remarks>
     public bool InstallColor { get; set; } = true;
 
     // ── 자동채색 (ComfyUI) ─────────────────────────────────────
-    /// <summary>리사이즈 상한 (메가픽셀). 8GB VRAM 기준 1.5가 안전, 원본 레시피는 2.3.</summary>
+    /// <summary>리사이즈 상한 (메가픽셀). 8GB VRAM에선 1.5가 안전, 원본 레시피는 2.3</summary>
     public double ColorMegapixels { get; set; } = 1.5;
     public int ColorSteps { get; set; } = 25;
     public double ColorCfg { get; set; } = 5.5;   // 원본 워크플로 값
-    /// <summary>img2img 강도. 높을수록 원고 명암을 참고해 새로 그린다.</summary>
+    /// <summary>img2img 강도. 높을수록 원고 명암을 참고해 새로 그림</summary>
     public double ColorDenoise { get; set; } = 0.90;
     public string ColorSampler { get; set; } = "dpmpp_sde_gpu"; // 품질 우선. 속도 우선은 dpmpp_2m
     public string ColorScheduler { get; set; } = "karras";
-    /// <summary>캐릭터 머리색·눈색 등 수동 태그. 페이지 공통으로 프롬프트 앞에 붙는다.</summary>
+    /// <summary>캐릭터 머리색·눈색 등 수동 태그. 페이지 공통으로 프롬프트 앞에 붙음</summary>
     public string ColorManualTags { get; set; } = "";
     public string ColorBaseTags { get; set; } = "masterpiece, best quality, full color, colored";
     public string ColorExcludeTags { get; set; } = "monochrome, greyscale, censored, yuri, multiple girls, 2girls";   // 원본 워크플로 값
     public string ColorNegative { get; set; } =
         "lowres, worst quality, bad anatomy, bad hands, monochrome, greyscale, text, watermark, signature";
-    /// <summary>선화 합성(luminosity) 불투명도 %. 0이면 합성 안 함.</summary>
+    /// <summary>선화 합성(luminosity) 불투명도 %. 0이면 합성 안 함</summary>
     public int ColorLineartOpacity { get; set; } = 20;
-    /// <summary>-1이면 매번 랜덤.</summary>
+    /// <summary>-1이면 매번 랜덤</summary>
     public long ColorSeed { get; set; } = -1;
     public string ColorTaggerModel { get; set; } = "wd-eva02-large-tagger-v3";
     public double ColorTaggerThreshold { get; set; } = 0.35;
@@ -87,9 +98,11 @@ public class AppSettings
     /// 기본값은 2026-11-09에 Lama → Aletheia로 바꿨다: 사용자가 결과를 직접 비교해 "LaMa 쪽은 너무 뭉개진다"고 판단
     /// (정답 벤치의 PSNR은 LaMa가 높지만 질감 대비(std비 0.83 vs 0.92)·선명도는 Aletheia가 높다).</summary>
     public string DecensorAssistRepair { get; set; } = "Aletheia";
-    /// <summary>내장 AI(글자 감지·OCR·LaMa·검열 감지)를 그래픽카드(DirectML)로 돌릴지 — "Auto"(기본) / "On" / "Off".
-    /// Auto는 ComfyUI를 쓰는 작업(자동 채색·GPU 검열 제거·글자 자리 다시 그리기)에서는 CPU, 그 밖에는 GPU (Engine.OnnxEnv.GpuAllowed — 전부 올리면 VRAM ~5GB).
-    /// 2026-11-09 전에는 DirectML.dll이 빠져 있어 설정과 무관하게 늘 CPU였다.</summary>
+    /// <summary>내장 AI를 그래픽카드(DirectML)로 돌릴지: "Auto"(기본) | "On" | "Off"</summary>
+    /// <remarks>
+    /// 대상은 글자 감지·OCR·LaMa·검열 감지. 전부 GPU에 올리면 VRAM ~5GB
+    /// Auto는 ComfyUI를 쓰는 작업(채색·GPU 검열 제거·글자 자리 다시 그리기)이면 CPU, 아니면 GPU (OnnxEnv.GpuAllowed)
+    /// </remarks>
     public string OnnxGpu { get; set; } = "Auto";
     /// <summary>무엇을 검열로 볼지 — "Auto"(AI) / "BlackBar"(검은 막대·먹줄) / "WhiteBar"(흰 막대) /
     /// "Mosaic"(격자) / "Color"(색 막대·틴트 모자이크 — 채도 기반).
@@ -106,26 +119,27 @@ public class AppSettings
     /// 600은 실제 원고의 짧은 막대(13×40 정도, 약 530px²)를 놓쳐 350으로 낮췄다.</summary>
     public int DecensorBarMinArea { get; set; } = 350;
 
-    /// <summary>채색에 쓰는 SDXL 체크포인트 파일명 (models/checkpoints 안).
-    /// 상위 모델이 나오면 엔진 탭에서 바꿔 끼울 수 있다.</summary>
+    /// <summary>채색에 쓰는 SDXL 체크포인트 파일명 (models/checkpoints 안). 엔진 탭에서 바꿔 끼움</summary>
     public string ColorCheckpoint { get; set; } = "waiIllustriousSDXL_v170.safetensors";
-    /// <summary>ControlNet 모델 파일명 (models/controlnet 안).</summary>
+    /// <summary>ControlNet 모델 파일명 (models/controlnet 안)</summary>
     public string ColorControlNet { get; set; } = "controlnet-union-sdxl-promax.safetensors";
-    /// <summary>ComfyUI 포터블 종류 (2026-10-21 AMD 지원): "auto"(감지) / "nvidia"(RTX 20 이상, CUDA 13) / "nvidia-old"(GTX 10 이하, CUDA 12.6) / "amd"(Radeon RDNA2+, ROCm, Windows 11).
-    /// 내장 엔진(번역·검열 감지·기본 복원)은 ONNX DirectML이라 그래픽카드 종류와 무관하다.</summary>
+    /// <summary>ComfyUI 포터블 종류: "auto"(감지) | "nvidia" | "nvidia-old" | "amd"</summary>
+    /// <remarks>
+    /// nvidia = RTX 20 이상(CUDA 13), nvidia-old = GTX 10 이하(CUDA 12.6), amd = Radeon RDNA2+(ROCm, Windows 11)
+    /// 내장 엔진은 ONNX DirectML이라 그래픽카드 종류와 무관
+    /// </remarks>
     public string GpuVendor { get; set; } = "auto";
-    /// <summary>앱을 켜면 채색 엔진(ComfyUI)을 미리 백그라운드로 켜 둔다 —
-    /// 첫 채색에서 1~2분 기다리는 일이 없어진다. 앱을 닫으면 그 엔진도 꺼진다(ComfyServer.AppExiting).</summary>
+    /// <summary>앱을 켜면 채색 엔진(ComfyUI)을 미리 백그라운드로 켜 둠 (첫 채색의 1~2분 대기를 없앰)</summary>
+    /// <remarks>앱을 닫으면 그 엔진도 꺼짐 (ComfyServer.AppExiting)</remarks>
     public bool PrewarmComfyOnLaunch { get; set; } = true;
 
-    /// <summary>컬러 표지(또는 캐릭터 컬러 일러스트) 경로. 메인 캐릭터의 머리·눈·의상 색을
-    /// 여기서 뽑아 채색 프롬프트에 넣는다 — 페이지마다 캐릭터 색이 일관돼진다.</summary>
+    /// <summary>컬러 표지(또는 캐릭터 일러스트) 경로. 메인 캐릭터의 머리·눈·의상 색을 뽑아 채색 프롬프트에 넣음</summary>
     public string ColorRefImage { get; set; } = "";
-    /// <summary>표지에서 뽑은 색 태그 (자동 추출 후 캐시, 직접 수정 가능). 비어 있으면 채색 시작 때
-    /// ColorRefImage가 있으면 자동으로 한 번 뽑는다.</summary>
+    /// <summary>표지에서 뽑은 색 태그 (자동 추출 후 캐시, 직접 수정 가능)</summary>
+    /// <remarks>비어 있고 ColorRefImage가 있으면 채색 시작 때 한 번 자동으로 뽑음</remarks>
     public string ColorRefTags { get; set; } = "";
-    /// <summary>IPAdapter로 표지를 반영하는 강도 (0~1.5). 높을수록 표지 색·스타일을 강하게 따른다.
-    /// IPAdapter 모델이 설치돼 있을 때만 쓰인다 (없으면 태그만으로 동작).</summary>
+    /// <summary>IPAdapter로 표지를 반영하는 강도 (0~1.5). 높을수록 표지 색·스타일을 강하게 따름</summary>
+    /// <remarks>IPAdapter 모델이 설치돼 있을 때만 씀 (없으면 태그만으로 동작)</remarks>
     public double ColorRefStrength { get; set; } = 0.5;
 
     /// <summary>모자이크 블록 크기(px). 이미지에 맞게 조절.</summary>
@@ -252,49 +266,54 @@ public class AppSettings
     public double RegenRegionPad { get; set; } = 0.10;    // 검출 상자를 사방으로 넓히는 비율(상자 크기 기준)
     public double RegenRegionGrow { get; set; } = 0.6;    // 검출이 없는 조각을 넓히는 배율(조각 크기 기준, 사방)
 
-    // ── 글자 지운 자리 다시 그리기(TextRegen, 2026-11-26 사용자 "ComfyUI SDXL로 다시 그리는 방향으로" · "검열 제거와 별도로 특화된 모델을 따로" · "인페인팅과 컨트롤넷도 글자용으로 따로") ──
-    // 번역 단계에서 LaMa로 지운 자리 가운데 바탕에 그림이 있는 곳(풍선 밖 대사·투명 풍선·빗금이 지나가는 풍선 — BubbleSolver.RegenStats)만 SDXL 인페인트 한 단계(WorkflowBuilder.BuildTextRegen)로
-    // 다시 그린다. 흰 풍선 안은 LaMa 그대로. LaMa 만화판은 속도선·빗금·줄무늬를 잇지 못하고 뿌옇게 뭉갠다(실제 쪽 05·26, 조각을 160px로 줄여도 같았다).
-    // 검열 재생성(Regen*)과 값을 나누지 않는다 — 부위 태그·2단계 다듬기가 글자 자리에는 맞지 않고, 사용자가 글자용 모델을 따로 고르려 한다. 기본값은 재생성 1단계의 값에서 시작한다.
-    /// <summary>무늬 있는 바탕(스크린톤·줄무늬·속도선) 위의 글자 자리를 둘레의 무늬를 옮겨 메운다(Engine.TextureFill — OpenCV shift-map, 모델 없음). 기본 켬(2026-11-26 사용자
-    /// "복구된 부분이 부자연스러워" · "여기도 뭉개졌어": LaMa는 그런 자리를 회색으로 뭉갠다). 끄면 v1.18.0처럼 단색이 아닌 블록을 전부 LaMa로 지운다 — 설정 창에 칸은 없다(json).</summary>
+    // ── 글자 지운 자리 다시 그리기 (TextRegen, 시험 중. 사용자 결정) ──
+    // 번역 때 LaMa로 지운 자리 중 바탕에 그림이 있는 곳(풍선 밖 대사·투명 풍선·빗금이 지나가는 풍선, BubbleSolver.RegenStats)만
+    // SDXL 인페인트 한 단계(WorkflowBuilder.BuildTextRegen)로 다시 그림. 흰 풍선 안은 LaMa 그대로 (LaMa 만화판은 속도선·빗금·줄무늬를 뭉갬)
+    // 검열 재생성(Regen*)과 값을 공유하지 않음: 부위 태그·2단계 다듬기가 글자 자리에 안 맞고 글자용 모델을 따로 고르려 해서
+    // 기본값은 재생성 1단계의 값에서 시작
+    /// <summary>무늬 있는 바탕(스크린톤·줄무늬·속도선) 위의 글자 자리를 둘레의 무늬를 옮겨 메움 (TextureFill, shift-map, 모델 없음)</summary>
+    /// <remarks>기본 켬 (사용자 결정): LaMa는 그런 자리를 회색으로 뭉갬. 끄면 단색이 아닌 블록을 전부 LaMa로 지움. 설정 창에 칸 없음 (json만)</remarks>
     public bool EraseTextureFill { get; set; } = true;
-    /// <summary>글자 지운 자리를 SDXL로 다시 그린다(기본 끔, 시험 중). 번역을 켠 작업에서만 돈다(<see cref="UsesTextRegen"/>).</summary>
+    /// <summary>글자 지운 자리를 SDXL로 다시 그림 (기본 끔, 시험 중). 번역을 켠 작업에서만 돎 (UsesTextRegen)</summary>
     public bool TextRegen { get; set; }
-    /// <summary>글자용 체크포인트 파일 이름 — 비워 두면 재생성 체크포인트(<see cref="RegenCheckpoint"/>)를 따른다(<see cref="TextRegenCheckpointInUse"/>).</summary>
+    /// <summary>글자용 체크포인트 파일 이름. 비우면 재생성 체크포인트(RegenCheckpoint)를 따름 (TextRegenCheckpointInUse)</summary>
     public string TextRegenCheckpoint { get; set; } = "";
-    /// <summary>글자용 ControlNet 파일 이름 — 비워 두면 재생성 ControlNet을 따른다(<see cref="TextRegenControlNetInUse"/>).</summary>
+    /// <summary>글자용 ControlNet 파일 이름. 비우면 재생성 ControlNet을 따름 (TextRegenControlNetInUse)</summary>
     public string TextRegenControlNet { get; set; } = "";
-    /// <summary>글자 자리의 양성 프롬프트 — 부위 태그를 붙이지 않고 이것만 넣는다.</summary>
+    /// <summary>글자 자리의 양성 프롬프트. 부위 태그를 붙이지 않고 이것만 넣음</summary>
     public string TextRegenPrompt { get; set; } = "monochrome, greyscale, manga, screentone, halftone, hatching, speed lines, simple background, no humans, clean lineart, seamless background";
-    /// <summary>음성 프롬프트 — 글자·말풍선과, 실제 쪽에서 지어내던 것(구름·상자·테 모양의 새 윤곽, 색)을 막는다.</summary>
+    /// <summary>음성 프롬프트. 글자·말풍선과 실제 쪽에서 지어내던 것(구름·상자·테 모양 윤곽, 색)을 막음</summary>
     public string TextRegenNegative { get; set; } = "text, letters, speech bubble, sound effects, symbol, watermark, signature, object, cloud, box, frame, border, new outline, color, colorful, blurry, oversmoothed, artifacts";
-    /// <summary>v1.18.1의 기본 프롬프트 — 결과를 보지 않고 정한 값이었다. 그대로 저장된 파일은 새 기본값으로 옮긴다(<see cref="SettingsVersion"/> 2).</summary>
+    /// <summary>옛 기본 프롬프트. 그대로 저장된 파일은 새 기본값으로 옮김 (SettingsVersion 2)</summary>
     internal const string OldTextRegenPrompt = "monochrome manga, clean lineart, consistent screentone, seamless background";
     internal const string OldTextRegenNegative = "text, letters, sound effects, symbols, watermark, speech bubble, broken lines, blurry lineart, colorized, oversmoothed, residual artifacts";
-    /// 12스텝·euler_ancestral(2026-11-27, RTX 2070 SUPER 8GB에서 잰 값): 창 하나가 62초(24스텝 dpmpp_sde_gpu — 스텝마다 두 번 계산한다) → 20초. 세 쪽 9블록의 결과는 비슷했다.
+    /// <summary>샘플링 스텝. 12스텝 euler_ancestral이 24스텝 dpmpp_sde_gpu(스텝마다 두 번 계산)보다 훨씬 빠르고 결과는 비슷함</summary>
     public int TextRegenSteps { get; set; } = 12;
     public double TextRegenCfg { get; set; } = 5.0;
     public string TextRegenSampler { get; set; } = "euler_ancestral";
     public string TextRegenScheduler { get; set; } = "karras";
-    /// <summary>-1이면 창마다 새로 뽑는다.</summary>
+    /// <summary>-1이면 창마다 새로 뽑음</summary>
     public long TextRegenSeed { get; set; } = -1;
-    /// <summary>구멍(지울 마스크)을 넓히는 px — 노이즈 마스크와 붙이는 범위(+2px)에 쓴다.</summary>
+    /// <summary>구멍(지울 마스크)을 넓히는 px. 노이즈 마스크와 붙이는 범위(+2px)에 씀</summary>
     public int TextRegenInpaintGrow { get; set; } = 8;
-    /// <summary>ControlNet 종류: "Lineart"(구멍을 검게 비운 선화) | "Repaint"(union promax일 때만 — 구멍을 검게 비운 원고). 뜻은 <see cref="RegenInpaintControl"/>과 같다.</summary>
+    /// <summary>ControlNet 종류: "Lineart"(구멍을 검게 비운 선화) | "Repaint"(union promax만, 구멍을 검게 비운 원고)</summary>
+    /// <remarks>뜻은 RegenInpaintControl과 같음</remarks>
     public string TextRegenControl { get; set; } = "Lineart";
-    /// <summary>ControlNet 강도 — 0이면 ControlNet 없이 프롬프트만으로 그린다(그래프에 체인을 만들지 않는다).</summary>
-    /// 0.6·끝 1.0(2026-11-27, 실제 세 쪽): 0.25·0.85일 때는 구멍에 구름·상자 같은 윤곽을 지어냈다 — 구멍을 "선 없음"으로 세게, 끝까지 안내하면 줄어든다.
+    /// <summary>ControlNet 강도. 0이면 ControlNet 없이 프롬프트만으로 그림 (그래프에 체인을 안 만듦)</summary>
+    /// <remarks>기본 0.6·끝 1.0: 0.25·0.85일 때 구멍에 구름·상자 같은 윤곽을 지어냈음 → "선 없음"으로 세게 끝까지 안내하면 줄어듦</remarks>
     public double TextRegenCnStrength { get; set; } = 0.6;
     public double TextRegenCnEnd { get; set; } = 1.0;
-    /// <summary>디노이즈(0.05~1). 1이면 구멍을 노이즈에서 새로 그리고, 낮추면 먼저 메운 그림(무늬 메우기·LaMa 결과)을 밑그림 삼아 다듬는다.</summary>
-    /// 0.45(2026-11-27, 실제 세 쪽 13블록): 1.0은 블록마다 없는 선·물체·검은 덩어리를 지어냈고(ControlNet 종류·강도를 바꿔도), 0.65도 흰 선을 그었다.
-    /// 0.45는 속도선·빗금·짙은 톤 위의 자리에서 메운 자국을 다듬고, 0.35는 다듬는 것이 적다. 고른 망점은 SDXL이 조금 옅게 만든다(잠재 공간의 한계) — 그런 자리는 애초에 보내지 않는다.
+    /// <summary>디노이즈 (0.05~1). 1이면 구멍을 노이즈에서 새로 그리고, 낮추면 먼저 메운 그림을 밑그림 삼아 다듬음</summary>
+    /// <remarks>
+    /// 기본 0.45: 1.0은 블록마다 없는 선·물체·검은 덩어리를 지어냈고 0.65도 흰 선을 그었음 (ControlNet을 바꿔도 같음)
+    /// 고른 망점은 SDXL이 조금 옅게 만들어서(잠재 공간의 한계) 그런 자리는 애초에 안 보냄
+    /// </remarks>
     public double TextRegenDenoise { get; set; } = 0.45;
     public int TextRegenPreprocResolution { get; set; } = 1472;
-    /// <summary>창 하나의 크기(정사각, px) — 한 쪽의 대상 블록을 이 창으로 묶어 보낸다(TextRegenPlan.WindowsFor).</summary>
+    /// <summary>창 하나의 크기(정사각, px). 한 쪽의 대상 블록을 이 창으로 묶어 보냄 (TextRegenPlan.WindowsFor)</summary>
     public int TextRegenCropSize { get; set; } = 1024;
-    /// <summary>그린 자리가 둘레보다 눈에 띄게 희면(빈 조각 — TextRegenCheck) 새 시드로 이만큼 더 그린다. 0 = 끔. 재생성(2)보다 적은 1: 창 하나에 1분쯤 들고, 쪽마다 창이 여럿이다.</summary>
+    /// <summary>그린 자리가 둘레보다 눈에 띄게 희면(빈 조각, TextRegenCheck) 새 시드로 이만큼 더 그림. 0 = 끔</summary>
+    /// <remarks>재생성(2)보다 적은 1: 창 하나에 1분쯤 들고 쪽마다 창이 여럿임</remarks>
     public int TextRegenWhiteRetries { get; set; } = 1;
 
     // ── 커스텀 워크플로(ComfyCustom) — ComfyUI 화면에서 직접 짠 API 포맷 JSON을 그대로 돌린다 (2026-10-20, CustomWorkflow.cs 규약) ──
@@ -302,102 +321,120 @@ public class AppSettings
     public string CustomDecensorWorkflow { get; set; } = "";
     /// <summary>커스텀 검열제거 결과를 원본에 되돌릴 범위: 마스크를 이 px만큼 넓힌 안쪽만 받는다. 0이면 결과 페이지 전체를 받는다.</summary>
     public int CustomDecensorReach { get; set; } = 24;
-    /// <summary>채색용 커스텀 워크플로(API JSON) 경로. 비어 있지 않고 파일이 있으면 내장 채색 워크플로 대신 쓴다.</summary>
+    /// <summary>채색용 커스텀 워크플로(API JSON) 경로. 비어 있지 않고 파일이 있으면 내장 채색 워크플로 대신 씀</summary>
     public string ColorCustomWorkflow { get; set; } = "";
-    /// <summary>엔진 추가 실행 인자 (예: --lowvram). 엔진을 껐다 켜면 적용.</summary>
+    /// <summary>엔진 추가 실행 인자 (예: --lowvram). 엔진을 껐다 켜면 적용됨</summary>
     public string ComfyExtraArgs { get; set; } = "";
-    /// <summary>채색 ControlNet 1단(선화 lineart) 강도와 적용 구간 끝(0~1).</summary>
+    /// <summary>채색 ControlNet 1단(선화 lineart)의 강도와 적용 구간 끝 (0~1)</summary>
     public double CnLineartStrength { get; set; } = 1.0;
     public double CnLineartEnd { get; set; } = 0.6;
-    /// <summary>채색 ControlNet 2단(스케치 scribble) 강도와 적용 구간 시작(0~1).</summary>
+    /// <summary>채색 ControlNet 2단(스케치 scribble)의 강도와 적용 구간 시작 (0~1)</summary>
     public double CnScribbleStrength { get; set; } = 1.0;
     public double CnScribbleStart { get; set; } = 0.6;
-    /// <summary>선화/스케치 전처리 해상도.</summary>
+    /// <summary>선화/스케치 전처리 해상도</summary>
     public int PreprocResolution { get; set; } = 1280;
-    /// <summary>Scribble XDoG 전처리 임계값.</summary>
+    /// <summary>Scribble XDoG 전처리 임계값</summary>
     public int ScribbleXdogThreshold { get; set; } = 32;
-    /// <summary>IPAdapter(표지 주입) 적용 끝 지점(0~1). 높을수록 끝까지 표지 색이 유지된다.</summary>
+    /// <summary>IPAdapter(표지 주입) 적용 끝 지점 (0~1). 높을수록 끝까지 표지 색이 유지됨</summary>
     public double IpaEndAt { get; set; } = 0.9;
 
     // ── 번역 (내장 엔진: CTD + 글자 읽기(manga-ocr-nar-small · Hayai OCR · manga-ocr) + LaMa) ────────────────
-    /// <summary>"Google"(무료, 기본) · "DeepL" · "DeepSeek" · "Grok" (뒤 셋은 API 키 필요).</summary>
+    /// <summary>"Google"(무료, 기본) | "DeepL" | "DeepSeek" | "Grok" (뒤 셋은 API 키 필요)</summary>
     public string TranslateEngine { get; set; } = "Google";
-    /// <summary>글자 읽기(OCR) 엔진: "NarSmall"(기본, 2026-11-27 — manga-ocr-nar-small: 빠르고 손글씨도 잘 읽는다. 가중치는 CC BY-NC-SA 4.0) ·
-    /// "Hayai"(Hayai OCR v2.7 Supernova, Apache-2.0 — CPU에서만 돌아 느리지만 65자 넘는 글도 읽는다) · "MangaOcr"(v1.18.1까지의 엔진).
-    /// 이 앱의 조각 72개·710자로 잰 글자 오류율: manga-ocr 4.93% · Hayai 2.25% · nar-small 2.11%(손글씨·효과음 54자: 11 · 1 · 2자). 사용자 결정("1번 작업해주고 hayai는 선택할 수 있게").
-    /// 고른 엔진의 모델만 받는다(<see cref="Runtime.ComponentInstaller.IsWanted"/>) — 고른 엔진의 모델이 없으면 다른 엔진으로 넘어가지 않고 번역이 준비되지 않은 것으로 본다.</summary>
+    /// <summary>글자 읽기(OCR) 엔진: "NarSmall"(기본) | "Hayai" | "MangaOcr"</summary>
+    /// <remarks>
+    /// NarSmall = manga-ocr-nar-small (빠르고 손글씨도 잘 읽음. 가중치는 CC BY-NC-SA 4.0)
+    /// Hayai = Hayai OCR v2.7 Supernova (Apache-2.0. CPU에서만 돌아 느리지만 65자 넘는 글도 읽음), MangaOcr = 옛 엔진
+    /// 고른 엔진의 모델만 받음 (ComponentInstaller.IsWanted). 모델이 없으면 다른 엔진으로 안 넘어가고 번역이 준비 안 된 것으로 봄
+    /// Hayai를 고를 수 있게 한 것은 사용자 결정
+    /// </remarks>
     public string OcrEngine { get; set; } = "NarSmall";
-    /// <summary>언어 코드. OCR이 일본어 특화라 원본은 ja 고정 권장.</summary>
+    /// <summary>언어 코드. OCR이 일본어 특화라 원본은 ja 고정 권장</summary>
     public string TranslateSource { get; set; } = "ja";
     public string TranslateTarget { get; set; } = "ko";
     public string DeepLApiKey { get; set; } = "";
     public string DeepSeekApiKey { get; set; } = "";
-    /// <summary>비우면 기본 모델(deepseek-chat).</summary>
+    /// <summary>비우면 기본 모델(deepseek-chat)</summary>
     public string DeepSeekModel { get; set; } = "";
     public string GrokApiKey { get; set; } = "";
-    /// <summary>비우면 기본 모델(grok-4-fast).</summary>
+    /// <summary>비우면 기본 모델(grok-4-fast)</summary>
     public string GrokModel { get; set; } = "";
 
-    // ── 식자 (말풍선에 그리는 번역문 — BT의 lettering 설정에서 핵심만) ──
-    /// <summary>글꼴 이름. 설치 안 된 이름이면 GDI+가 기본 글꼴로 대체한다.</summary>
+    // ── 식자 (말풍선에 그리는 번역문. BT의 lettering 설정에서 핵심만) ──
+    /// <summary>글꼴 이름. 설치 안 된 이름이면 GDI+가 기본 글꼴로 대체함</summary>
     public string LetterFontFamily { get; set; } = "Malgun Gothic";
-    /// <summary>굵게.</summary>
+    /// <summary>굵게</summary>
     public bool LetterBold { get; set; } = true;
-    /// <summary>글자 크기 배율. OCR이 추정한 원문 크기에 곱한다 (1.0 = 원문 크기 그대로).</summary>
+    /// <summary>글자 크기 배율. OCR이 추정한 원문 크기에 곱함 (1.0 = 원문 크기 그대로)</summary>
     public double LetterSizeScale { get; set; } = 1.0;
-    /// <summary>글자 색 "#RRGGBB". 기본은 완전 검정(2026-11-18 사용자 결정 — 전에는 비움 = 원문 색 자동이었는데, 그 자동은 획 픽셀의
-    /// 평균이라 안티에일리어싱 때문에 짙은 회색이 나왔다). 원문 색을 따라가려면 <see cref="LetterColorAuto"/>("auto")라고 적는다.
-    /// 비우면 MigrateLegacy가 검정으로 채운다(옛 settings.json의 ""가 자동으로 남지 않게).</summary>
+    /// <summary>글자 색 "#RRGGBB". 기본은 완전 검정 (사용자 결정)</summary>
+    /// <remarks>
+    /// 원문 색을 따르려면 LetterColorAuto("auto")를 적음 (자동은 획 픽셀의 평균이라 안티에일리어싱 때문에 짙은 회색이 나옴)
+    /// 비우면 MigrateLegacy가 검정으로 채움 (옛 settings.json의 ""가 자동으로 남지 않게)
+    /// </remarks>
     public string LetterColorHex { get; set; } = "#000000";
-    /// <summary>글자 색 칸에 적으면 원문 글자 색을 따라가는 낱말(대소문자 무관).</summary>
+    /// <summary>글자 색 칸에 적으면 원문 글자 색을 따라가는 낱말 (대소문자 무관)</summary>
     public const string LetterColorAuto = "auto";
-    /// <summary>글자 색 값이 '원문 색 자동'인지.</summary>
+    /// <summary>글자 색 값이 '원문 색 자동'인지 봄</summary>
+    /// <returns>auto(대소문자 무관)면 true</returns>
     public static bool IsAutoColor(string? value) =>
         value != null && value.Trim().Equals(LetterColorAuto, StringComparison.OrdinalIgnoreCase);
-    /// <summary>외곽선(halo) 색. 어떤 배경에서도 읽히게 글자 둘레에 두른다.</summary>
+    /// <summary>외곽선(halo) 색. 어떤 배경에서도 읽히게 글자 둘레에 두름</summary>
     public string LetterOutlineColorHex { get; set; } = "#FFFFFF";
-    /// <summary>외곽선 두께 배율. 0이면 외곽선 없음 (1.0 = 글자 크기의 1/7 정도).</summary>
+    /// <summary>외곽선 두께 배율. 0이면 외곽선 없음 (1.0 = 글자 크기의 1/7 정도)</summary>
     public double LetterOutlineScale { get; set; } = 1.0;
-    /// <summary>글자 크기를 정하는 법(2026-11-27 — 사용자 "번역 역식은 carrot와 유사하게", 원문 글자 크기 맞추기): <c>Source</c> = 번역할 때 잰 원문 글자 크기에 맞춘다
-    /// (풍선에 안 들어가면 줄인다. 못 잰 블록은 그 쪽에서 잰 값의 가운뎃값) | <c>Fit</c> = 풍선에 들어가는 가장 큰 크기의 쪽 가운뎃값(v1.18까지의 방식).
-    /// 잰 값이 없는 옛 결과는 어느 쪽이든 전처럼 식자된다. 크기 배율(<see cref="LetterSizeScale"/>)은 둘 다에 곱한다.</summary>
+    /// <summary>글자 크기를 정하는 법: "Source"(기본) | "Fit" (사용자 결정)</summary>
+    /// <remarks>
+    /// Source = 번역할 때 잰 원문 글자 크기에 맞춤 (풍선에 안 들어가면 줄임, 못 잰 블록은 그 쪽 잰 값의 가운뎃값)
+    /// Fit = 풍선에 들어가는 가장 큰 크기의 쪽 가운뎃값. 잰 값이 없는 옛 결과는 어느 쪽이든 전처럼 식자됨
+    /// 크기 배율(LetterSizeScale)은 둘 다에 곱함
+    /// </remarks>
     public string LetterSizeMode { get; set; } = "Source";
-    /// <summary>원문의 굵기를 따라간다(2026-11-27): 원문의 획이 가늘면 보통, 굵으면 굵게 — 문턱 사이·못 잰 블록은 그 쪽의 다수, 다수가 없으면 <see cref="LetterBold"/>.
-    /// 블록에 굵기를 적었으면(결과 창) 그것이 이긴다. 끄면 전처럼 쪽 설정(<see cref="LetterBold"/>) 하나로.</summary>
+    /// <summary>원문의 굵기를 따라감: 획이 가늘면 보통, 굵으면 굵게 (끄면 LetterBold 하나로)</summary>
+    /// <remarks>문턱 사이·못 잰 블록은 그 쪽의 다수, 다수가 없으면 LetterBold. 블록에 굵기를 적었으면(결과 창) 그것이 이김</remarks>
     public bool LetterAutoWeight { get; set; } = true;
-    /// <summary>원문이 명조(가로 획이 가는 글꼴)면 <see cref="LetterSerifFamily"/>로 쓴다(2026-11-27 — 가릴 수 있는 것은 명조·고딕 둘뿐이다). 블록에 글꼴을 적었으면 그것이 이긴다.</summary>
+    /// <summary>원문이 명조(가로 획이 가는 글꼴)면 LetterSerifFamily로 씀. 블록에 글꼴을 적었으면 그것이 이김</summary>
+    /// <remarks>가릴 수 있는 것은 명조·고딕 둘뿐</remarks>
     public bool LetterAutoFamily { get; set; } = true;
-    /// <summary>명조로 읽힌 글에 쓰는 글꼴 — PC에 없으면 쪽 글꼴(<see cref="LetterFontFamily"/>) 그대로.</summary>
+    /// <summary>명조로 읽힌 글에 쓰는 글꼴. PC에 없으면 쪽 글꼴(LetterFontFamily) 그대로</summary>
     public string LetterSerifFamily { get; set; } = "Batang";
-    /// <summary>바탕이 어두우면 글자 색과 외곽선 색을 서로 바꿔 그린다(2026-11-26 사용자 "바탕 밝기에 따라 글자색·외곽선색 자동 반전") — 투명 풍선·검은 바탕의 글이
-    /// 흰 테두리 검은 글로 튀지 않고 검은 테두리 흰 글이 된다. 글이 놓이는 자리 아래 그림의 평균 밝기가 128 미만일 때(TextRenderer.DarkBehind).
-    /// 블록에 색을 직접 적었거나 글자 색이 auto면 바꾸지 않는다. 두께는 그대로다.</summary>
+    /// <summary>바탕이 어두우면 글자 색과 외곽선 색을 서로 바꿔 그림 (사용자 결정)</summary>
+    /// <remarks>
+    /// 투명 풍선·검은 바탕의 글이 흰 테두리 검은 글로 튀지 않고 검은 테두리 흰 글이 됨
+    /// 글 자리 아래 그림의 평균 밝기가 128 미만일 때 (TextRenderer.DarkBehind). 블록에 색을 적었거나 글자 색이 auto면 안 바꿈. 두께는 그대로
+    /// </remarks>
     public bool LetterAutoContrast { get; set; } = true;
-    /// <summary>식자 기본 정렬 — "Left"/"Center"/"Right". 블록별 지정이 없을 때 쓰인다.</summary>
+    /// <summary>식자 기본 정렬: "Left" | "Center" | "Right". 블록별 지정이 없을 때 쓰임</summary>
     public string LetterAlign { get; set; } = "Center";
-    /// <summary>식자 기본 기울임(이탤릭).</summary>
+    /// <summary>식자 기본 기울임(이탤릭)</summary>
     public bool LetterItalic { get; set; } = false;
-    /// <summary>식자 기본 줄간격 배율.</summary>
+    /// <summary>식자 기본 줄간격 배율</summary>
     public double LetterLineSpacing { get; set; } = 1.0;
-    /// <summary>식자 어절 간격 배율 — 글꼴의 띄어쓰기 폭에 곱한다(1 = 글꼴 그대로). 사람이 식자한 원고는 띄어쓰기가 글꼴 기본보다 좁아서
-    /// 기본값을 0.75로 둔다 (2026-11-09, 사용자 예시 원고 실측: 띄어쓰기 ≈ 글자 높이의 0.16~0.25배).</summary>
+    /// <summary>식자 어절 간격 배율. 글꼴의 띄어쓰기 폭에 곱함 (1 = 글꼴 그대로)</summary>
+    /// <remarks>사람이 식자한 원고는 띄어쓰기가 글꼴 기본보다 좁아서 기본값을 0.75로 둠</remarks>
     public double LetterWordSpacing { get; set; } = 0.75;
 
-    /// <summary>UI 테마 — "Light"(기본, 만화 원고풍 흑백) / "Dark"(반전).</summary>
+    /// <summary>UI 테마: "Light"(기본, 만화 원고풍 흑백) | "Dark"(반전)</summary>
     public string Theme { get; set; } = "Light";
-    /// <summary>화면 언어 — "" = 아직 안 고름(Windows의 화면 언어를 따른다: 한국어·일본어가 아니면 영어 — Loc.Resolve) / "ko" / "en" / "ja".
-    /// 만화를 옮기는 언어(TranslateTarget)와는 따로다. 2026-11-16 사용자 요청(이슈 #2 — 한국어를 못 읽는 사람도 쓸 수 있게).</summary>
+    /// <summary>화면 언어: "" = 아직 안 고름 | "ko" | "en" | "ja"</summary>
+    /// <remarks>
+    /// 안 골랐으면 Windows 화면 언어를 따름 (한국어·일본어가 아니면 영어, Loc.Resolve)
+    /// 만화를 옮기는 언어(TranslateTarget)와는 따로임
+    /// </remarks>
     public string UiLanguage { get; set; } = "";
-    /// <summary>결과 창 오른쪽 패널의 '안내' 카드(단축키 표)를 펼쳐 둘지 — 기본 접힘(2026-11-20 사용자 "접었다 펼 수 있는 기능으로").
-    /// 결과 창에서 제목 띠를 누르면 바로 저장돼 다음 창도 같은 상태로 뜬다(ResultWindow.ShowGuide).</summary>
+    /// <summary>결과 창 오른쪽 패널의 '안내' 카드(단축키 표)를 펼쳐 둘지. 기본 접힘 (사용자 결정)</summary>
+    /// <remarks>제목 띠를 누르면 바로 저장돼 다음 창도 같은 상태로 뜸 (ResultWindow.ShowGuide)</remarks>
     public bool ResultGuideOpen { get; set; } = false;
 
     // ── 기타 ──────────────────────────────────────────────────
-    /// <summary>civitai 모델(채색 체크포인트) 다운로드용 API 키. 로그인 필요 모델 대비 (선택).</summary>
+    /// <summary>civitai 모델(채색 체크포인트) 다운로드용 API 키. 로그인이 필요한 모델 대비 (선택)</summary>
     public string CivitaiApiKey { get; set; } = "";
     public int ComfyPort { get; set; } = 8188;
-    /// <summary>작업 후 ComfyUI 서버를 유지해 다음 작업을 빠르게 시작한다 — 앱이 떠 있는 동안만: 앱이 끝나면 앱이 띄운 서버는 이 값과 상관없이 끈다.
-    /// 유지하는 서버에는 작업이 끝날 때 올려 둔 모델을 내리게 한다(다음 작업은 엔진을 다시 띄우는 1~2분 대신 모델을 다시 읽는 만큼만 기다린다).</summary>
+    /// <summary>작업 후 ComfyUI 서버를 유지해 다음 작업을 빠르게 시작함 (앱이 떠 있는 동안만)</summary>
+    /// <remarks>
+    /// 앱이 끝나면 앱이 띄운 서버는 이 값과 상관없이 꺼짐
+    /// 유지하는 서버는 작업이 끝날 때 올려 둔 모델을 내림 (다음 작업은 엔진 재기동 1~2분 대신 모델을 다시 읽는 만큼만 기다림)
+    /// </remarks>
     public bool KeepComfyWarm { get; set; } = true;
 
     // ── 저장/로드 ──────────────────────────────────────────────
@@ -407,14 +444,17 @@ public class AppSettings
     public int SettingsVersion { get; set; } = 0;
 
     /// <summary>지금 앱의 설정 판. 기본값을 바꾸고 옛 파일의 값을 옮겨야 할 때 1 올리고 MigrateLegacy에 그 판의 규칙을 더한다. 1 = v1.15.1(1단계 CN 강도의 옛 기본값 0·0.5 → 0.25).</summary>
-    public const int CurrentSettingsVersion = 2;   // 2 = v1.18.2(글자 자리 다시 그리기의 기본 프롬프트·ControlNet 강도·끝·샘플러·스텝 — 실제 쪽으로 맞춘 값)
+    public const int CurrentSettingsVersion = 2;   // 2 = 글자 자리 다시 그리기의 기본값 (프롬프트·ControlNet 강도·끝·샘플러·스텝)
 
     [JsonIgnore]
     public static string DataDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NekoManga");
 
-    /// <summary>설정 파일 경로. 환경변수 NEKO_SETTINGS로 바꿀 수 있다 — 회귀 하네스(D:\NekoManga-train\bench\dc_batch.py)가
-    /// 사용자 설정을 건드리지 않고 중립 프롬프트·고정 시드로 돌리기 위한 것. 없으면 %AppData%\NekoManga\settings.json.</summary>
+    /// <summary>설정 파일 경로 (없으면 %AppData%\NekoManga\settings.json)</summary>
+    /// <remarks>
+    /// 환경변수 NEKO_SETTINGS로 바꿀 수 있음
+    /// 회귀 하네스(D:\NekoManga-train\bench\dc_batch.py)가 사용자 설정을 안 건드리고 중립 프롬프트·고정 시드로 돌리려고 씀
+    /// </remarks>
     private static string SettingsPath =>
         Environment.GetEnvironmentVariable("NEKO_SETTINGS") is { Length: > 0 } ov ? ov : Path.Combine(DataDir, "settings.json");
 
@@ -424,17 +464,23 @@ public class AppSettings
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    /// <summary>얕은 복사 — 결과 창이 '이 페이지만' 재생성 프롬프트·수치를 바꿔 쓸 때 전역 설정을 건드리지 않게 (2026-10-21). 문자열·숫자뿐이라 얕은 복사면 충분.</summary>
+    /// <summary>얕은 복사 (문자열·숫자뿐이라 충분)</summary>
+    /// <returns>복사본</returns>
+    /// <remarks>결과 창이 '이 페이지만' 재생성 프롬프트·수치를 바꿔 쓸 때 전역 설정을 안 건드리려고 씀</remarks>
     public AppSettings ShallowClone() => (AppSettings)MemberwiseClone();
 
-    /// <summary>마지막 <see cref="Load"/>가 설정 파일을 읽지 못했을 때 무엇을 했는지(백업에서 되살림 / 기본값으로 시작, 못 읽은 파일을 어디에 남겼는지) — 문제가 없었으면 null.
-    /// 앱이 시작하면서 한 번 알린다(App.OnStartup).</summary>
+    /// <summary>마지막 Load가 설정 파일을 못 읽었을 때의 처리 내용. 문제가 없었으면 null</summary>
+    /// <remarks>백업에서 되살렸는지·기본값으로 시작했는지·못 읽은 파일을 어디 남겼는지를 담음. 앱이 시작하면서 한 번 알림 (App.OnStartup)</remarks>
     public static string? LoadProblem { get; private set; }
 
-    /// <summary>설정을 읽는다. 파일이 없으면(첫 실행) 기본값.
-    /// 읽히면 그 파일의 사본을 <c>settings.json.bak</c>으로 남긴다. 파일이 있는데 못 읽으면(쓰다 끊김·0바이트·깨진 JSON) 그 파일을 <c>settings.json.broken-&lt;시각&gt;</c>으로 남겨 두고
-    /// 백업에서, 백업도 없으면 기본값으로 시작한다 — 무슨 일이 있었는지는 <see cref="LoadProblem"/>.
-    /// 전에는 못 읽은 설정을 말없이 기본값으로 쳤고, 앱이 시작하면서 그 기본값을 저장해 API 키·프롬프트·연결한 ComfyUI 경로가 백업 없이 사라졌다(2026-11-13 점검 11번).</summary>
+    /// <summary>설정을 읽음. 파일이 없으면(첫 실행) 기본값</summary>
+    /// <returns>설정</returns>
+    /// <remarks>
+    /// 읽히면 사본을 settings.json.bak으로 남김
+    /// 있는데 못 읽으면(쓰다 끊김·0바이트·깨진 JSON) 그 파일을 settings.json.broken-&lt;시각&gt;으로 남기고 백업에서 되살림
+    /// 백업도 없으면 기본값으로 시작 (LoadProblem에 기록)
+    /// 못 읽은 설정을 말없이 기본값으로 치면 그 기본값이 저장돼 API 키·프롬프트·ComfyUI 연결 경로가 백업 없이 사라짐
+    /// </remarks>
     public static AppSettings Load()
     {
         LoadProblem = null;
@@ -443,16 +489,16 @@ public class AppSettings
         if (!File.Exists(path)) return new AppSettings();
         if (TryRead(path, out bool locked) is { } s)
         {
-            try { File.Copy(path, path + ".bak", overwrite: true); } catch { }   // 사본을 못 남겨도 설정은 읽혔다
+            try { File.Copy(path, path + ".bak", overwrite: true); } catch { }   // 사본을 못 남겨도 설정은 읽힘
             return s;
         }
         if (locked)
         {
-            // 다른 프로그램이 끝내 쥐고 있어 못 읽었다 — 깨진 것이 아니다. 백업(없으면 기본값)으로 이번 실행만 돌고 **저장하지 않는다**:
-            // 저장하면 잠금이 풀린 멀쩡한 원본을 지난 세션을 시작할 때의 값으로 덮는다(2026-11-14 검수)
+            // 다른 프로그램이 끝내 쥐고 있어 못 읽음 (깨진 게 아님). 백업(없으면 기본값)으로 이번 실행만 돌고 저장 안 함
+            // 저장하면 잠금이 풀린 멀쩡한 원본을 시작할 때의 값으로 덮음
             _saveBlocked = true;
             var fromBackup = TryRead(path + ".bak", out _);
-            // 경우마다 온 문장으로 적는다 — 가운데 낱말만 갈아 끼우면 다른 언어로 옮길 수 없다(Loc)
+            // 경우마다 온 문장으로 적음 (가운데 낱말만 갈아 끼우면 다른 언어로 못 옮김)
             LoadProblem = fromBackup != null
                 ? Loc.T("설정 파일을 다른 프로그램이 쥐고 있어 읽지 못했다냥 — 이번 실행은 백업 설정으로 돈다냥. 바꾼 설정은 저장되지 않으니 앱을 다시 켜 줘냥.")
                 : Loc.T("설정 파일을 다른 프로그램이 쥐고 있어 읽지 못했다냥 — 이번 실행은 기본값으로 돈다냥. 바꾼 설정은 저장되지 않으니 앱을 다시 켜 줘냥.");
@@ -470,11 +516,13 @@ public class AppSettings
         return new AppSettings();
     }
 
-    /// <summary>설정 파일을 잠겨서 못 읽은 실행 — <see cref="Save"/>가 아무것도 쓰지 않는다(<see cref="Load"/>가 켜고 끈다).</summary>
+    /// <summary>설정 파일을 잠겨서 못 읽은 실행 (Save가 아무것도 안 씀. Load가 켜고 끔)</summary>
     private static bool _saveBlocked;
 
-    /// <summary>설정 파일 하나를 읽는다 — 없거나 못 읽으면 null. 다른 프로그램이 잠깐 쥐고 있으면(백신 검사·동기화) 두 번까지 기다렸다 다시 읽고,
-    /// 그래도 잠겨 있으면 <paramref name="locked"/>(깨진 것과 가른다).</summary>
+    /// <summary>설정 파일 하나를 읽음</summary>
+    /// <param name="locked">끝내 잠겨 있어 못 읽었으면 true (깨진 것과 가름)</param>
+    /// <returns>설정. 없거나 못 읽으면 null</returns>
+    /// <remarks>다른 프로그램이 잠깐 쥐고 있으면(백신 검사·동기화) 두 번까지 기다렸다 다시 읽음</remarks>
     private static AppSettings? TryRead(string path, out bool locked)
     {
         locked = false;
@@ -485,7 +533,7 @@ public class AppSettings
                 if (!File.Exists(path)) return null;
                 var text = File.ReadAllText(path);
                 var s = JsonSerializer.Deserialize<AppSettings>(text, JsonOpts);
-                if (s == null) return null;   // 내용이 null 한 낱말 — 설정이 아니다
+                if (s == null) return null;   // 내용이 null 한 낱말이면 설정이 아님
                 s.MigrateLegacy(hadCumTags: text.Contains("\"" + nameof(RegenBodyTagsCum) + "\"", StringComparison.Ordinal),
                     hadFemaleTags: text.Contains("\"" + nameof(RegenBodyTagsFemale) + "\"", StringComparison.Ordinal));
                 return s;
@@ -499,18 +547,18 @@ public class AppSettings
         }
     }
 
-    /// <summary>v0.1.x(BallonsTranslator 연동 시절) 설정값을 내장 엔진 형식으로 변환한다.</summary>
+    /// <summary>옛 설정값을 내장 엔진 형식으로 바꾸고 유효값·범위로 맞춤 (v0.1.x BallonsTranslator 시절 값 포함)</summary>
     /// <param name="hadCumTags">읽은 json에 사정 태그 칸(RegenBodyTagsCum)이 있었는가 — 없었으면 그 칸이 생기기 전의 설정이다.</param>
     /// <param name="hadFemaleTags">읽은 json에 여성 태그 칸이 있었는가(없으면 기본값이 들어와 있다 — 사용자가 뺀 것이 아니다).</param>
     private void MigrateLegacy(bool hadCumTags = true, bool hadFemaleTags = true)
     {
         TranslateSource = TranslateSource switch { "日本語" => "ja", "English" => "en", "简体中文" => "zh", _ => TranslateSource };
         TranslateTarget = TranslateTarget switch { "한국어" => "ko", "English" => "en", _ => TranslateTarget };   // loc:none
-        // Papago 등 구 BT 엔진만 Google로 되돌린다 (DeepSeek·Grok은 유효).
+        // Papago 등 옛 BT 엔진은 Google로 (DeepSeek·Grok은 유효)
         if (TranslateEngine is not ("Google" or "DeepL" or "DeepSeek" or "Grok")) TranslateEngine = "Google";
-        if (TranslateHonorifics is not ("Keep" or "Natural" or "Drop")) TranslateHonorifics = "Keep";   // 번역 지침 — 모르는 값은 전의 번역과 같은 쪽으로
+        if (TranslateHonorifics is not ("Keep" or "Natural" or "Drop")) TranslateHonorifics = "Keep";   // 모르는 값은 전의 번역과 같은 쪽으로
         if (TranslateTone is not ("Natural" or "Literal")) TranslateTone = "Natural";
-        if (SfxMode is not ("Keep" or "Replace")) SfxMode = "Keep";   // 효과음(시험 중) — 모르는 값은 끔(전처럼 그대로 둔다)
+        if (SfxMode is not ("Keep" or "Replace")) SfxMode = "Keep";   // 모르는 값은 끔 (효과음을 그대로 둠)
         if (OcrEngine is not ("NarSmall" or "Hayai" or "MangaOcr")) OcrEngine = "NarSmall";
         // 옛 '강력'(SDXL+LoRA)·DeepCream 모드는 2026-10-19 폐기 — 둘 다 기본(내장 LaMa)으로 돌린다
         // ComfyLama(엔진 LaMa)는 2026-11-12 사용자 선택으로 삭제 — 기본으로. '이전 방식' 감지 엔진(DecensorEngine)도 같이 삭제(옛 json의 키는 무시된다)
@@ -519,13 +567,13 @@ public class AppSettings
         if (DecensorAssistRepair is not ("Lama" or "Aletheia")) DecensorAssistRepair = "Aletheia";
         if (OnnxGpu is not ("Auto" or "On" or "Off")) OnnxGpu = "Auto";
         RegenCumThreshold = Math.Clamp(RegenCumThreshold, 0.05, 0.95);
-        // 손으로 고친 settings.json에 "…": null 이 들어오면 문자열 속성이 null이 돼 .Contains/.Trim에서 앱이 죽는다 — 전부 ""로
-        // (인스턴스 속성만 — 플래그 없이 훑으면 정적 속성 LoadProblem까지 ""로 바꾼다)
+        // json에 "…": null이 들어오면 문자열 속성이 null이 돼 .Contains/.Trim에서 앱이 죽음 → 전부 ""로
+        // 인스턴스 속성만 훑음 (플래그 없이 훑으면 정적 속성 LoadProblem까지 ""로 바뀜)
         foreach (var p in GetType().GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
                      .Where(p => p.PropertyType == typeof(string) && p.CanWrite && p.GetIndexParameters().Length == 0))
             if (p.GetValue(this) == null) p.SetValue(this, "");
         if (GpuVendor is not ("auto" or "nvidia" or "nvidia-old" or "amd")) GpuVendor = "auto";
-        if (UiLanguage is not ("ko" or "en" or "ja")) UiLanguage = "";   // 모르는 값 = 안 고름(Windows 언어를 따른다)
+        if (UiLanguage is not ("ko" or "en" or "ja")) UiLanguage = "";   // 모르는 값 = 안 고름 (Windows 언어를 따름)
         if (DecensorReviewMode is not ("PerPage" or "Window")) DecensorReviewMode = "PerPage";
         CustomDecensorReach = Math.Clamp(CustomDecensorReach, 0, 512);
         SelfTrainEpochs = Math.Clamp(SelfTrainEpochs, 1, 50); SelfTrainLr = Math.Clamp(SelfTrainLr, 0.00001, 0.01);
@@ -579,13 +627,13 @@ public class AppSettings
         if (SettingsVersion < 1 && RegenInpaintCnStrength is 0.0 or 0.5) RegenInpaintCnStrength = 0.25;
         RegenInpaintCnStrength = Math.Clamp(RegenInpaintCnStrength, 0, 2);
         RegenWhiteRetries = Math.Clamp(RegenWhiteRetries, 0, 5);
-        // 글자 지운 자리 다시 그리기 — 재생성과 같은 범위
+        // 글자 지운 자리 다시 그리기 (재생성과 같은 범위)
         TextRegenSteps = Math.Clamp(TextRegenSteps, 1, 150); TextRegenCfg = Math.Clamp(TextRegenCfg, 0, 30);
         TextRegenInpaintGrow = Math.Clamp(TextRegenInpaintGrow, 0, 64);
         if (TextRegenControl is not ("Repaint" or "Lineart")) TextRegenControl = "Lineart";
         TextRegenCnStrength = Math.Clamp(TextRegenCnStrength, 0, 2); TextRegenCnEnd = Math.Clamp(TextRegenCnEnd, 0, 1);
-        TextRegenDenoise = Math.Clamp(TextRegenDenoise, 0.05, 1);   // 0이면 한 스텝도 안 돈다 — 켰는데 아무 일도 없는 설정이 된다
-        // 설정 판 2(2026-11-27): v1.18.1이 저장한 옛 기본값(손대지 않은 값)만 실제 쪽으로 맞춘 새 기본값으로 옮긴다. 디노이즈는 새 칸이라 옛 파일에 없다(기본값이 들어온다)
+        TextRegenDenoise = Math.Clamp(TextRegenDenoise, 0.05, 1);   // 0이면 한 스텝도 안 돎 (켰는데 아무 일도 없는 설정이 됨)
+        // 설정 판 2: 옛 기본값(손대지 않은 값)만 새 기본값으로 옮김. 디노이즈는 새 칸이라 옛 파일에 없어 기본값이 들어옴
         if (SettingsVersion < 2)
         {
             var tuned = new AppSettings();
@@ -599,7 +647,7 @@ public class AppSettings
         TextRegenPreprocResolution = Math.Clamp(TextRegenPreprocResolution, 256, 4096);
         TextRegenCropSize = Math.Clamp(TextRegenCropSize, 512, 2048);
         TextRegenWhiteRetries = Math.Clamp(TextRegenWhiteRetries, 0, 5);
-        TextRegenSeed = Math.Max(-1, TextRegenSeed);   // -1 = 매번 새로. 그보다 작은 값은 뜻이 없다
+        TextRegenSeed = Math.Max(-1, TextRegenSeed);   // -1 = 매번 새로. 그보다 작으면 의미 없음
         if (string.IsNullOrWhiteSpace(TextRegenSampler)) TextRegenSampler = "dpmpp_sde_gpu";
         if (string.IsNullOrWhiteSpace(TextRegenScheduler)) TextRegenScheduler = "karras";
         if (string.IsNullOrWhiteSpace(RegenSampler)) RegenSampler = "dpmpp_sde_gpu";
@@ -614,27 +662,27 @@ public class AppSettings
         if (LetterAlign is not ("Left" or "Center" or "Right")) LetterAlign = "Center";
         if (LetterSizeMode is not ("Source" or "Fit")) LetterSizeMode = "Source";
         if (string.IsNullOrWhiteSpace(LetterSerifFamily)) LetterSerifFamily = "Batang";
-        // 글자 색 비움은 옛 기본값(원문 색 자동) — 기본이 검정이 된 뒤(2026-11-18)로는 검정으로 채운다. 자동은 "auto"로만.
-        // 16진수(#RRGGBB)도 auto도 아닌 값("red"·"#12345"·알파 있는 #AARRGGBB)은 다른 설정처럼 유효값으로 — 렌더러는 어차피 검정으로 떨어졌다(검수 2026-11-19)
+        // 글자 색 비움은 옛 기본값(원문 색 자동). 기본이 검정이 된 뒤로는 검정으로 채움. 자동은 "auto"로만
+        // #RRGGBB도 auto도 아닌 값("red"·"#12345"·알파 있는 #AARRGGBB)은 검정으로 (렌더러는 어차피 검정으로 떨어짐)
         if (string.IsNullOrWhiteSpace(LetterColorHex) || (!IsAutoColor(LetterColorHex) && !System.Text.RegularExpressions.Regex.IsMatch(LetterColorHex.Trim(), "^#[0-9A-Fa-f]{6}$")))
             LetterColorHex = "#000000";
         LetterLineSpacing = Math.Clamp(LetterLineSpacing, 0.6, 3.0);
         LetterWordSpacing = LetterWordSpacing <= 0 ? 0.75 : Math.Clamp(LetterWordSpacing, 0.3, 2.0);
     }
 
-    /// <summary>설정을 저장한다 — 임시 파일에 다 쓴 뒤 바꿔치기한다(<see cref="ImgIo.WriteAllTextAtomic"/>). 제자리 쓰기는 파일을 비운 뒤 채워서,
-    /// 그 사이에 앱이 꺼지면 잘린 설정이 남았다(다음 실행이 그것을 못 읽는다). 쓰기 전에 <see cref="SettingsVersion"/>을 이 앱의 판으로 찍는다.</summary>
+    /// <summary>설정을 저장함 (임시 파일에 다 쓴 뒤 바꿔치기. ImgIo.WriteAllTextAtomic)</summary>
+    /// <remarks>제자리 쓰기는 앱이 중간에 꺼지면 잘린 설정이 남아 다음 실행이 못 읽음. 쓰기 전에 SettingsVersion을 이 앱의 판으로 찍음</remarks>
     public void Save()
     {
-        if (_saveBlocked) return;   // 설정 파일을 잠겨서 못 읽은 실행 — 지금 쓰면 읽지 못한 멀쩡한 원본을 덮는다(Load가 알렸다)
-        SettingsVersion = CurrentSettingsVersion;   // 이 판까지의 옛 기본값 옮기기는 끝났다 — 다음 실행의 MigrateLegacy가 이 파일을 다시 옮기지 않는다(첫 실행의 저장도 찍어야 그 뒤 사용자가 고른 0이 남는다)
-        // NEKO_SETTINGS가 디렉터리 없는 상대 파일명이면 폴더 부분이 ""다 → 전체 경로로 푼 뒤 쓴다(폴더는 쓰는 쪽이 만든다)
+        if (_saveBlocked) return;   // 잠겨서 못 읽은 실행이면 저장 안 함 (지금 쓰면 멀쩡한 원본을 덮음)
+        SettingsVersion = CurrentSettingsVersion;   // 옛 기본값 옮기기는 끝남 → 다음 MigrateLegacy가 안 옮김 (첫 저장도 찍어야 사용자가 고른 값이 남음)
+        // NEKO_SETTINGS가 폴더 없는 상대 파일명이면 폴더 부분이 "" → 전체 경로로 푼 뒤 씀 (폴더는 쓰는 쪽이 만듦)
         ImgIo.WriteAllTextAtomic(Path.GetFullPath(SettingsPath), JsonSerializer.Serialize(this, JsonOpts));
     }
 
+    /// <summary>기본 설치 루트를 정함. 모델이 10GB가 넘어서 여유가 가장 큰 고정 드라이브에 둠</summary>
     private static string DefaultRuntimeRoot()
     {
-        // 모델이 10GB가 넘으므로 여유가 가장 큰 고정 드라이브를 기본값으로 고른다.
         try
         {
             var best = DriveInfo.GetDrives()
@@ -649,30 +697,34 @@ public class AppSettings
                             "NekoManga", "runtime");
     }
 
-    /// <summary>실제 사용할 ComfyUI portable 루트 (연결된 기존 설치 우선).</summary>
+    /// <summary>실제로 쓸 ComfyUI portable 루트 (연결한 기존 설치가 우선)</summary>
     [JsonIgnore]
     public string ComfyRoot =>
         !string.IsNullOrWhiteSpace(LinkedComfyRoot) ? LinkedComfyRoot
         : Path.Combine(RuntimeRoot, "ComfyUI_windows_portable");
 
-    /// <summary>글자 자리 다시 그리기가 실제로 쓰는 체크포인트 — 글자용 칸이 비었으면 재생성 것.</summary>
+    /// <summary>글자 자리 다시 그리기가 실제로 쓰는 체크포인트. 글자용 칸이 비었으면 재생성 것</summary>
     [JsonIgnore]
     public string TextRegenCheckpointInUse => string.IsNullOrWhiteSpace(TextRegenCheckpoint) ? RegenCheckpoint : TextRegenCheckpoint.Trim();
-    /// <summary>글자 자리 다시 그리기가 실제로 쓰는 ControlNet — 글자용 칸이 비었으면 재생성 것.</summary>
+    /// <summary>글자 자리 다시 그리기가 실제로 쓰는 ControlNet. 글자용 칸이 비었으면 재생성 것</summary>
     [JsonIgnore]
     public string TextRegenControlNetInUse => string.IsNullOrWhiteSpace(TextRegenControlNet) ? RegenControlNet : TextRegenControlNet.Trim();
-    /// <summary>이 작업에서 글자 자리 다시 그리기가 도는가 — 번역을 꺼 두면 글자를 지우지도 않는다.</summary>
+    /// <summary>이 작업에서 글자 자리 다시 그리기가 도는지 (번역을 꺼 두면 글자를 지우지도 않음)</summary>
     [JsonIgnore]
     public bool UsesTextRegen => EnableTranslate && TextRegen;
-    /// <summary>이 설정의 작업이 ComfyUI를 쓰는가(자동 채색 · 재생성/커스텀 검열 제거 · 글자 자리 다시 그리기) — 내장 AI의 GPU 자동 규칙(OnnxEnv)과 시작 전 확인이 같이 본다.</summary>
+    /// <summary>이 설정의 작업이 ComfyUI를 쓰는지 (채색 · 재생성/커스텀 검열 제거 · 글자 자리 다시 그리기)</summary>
+    /// <remarks>내장 AI의 GPU 자동 규칙(OnnxEnv)과 시작 전 확인이 같이 봄</remarks>
     [JsonIgnore]
     public bool UsesComfy => UsesComfyApartFromTextRegen || UsesTextRegen;
-    /// <summary>글자 자리 다시 그리기를 뺀 ComfyUI 사용(자동 채색 · 재생성/커스텀 검열 제거) — 번역기를 쓰지 않는 실행과 러너 밖의 길(결과 창의 제자리 지우기·부위 감지)은 이것만 센다:
-    /// 글자 자리 다시 그리기는 번역 단계에서만 돈다(<c>PipelineRunner.NeedsComfy</c>, <c>OnnxEnv.GpuAllowed</c>).</summary>
+    /// <summary>글자 자리 다시 그리기를 뺀 ComfyUI 사용 (채색 · 재생성/커스텀 검열 제거)</summary>
+    /// <remarks>
+    /// 번역기를 안 쓰는 실행과 러너 밖의 길(결과 창의 제자리 지우기·부위 감지)은 이것만 셈
+    /// 글자 자리 다시 그리기는 번역 단계에서만 돎 (PipelineRunner.NeedsComfy, OnnxEnv.GpuAllowed)
+    /// </remarks>
     [JsonIgnore]
     public bool UsesComfyApartFromTextRegen => EnableAutoColor || (EnableDecensor && DecensorMode is "ComfyRegen" or "ComfyCustom");
 
-    /// <summary>ComfyUI가 사용 가능한가 (채색·재생성·커스텀 검열제거·글자 자리 다시 그리기의 전제조건).</summary>
+    /// <summary>ComfyUI를 쓸 수 있는지 (채색·재생성·커스텀 검열 제거·글자 자리 다시 그리기의 전제)</summary>
     [JsonIgnore]
     public bool ComfyAvailable =>
         File.Exists(Path.Combine(ComfyRoot, "ComfyUI", "main.py")) &&

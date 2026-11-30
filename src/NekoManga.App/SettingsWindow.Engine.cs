@@ -13,12 +13,12 @@ using NekoManga.Core;
 
 namespace NekoManga.App;
 
-// 엔진 탭 — 엔진 켜고 끄기, 채색 모델 목록·가져오기·내려받기, 이 PC에 맞게 조정, 고급 옵션 패널·기본값 복원,
-// ComfyUI 화면 열기, 내장 재생성 레시피 넣기·내보내기, 커스텀 워크플로 고르기(검열 제거 탭의 찾기 버튼도 함께 쓴다)
+// 엔진 탭 (엔진 켜기/끄기·채색 모델·PC 맞춤·고급 옵션·워크플로). PickWorkflow는 검열 제거 탭도 씀
 public partial class SettingsWindow
 {
 
-    // ── ComfyUI 화면 · 커스텀 워크플로 (2026-10-20) ──
+    // ── ComfyUI 화면 · 커스텀 워크플로 ──
+    /// <summary>엔진을 켜고 ComfyUI 화면을 브라우저로 염</summary>
     private async void BtnOpenComfyUi_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -64,11 +64,14 @@ public partial class SettingsWindow
         catch (Exception ex) { TxtWfStatus.Text = Loc.T("저장하지 못했다냥: ") + ex.Message; }
     }
 
+    /// <summary>채색 커스텀 워크플로 파일 고르기</summary>
     private void BtnColorCustomPick_Click(object sender, RoutedEventArgs e) => PickWorkflow(TxtColorCustom);
+    /// <summary>채색 커스텀 워크플로 칸 비우기</summary>
     private void BtnColorCustomClear_Click(object sender, RoutedEventArgs e) => TxtColorCustom.Text = "";
 
-    /// <summary>워크플로 파일을 고른다. API 포맷과 화면 저장 포맷 둘 다 받는다(2026-11-09 — 화면 포맷은 실행 직전에 변환).
-    /// 엔진이 켜져 있으면 그 자리에서 변환·점검까지 해 보고, 없는 노드·모델 파일이 있으면 바로 알려 준다.</summary>
+    /// <summary>워크플로 파일을 골라 칸에 넣음 (API·화면 저장 포맷 둘 다 받음)</summary>
+    /// <param name="target">고른 경로를 넣을 칸</param>
+    /// <remarks>엔진이 켜져 있으면 없는 노드·모델 파일까지 점검해 바로 알림. 화면 포맷은 실행 직전에 변환</remarks>
     private async void PickWorkflow(System.Windows.Controls.TextBox target)
     {
         var dlg = new Microsoft.Win32.OpenFileDialog
@@ -98,6 +101,7 @@ public partial class SettingsWindow
         }
     }
 
+    /// <summary>고급 옵션 칸을 기본값으로 되돌림</summary>
     private void BtnEngineAdvReset_Click(object sender, RoutedEventArgs e)
     {
         var d = new NekoManga.Core.AppSettings();
@@ -112,7 +116,7 @@ public partial class SettingsWindow
         TxtAdvIpaEnd.Text = d.IpaEndAt.ToString(CultureInfo.InvariantCulture);
     }
 
-    /// <summary>[이 PC에 맞게 조정] — 화면 값을 설정에 반영한 뒤 AutoTune 계획을 보여 주고, 확인하면 적용해 관련 칸을 다시 채운다.</summary>
+    /// <summary>[이 PC에 맞게 조정]: AutoTune 계획을 보여 주고 확인하면 적용해 칸을 다시 채움</summary>
     private async void BtnAutoTune_Click(object sender, RoutedEventArgs e)
     {
         Apply();
@@ -128,7 +132,7 @@ public partial class SettingsWindow
         if (ok != MessageBoxResult.OK) return;
         AutoTune.Apply(s, plan);
         s.Save();
-        // 바뀐 칸만 다시 채운다
+        // 바뀐 칸만 다시 채움
         TxtMegapixels.Text = s.ColorMegapixels.ToString(CultureInfo.InvariantCulture);
         TxtAdvPreRes.Text = s.PreprocResolution.ToString();
         TxtAdvExtraArgs.Text = s.ComfyExtraArgs;
@@ -139,13 +143,13 @@ public partial class SettingsWindow
         UiText.Bind(TxtGpuDetected, System.Windows.Controls.TextBlock.TextProperty, () => Loc.T("조정 완료: ") + plan.HardwareLine);
     }
 
-    // ── 엔진 탭 ──────────────────────────────────────────────
+    // ── 엔진 탭 ──
+    /// <summary>엔진 탭 칸을 설정으로 채우고 엔진 상태를 확인</summary>
     private void LoadEngineTab(NekoManga.Core.AppSettings s)
     {
         ChkPrewarm.IsChecked = s.PrewarmComfyOnLaunch;
         ChkKeepWarm.IsChecked = s.KeepComfyWarm;
-        // 연결해 둔 ComfyUI가 엔진이면 [끄기]가 닫는 것이 그 ComfyUI 자체임을 알린다 — 위 안내는 엔진을 '앱이 알아서 켜고 끄는 뒤쪽 부품'이라고만 해서,
-        // 직접 켜 두고 브라우저로 쓰던 ComfyUI가 꺼지는 것을 예상하기 어렵다(EngineManager.Stop은 그 폴더의 python을 누가 띄웠든 죽인다)
+        // [끄기]는 누가 띄웠든 그 폴더의 python을 죽임 (EngineManager.Stop) → 연결한 ComfyUI면 안내를 띄움
         bool linked = !string.IsNullOrWhiteSpace(s.LinkedComfyRoot);
         TxtEngineLinked.Visibility = linked ? Visibility.Visible : Visibility.Collapsed;
         var linkedRoot = s.LinkedComfyRoot.Trim();
@@ -156,6 +160,7 @@ public partial class SettingsWindow
         _ = RefreshEngineStateAsync();
     }
 
+    /// <summary>체크포인트·ControlNet 목록을 다시 채움 (현재 값은 목록에 없어도 넣음)</summary>
     private void RefreshModelCombos(NekoManga.Core.AppSettings s)
     {
         CmbCheckpoint.Items.Clear();
@@ -171,6 +176,7 @@ public partial class SettingsWindow
         CmbControlNet.SelectedItem = s.ColorControlNet;
     }
 
+    /// <summary>엔진이 켜져 있는지 확인해 상태 표시와 버튼을 갱신</summary>
     private async Task RefreshEngineStateAsync()
     {
         TxtEngineState.Text = Loc.T("상태 확인 중이다냥...");
@@ -182,6 +188,7 @@ public partial class SettingsWindow
         BtnEngineStop.IsEnabled = alive;
     }
 
+    /// <summary>엔진 켜기</summary>
     private async void BtnEngineStart_Click(object sender, RoutedEventArgs e)
     {
         BtnEngineStart.IsEnabled = false;
@@ -194,9 +201,10 @@ public partial class SettingsWindow
         await RefreshEngineStateAsync();
     }
 
+    /// <summary>엔진 끄기 (연결해 둔 사용자의 ComfyUI도 그대로 닫힘)</summary>
     private async void BtnEngineStop_Click(object sender, RoutedEventArgs e)
     {
-        // 이 앱의 작업이 쓰는 중인 엔진을 끄면 그 작업은 도중에 연결 오류로 실패한다 — 끄기 전에 묻는다. 기본 버튼은 '아니요'(끄지 않기)
+        // 이 앱의 작업이 쓰는 중이면 끄는 순간 그 작업이 실패하므로 먼저 물음 (기본 버튼은 '아니요')
         if (NekoManga.Core.Comfy.EngineManager.InUse)
         {
             var linked = string.IsNullOrWhiteSpace(App.Settings.LinkedComfyRoot) ? "" : Loc.T("\n(연결해 둔 ComfyUI 자체가 꺼진다냥.)");
@@ -212,8 +220,10 @@ public partial class SettingsWindow
         await RefreshEngineStateAsync();
     }
 
+    /// <summary>모델 목록 새로고침</summary>
     private void BtnModelsRefresh_Click(object sender, RoutedEventArgs e) => RefreshModelCombos(App.Settings);
 
+    /// <summary>그림 모델 파일을 엔진의 모델 폴더로 가져옴</summary>
     private void BtnCkptImport_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new System.Windows.Forms.OpenFileDialog
@@ -233,6 +243,7 @@ public partial class SettingsWindow
         catch (Exception ex) { TxtCkptStatus.Text = Loc.T("가져오기 실패다냥: ") + ex.Message; }
     }
 
+    /// <summary>주소에서 그림 모델을 받아 엔진의 모델 폴더에 넣음</summary>
     private async void BtnCkptDownload_Click(object sender, RoutedEventArgs e)
     {
         var url = TxtCkptUrl.Text.Trim();
