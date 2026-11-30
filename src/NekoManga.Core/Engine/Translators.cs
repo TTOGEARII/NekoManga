@@ -20,11 +20,17 @@ public interface ITranslator
 /// <summary>구글 웹 번역 (무료 엔드포인트, 키 불필요). 기본 엔진.</summary>
 public class GoogleTranslator : ITranslator
 {
-    private static readonly HttpClient Http = CreateClient();
+    private static readonly HttpClient SharedHttp = CreateClient(null);
+    private readonly HttpClient Http = SharedHttp;
 
-    private static HttpClient CreateClient()
+    public GoogleTranslator() { }
+
+    /// <summary>시험 이음새 — 네트워크 없이 가짜 응답기로 요청·응답을 본다.</summary>
+    internal GoogleTranslator(HttpMessageHandler handler) => Http = CreateClient(handler);
+
+    private static HttpClient CreateClient(HttpMessageHandler? handler)
     {
-        var c = new HttpClient();
+        var c = handler == null ? new HttpClient() : new HttpClient(handler);
         c.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0");
         return c;
     }
@@ -35,17 +41,47 @@ public class GoogleTranslator : ITranslator
         foreach (var text in texts)
         {
             if (string.IsNullOrWhiteSpace(text)) { results.Add(""); continue; }
-            var json = await Http.GetStringAsync(RequestUrl(text, sourceLang, targetLang), ct);
+            var json = await GetAsync(RequestUrl(text, sourceLang, targetLang), ct);
             // 응답: [[[번역문, 원문, ...], [조각2...]], ...]
-            var root = JsonNode.Parse(json);
             var sb = new System.Text.StringBuilder();
-            if (root?[0] is JsonArray segs)
-                foreach (var seg in segs)
-                    if (seg?[0] != null) sb.Append(seg[0]!.GetValue<string>());
+            try
+            {
+                if (JsonNode.Parse(json)?[0] is JsonArray segs)
+                    foreach (var seg in segs)
+                        if (seg?[0] != null) sb.Append(seg[0]!.GetValue<string>());
+            }
+            catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or ArgumentOutOfRangeException or FormatException)
+            {
+                // JSON이 아니거나(막는 쪽의 안내 쪽) 번역의 꼴이 아닌 답 — 파서·런타임의 영어 글을 쪽의 실패 까닭으로 띄우지 않는다
+                throw new InvalidOperationException(Loc.T("Google 번역의 답을 읽지 못했다냥. 조금 뒤 다시 해 줘냥."));
+            }
             results.Add(sb.ToString().Trim());
             await Task.Delay(120, ct); // 무료 엔드포인트 — 과속 금지
         }
         return results;
+    }
+
+    // 요청 하나를 보내고 답의 글을 받는다 — 못 받은 까닭을 화면에 뜰 글로 바꿔 던진다(쪽의 실패 까닭으로 그대로 뜬다).
+    // 전에는 GetStringAsync의 영어 예외 글("Response status code does not indicate success: 429 (Too Many Requests).")이 그대로 떴다 — 기본 번역기인데 무엇을 할지 알 수 없었다.
+    // 무료 끝점은 요청이 잦았던 PC를 한동안 통째로 막는다(HTTP 429 "Sorry..." — 2026-11-29 실측: 이 PC에서는 첫 요청부터, Retry-After 없음).
+    // 다시 보내지 않는다: 막힌 동안에는 다시 물어도 풀리지 않고 요청만 더 쌓인다. 사용자의 멈춤·제한 시간(취소 예외)은 그대로 둔다 — 러너가 그것으로 멈춤을 가린다
+    private async Task<string> GetAsync(string url, CancellationToken ct)
+    {
+        HttpResponseMessage resp;
+        try { resp = await Http.GetAsync(url, ct); }
+        catch (HttpRequestException ex)
+        {
+            throw new InvalidOperationException(Loc.F($"Google 번역에 연결하지 못했다냥 — 인터넷 연결을 확인해 줘냥. ({ex.Message})"), ex);
+        }
+        using (resp)
+        {
+            int code = (int)resp.StatusCode;
+            if (code == 429)
+                throw new InvalidOperationException(Loc.T("Google 번역이 요청이 많다며 막았다냥 (HTTP 429). 한참 뒤에 다시 하거나, 설정 → 번역에서 다른 번역기를 골라 줘냥."));
+            if (!resp.IsSuccessStatusCode)
+                throw new InvalidOperationException(Loc.F($"Google 번역 오류다냥 (HTTP {code}). 조금 뒤 다시 해 줘냥."));
+            return await resp.Content.ReadAsStringAsync(ct);
+        }
     }
 
     /// <summary>용어집은 원문 치환으로 쓴다(지시문을 줄 수 없다 — Glossary.ApplySource). 문맥·효과음 지시는 쓰지 못한다.</summary>
