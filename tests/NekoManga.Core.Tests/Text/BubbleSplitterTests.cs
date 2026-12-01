@@ -133,6 +133,128 @@ public class BubbleSplitterTests
     }
 
     [Fact]
+    public void Split_SmallTextBesideABubblesMainText_StaysWithThatBubble()
+    {
+        // 두 풍선에 걸친 블록을 나눌 때 작은 덩어리(떨어진 기둥 끝·짧은 기둥)도 제 풍선의 블록에 넣음: 버리면 읽지도 번역하지도 지우지도 않아 일본어가 남음
+        using var page = SolidPage(600, 900, 150);
+        using var mask = EmptyMask(page);
+        DrawJoinedBubbles(page, 3, (300, 250, 160, 200), (300, 640, 160, 200));
+        var top = DrawGlyphs(page, mask, 230, 120, 4, 9);
+        var topTail = DrawGlyphs(page, mask, 266, top.Bottom + 24, 1, 1);
+        var bottom = DrawGlyphs(page, mask, 230, 540, 4, 9);
+        var bottomSide = DrawGlyphs(page, mask, bottom.Right + 24, 520, 1, 2);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(top.X - 2, top.Y - 2, bottomSide.Right + 2, bottom.Bottom + 2, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        Assert.Equal(2, parts.Count);
+        var topPart = Assert.Single(parts, p => Covers(p, top));
+        var bottomPart = Assert.Single(parts, p => Covers(p, bottom));
+        Assert.True(Covers(topPart, topTail), "위 풍선의 떨어진 기둥 끝");
+        Assert.True(Covers(bottomPart, bottomSide), "아래 풍선의 짧은 기둥");
+        Assert.False(Touches(topPart, bottom));
+        Assert.False(Touches(bottomPart, top));
+    }
+
+    [Fact]
+    public void Split_SmallTextNearTheBorder_JoinsItsOwnBubble_NotTheNearerTextAcrossTheBorder()
+    {
+        // 가장 가까운 묶음이라도 사이에 풍선 테두리(먹선)가 지나가면 안 붙이고 제 풍선의 글에 붙임
+        using var page = SolidPage(800, 500, 150);
+        using var mask = EmptyMask(page);
+        DrawBubble(page, 270, 250, 120, 150);
+        DrawBubble(page, 510, 250, 120, 150);
+        var left = DrawGlyphs(page, mask, 325, 207, 3, 5);
+        var right = DrawGlyphs(page, mask, 456, 207, 3, 5);
+        var small = DrawGlyphs(page, mask, 406, 243, 1, 1);   // 오른쪽 풍선 안 테두리 옆 (왼쪽 글이 조금 더 가까움)
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(left.X - 2, left.Y - 2, right.Right + 2, right.Bottom + 2, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        Assert.Equal(2, parts.Count);
+        Assert.True(Covers(Assert.Single(parts, p => Covers(p, right)), small));
+        Assert.False(Touches(Assert.Single(parts, p => Covers(p, left)), small));
+    }
+
+    [Fact]
+    public void Split_SmallMarkOnTone_IsNotPulledIntoTheDialogue()
+    {
+        // 톤·그림 위의 작은 덩어리(효과음 조각)는 대사 블록에 안 붙임: 상자가 효과음 위로 넓어져 효과음이 지워짐
+        // 톤은 먹선 판정에 안 걸리는 밝기: 둘레가 흰 풍선 속이 아닌 것으로 가름
+        using var page = SolidPage(800, 600, 255);
+        using var mask = EmptyMask(page);
+        Cv2.Rectangle(page, new Rect(262, 280, 60, 60), new Scalar(180, 180, 180), -1);
+        var left = DrawGlyphs(page, mask, 200, 175, 3, 8);
+        var right = DrawGlyphs(page, mask, 520, 175, 3, 8);
+        var mark = DrawGlyphs(page, mask, 285, 300, 1, 1);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(left.X - 2, left.Y - 2, right.Right + 2, right.Bottom + 2, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        Assert.Equal(2, parts.Count);
+        Assert.All(parts, p => Assert.False(Touches(p, mark)));
+    }
+
+    [Fact]
+    public void Split_SmallTextFarFromTheDialogue_IsNotPulledIn()
+    {
+        // 같은 흰 바탕이라도 글자 크기보다 멀리 떨어진 조각은 안 붙임: 상자가 그쪽으로 넓어져 옆 효과음까지 한 블록으로 합쳐짐
+        using var page = SolidPage(800, 600, 255);
+        using var mask = EmptyMask(page);
+        var left = DrawGlyphs(page, mask, 200, 175, 3, 8);
+        var right = DrawGlyphs(page, mask, 560, 175, 3, 8);
+        var piece = DrawGlyphs(page, mask, 330, 180, 1, 1);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(left.X - 2, left.Y - 2, right.Right + 2, right.Bottom + 2, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        Assert.Equal(2, parts.Count);
+        Assert.All(parts, p => Assert.False(Touches(p, piece)));
+    }
+
+    [Fact]
+    public void Split_SmallTextIsNotAttachedToAGroupMostlyOutsideTheBlock()
+    {
+        // 감지 상자 밖으로 대부분 삐져나간 묶음(옆에서 끌려 들어온 효과음)에는 작은 덩어리를 안 붙임: 효과음 상자가 넓어져 대사와 합쳐짐
+        using var page = SolidPage(800, 600, 255);
+        using var mask = EmptyMask(page);
+        var dialogue = DrawGlyphs(page, mask, 200, 175, 3, 8);
+        var sfx = DrawGlyphs(page, mask, 480, 230, 1, 1, glyph: 160);
+        var small = DrawGlyphs(page, mask, 528, 196, 1, 1);   // 효과음 바로 위 흰 바탕, 글자 하나 거리
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(dialogue.X - 2, dialogue.Y - 2, 560, dialogue.Bottom + 2, 0.9f, true);   // 효과음은 40%쯤만 걸침
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        Assert.Equal(2, parts.Count);
+        Assert.All(parts, p => Assert.False(Touches(p, small)));
+    }
+
+    [Fact]
+    public void Split_SmallPiecesInARow_OnlyTheOneNextToTheTextIsAttached()
+    {
+        // 붙일 곳은 처음 묶음 상자로 고름: 넓어진 상자로 고르면 조각을 타고 멀리까지 번짐
+        using var page = SolidPage(800, 600, 255);
+        using var mask = EmptyMask(page);
+        var left = DrawGlyphs(page, mask, 200, 175, 3, 8);
+        var right = DrawGlyphs(page, mask, 560, 175, 3, 8);
+        var near = DrawGlyphs(page, mask, 280, 175, 1, 1);
+        var far = DrawGlyphs(page, mask, 320, 175, 1, 1);   // 가까운 조각과는 글자 하나 거리, 글 묶음과는 그보다 멂
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(left.X - 2, left.Y - 2, right.Right + 2, right.Bottom + 2, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        Assert.Equal(2, parts.Count);
+        Assert.Contains(parts, p => Covers(p, left) && Covers(p, near));
+        Assert.All(parts, p => Assert.False(Touches(p, far)));
+    }
+
+    [Fact]
     public void Split_MaskOfWrongSize_ReturnsOriginalBlockInsteadOfThrowing()
     {
         // 나누기는 보너스다 — 무엇이 잘못돼도 원래 블록 그대로 돌려주고 번역은 계속된다

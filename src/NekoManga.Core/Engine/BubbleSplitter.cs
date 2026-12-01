@@ -9,6 +9,7 @@ namespace NekoManga.Core.Engine;
 public static class BubbleSplitter
 {
     /// <summary>블록 안 글이 떨어진 덩어리 여럿이면 덩어리(풍선)별 블록으로 나눔</summary>
+    /// <remarks>나눌지는 큰 덩어리(전체 글의 6% 이상)로 정하고, 흰 바탕의 작은 덩어리(기둥 끝·짧은 기둥)는 먹선 없이 글자 하나 거리 안의 대사 묶음에 붙임</remarks>
     /// <param name="img">쪽 그림 (BGR)</param>
     /// <param name="textMask">감지기의 글자 마스크 (쪽 크기)</param>
     /// <param name="block">나눌 블록</param>
@@ -45,17 +46,19 @@ public static class BubbleSplitter
                     tStats.At<int>(ti, (int)ConnectedComponentsTypes.Height))));
             }
 
-            // 잡티(획 조각·테두리 잔상)는 버리고 덩어리가 둘 이상일 때만 나눔
+            // 잡티(획 조각·테두리 잔상)는 나눌지 셀 때 빼고 덩어리가 둘 이상일 때만 나눔
             // ROI에 끌려 들어온 이웃 블록의 글(원래 박스 밖)은 제외 (중복 블록 방지)
             var origLocal = new Rect(rect.X - roi.X, rect.Y - roi.Y, rect.Width, rect.Height);
-            var majors = comps.Where(c =>
+            double InsideShare(Rect box)   // 상자 넓이 중 원래 블록 안에 든 몫
             {
-                if (c.Area < Math.Max(150, totalArea * 0.06)) return false;   // 잡티
-                var inter = c.Box.Intersect(origLocal);
-                return inter.Width > 0 && inter.Height > 0 &&
-                       (double)inter.Width * inter.Height >= 0.3 * c.Box.Width * c.Box.Height;
-            }).ToList();
+                var inter = box.Intersect(origLocal);
+                return inter.Width > 0 && inter.Height > 0 ? (double)inter.Width * inter.Height / ((double)box.Width * box.Height) : 0;
+            }
+            bool InBlock(Rect box) => InsideShare(box) >= 0.3;
+            double noise = Math.Max(150, totalArea * 0.06);   // 이보다 작으면 나눌지 셈할 때 안 침
+            var majors = comps.Where(c => c.Area >= noise && InBlock(c.Box)).ToList();
             if (majors.Count < 2) return one;
+            var smalls = comps.Where(c => c.Area < noise && InBlock(c.Box)).Select(c => c.Box).ToList();
 
             // 세로로 띄어 쓴 덩어리는 다시 합침: 같은 글 기둥(x 겹침 큼)이고 사이에 먹선(풍선 테두리)이 없으면 한 풍선
             // 다른 풍선이면 x가 어긋나거나 (결합 풍선) 사이에 테두리 먹선이 지나감
@@ -88,13 +91,33 @@ public static class BubbleSplitter
                 .ToList();
             if (majors.Count < 2) return one;
 
-            var result = new List<DetectedBlock>();
-            foreach (var g in majors)
+            // 흰 풍선 속의 작은 덩어리(떨어진 기둥 끝·짧은 기둥)는 먹선 없이 닿는 가장 가까운 묶음에 붙임: 버리면 읽지도 번역하지도 지우지도 않아 일본어가 남음
+            // 톤·그림 위의 조각과 감지 상자 밖으로 대부분 삐져나간 묶음(효과음)은 안 씀: 효과음 상자가 넓어지면 대사와 합쳐져 효과음이 지워짐
+            // 붙일 곳은 처음 묶음 상자로만 고름 (넓어진 상자로 고르면 조각을 타고 번짐)
+            var boxes = majors.Select(g => g.Box).ToArray();
+            var canTake = boxes.Select(b => InsideShare(b) >= 0.6).ToArray();
+            var grown = (Rect[])boxes.Clone();
+            foreach (var small in smalls)
             {
-                int x1 = Math.Max(0, roi.X + g.Box.X - 2);
-                int y1 = Math.Max(0, roi.Y + g.Box.Y - 2);
-                int x2 = Math.Min(img.Width, roi.X + g.Box.Right + 2);
-                int y2 = Math.Min(img.Height, roi.Y + g.Box.Bottom + 2);
+                if (!WhiteAround(gray, tdil, small)) continue;
+                double reach = 1.5 * Math.Min(small.Width, small.Height);   // 글자 크기(짧은 변)쯤 안에 있을 때만 — 멀리 붙이면 상자가 옆 효과음까지 번짐
+                int best = -1; double bestGap = double.MaxValue;
+                for (int i = 0; i < boxes.Length; i++)
+                {
+                    if (!canTake[i]) continue;   // 상자 밖으로 삐져나간 묶음
+                    double gap = GapBetween(boxes[i], small);
+                    if (gap <= reach && gap < bestGap && NoInkBetween(gray, boxes[i], small)) { best = i; bestGap = gap; }
+                }
+                if (best >= 0) grown[best] = grown[best].Union(small);   // 먹선 너머뿐이면 전처럼 버림
+            }
+
+            var result = new List<DetectedBlock>();
+            foreach (var box in grown)
+            {
+                int x1 = Math.Max(0, roi.X + box.X - 2);
+                int y1 = Math.Max(0, roi.Y + box.Y - 2);
+                int x2 = Math.Min(img.Width, roi.X + box.Right + 2);
+                int y2 = Math.Min(img.Height, roi.Y + box.Bottom + 2);
                 if (x2 - x1 < 4 || y2 - y1 < 4) continue;
                 result.Add(new DetectedBlock(x1, y1, x2, y2, block.Confidence, block.LangJa));
             }
@@ -688,6 +711,34 @@ public static class BubbleSplitter
         return inked * 2 >= samples.Count;
     }
 
+    /// <summary>덩어리 둘레(2~8px 띠, 글자 마스크는 뺌)가 흰 풍선 속처럼 밝은지</summary>
+    /// <param name="gray">그레이 그림 (덩어리와 같은 좌표)</param>
+    /// <param name="textMask">글자 마스크 (같은 좌표)</param>
+    /// <param name="box">덩어리 상자</param>
+    /// <returns>띠의 80% 넘게 밝으면(200 이상) true, 띠가 너무 작으면 false</returns>
+    private static bool WhiteAround(Mat gray, Mat textMask, Rect box)
+    {
+        var outer = new Rect(box.X - 8, box.Y - 8, box.Width + 16, box.Height + 16).Intersect(new Rect(0, 0, gray.Cols, gray.Rows));
+        int white = 0, all = 0;
+        for (int y = outer.Y; y < outer.Bottom; y++)
+            for (int x = outer.X; x < outer.Right; x++)
+            {
+                if (x >= box.X - 2 && x < box.Right + 2 && y >= box.Y - 2 && y < box.Bottom + 2) continue;   // 덩어리 자리
+                if (textMask.At<byte>(y, x) != 0) continue;   // 다른 글자
+                all++;
+                if (gray.At<byte>(y, x) >= 200) white++;
+            }
+        return all >= 30 && white >= 0.8 * all;
+    }
+
+    /// <summary>두 사각형 사이의 가장 짧은 거리 (겹치면 0)</summary>
+    private static double GapBetween(Rect a, Rect b)
+    {
+        int dx = Math.Max(0, Math.Max(a.X - b.Right, b.X - a.Right));
+        int dy = Math.Max(0, Math.Max(a.Y - b.Bottom, b.Y - a.Bottom));
+        return Math.Sqrt((double)dx * dx + (double)dy * dy);
+    }
+
     /// <summary>두 글 덩어리가 같은 풍선 안인지 (같은 글 기둥이고 중심을 잇는 길에 먹선이 없으면 같은 풍선)</summary>
     /// <remarks>같은 글 기둥 = x 겹침이 작은 쪽 폭의 절반 이상, 먹선 = 어두운 픽셀 2연속</remarks>
     /// <returns>같은 풍선이면 true</returns>
@@ -695,7 +746,14 @@ public static class BubbleSplitter
     {
         int ox = Math.Min(a.Right, b.Right) - Math.Max(a.X, b.X);
         if (ox < 0.5 * Math.Min(a.Width, b.Width)) return false; // 기둥이 어긋나면 딴 풍선
+        return NoInkBetween(gray, a, b);
+    }
 
+    /// <summary>두 덩어리의 중심을 잇는 길에 먹선(풍선 테두리·칸 선)이 없는지</summary>
+    /// <remarks>먹선 = 어두운 픽셀 2연속, 덩어리 자신의 상자 안은 건너뜀</remarks>
+    /// <returns>먹선이 없으면 true</returns>
+    private static bool NoInkBetween(Mat gray, Rect a, Rect b)
+    {
         var ca = new Point(a.X + a.Width / 2, a.Y + a.Height / 2);
         var cb = new Point(b.X + b.Width / 2, b.Y + b.Height / 2);
         int steps = Math.Max(Math.Abs(cb.X - ca.X), Math.Abs(cb.Y - ca.Y));
