@@ -851,6 +851,24 @@ public class BubbleSolverTests
         Assert.Equal(BubbleSolver.BubbleVerdict.Bubble, why);   // 최소 창 규칙이 테두리를 창 안에 넣었다 — 폴백이면 이 규칙이 깨져도 모른다
     }
 
+    [Theory]
+    [InlineData("white", true)]          // 흰 바탕 (테두리가 열린 가시 풍선 속 신음)
+    [InlineData("spiky-on-tone", true)]  // 톤 위 가시 풍선 안 — 테두리가 글에 바짝 붙어 닫힌 테두리로 못 잡음
+    [InlineData("tone", false)]          // 톤 위 효과음
+    [InlineData("black", false)]         // 먹 바탕 효과음
+    public void OnWhitePaper_TellsTextOnWhiteFromTextOnToneOrInk(string layout, bool expected)
+    {
+        // 풍선 밖 판정 블록의 대부분이 가시 풍선 속 신음이었음 — 둘레가 희면 번역기에 효과음인지 맡김
+        using var page = SolidPage(600, 500, layout switch { "white" => 255, "black" => 30, _ => 150 });
+        using var mask = EmptyMask(page);
+        if (layout == "spiky-on-tone")
+            Cv2.FillPoly(page, new[] { new[] { new Point(230, 170), new Point(300, 150), new Point(370, 170), new Point(400, 250), new Point(370, 330), new Point(300, 350), new Point(230, 330), new Point(200, 250) } }, Scalar.White);
+        var glyphs = DrawGlyphs(page, mask, 266, 210, 3, 4, glyph: 18, gap: 8, ink: layout == "black" ? 255 : 0);
+        DilateLikeDetector(mask);
+
+        Assert.Equal(expected, BubbleSolver.OnWhitePaper(page, mask, RectOf(BlockOf(glyphs, 4))));
+    }
+
     [Fact]
     public void IsInBubble_BubbleCutByThePageEdge_True()
     {

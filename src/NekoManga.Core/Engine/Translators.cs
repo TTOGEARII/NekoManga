@@ -535,6 +535,15 @@ public static class TranslatorFactory
         _ => new GoogleTranslator(),
     };
 
+    /// <summary>설정으로 만들 번역기가 LLM인지 (지시문을 받아 효과음을 표시할 수 있음)</summary>
+    /// <returns>DeepSeek·Grok에 키가 있으면 true (<see cref="Create"/>와 같은 갈래)</returns>
+    public static bool IsLlm(AppSettings s) => s.TranslateEngine switch
+    {
+        "DeepSeek" => !string.IsNullOrWhiteSpace(s.DeepSeekApiKey),
+        "Grok" => !string.IsNullOrWhiteSpace(s.GrokApiKey),
+        _ => false,
+    };
+
     /// <summary>설정한 모델 이름을 돌려줌 (비면 기본 모델)</summary>
     private static string Model(string configured, string fallback) =>
         string.IsNullOrWhiteSpace(configured) ? fallback : configured.Trim();

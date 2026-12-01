@@ -98,6 +98,20 @@ public class TranslatorsTests
     }
 
     [Theory]
+    [InlineData("DeepSeek", "DeepSeek", "ds-key", true)]
+    [InlineData("Grok", "Grok", "xai-key", true)]
+    [InlineData("DeepSeek", "DeepSeek", "   ", false)]   // 키가 없으면 Google
+    [InlineData("Google", "", "", false)]
+    [InlineData("DeepL", "DeepL", "dl-key", false)]
+    public void IsLlm_MatchesWhatCreateMakes(string engine, string keyOwner, string key, bool expected)
+    {
+        var s = Settings(engine, keyOwner, key);
+
+        Assert.Equal(expected, TranslatorFactory.IsLlm(s));
+        Assert.Equal(expected, TranslatorFactory.Create(s) is LlmTranslator);
+    }
+
+    [Theory]
     // 모델을 비워 두면 기본 모델, 적어 두면 앞뒤 공백을 뗀 그 이름
     [InlineData("DeepSeek", "", "DeepSeek " + TranslatorFactory.DeepSeekDefaultModel)]
     [InlineData("DeepSeek", "  deepseek-pro  ", "DeepSeek deepseek-pro")]

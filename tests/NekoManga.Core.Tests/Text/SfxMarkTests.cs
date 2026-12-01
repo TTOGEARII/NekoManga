@@ -175,4 +175,43 @@ public class SfxMarkTests
         Assert.Equal(0, Diff(img, original, new Rect(20, 20, 40, 40)));
         Assert.Equal(400, Diff(img, original, new Rect(64, 20, 40, 40)));
     }
+
+    [Fact]
+    public void RestoreDrawn_DialogueInsideTheSoundEffectBox_StaysErased()
+    {
+        // B044쪽: 효과음으로 표시된 큰 블록 안에 든 대사 블록까지 되살려 일본어 위에 한국어가 얹힘 — 안에 든 다른 블록 자리도 안 되살림
+        var (original, img) = TwoStrokes(new Rect(30, 30, 20, 20), new Rect(130, 30, 20, 20));
+        using var _o = original; using var _i = img;
+
+        EmbeddedTranslator.RestoreDrawn(img, original, [new Rect(20, 20, 180, 60)], [new Rect(124, 24, 32, 32)], null);
+
+        Assert.Equal(0, Diff(img, original, new Rect(20, 20, 40, 40)));
+        Assert.Equal(400, Diff(img, original, new Rect(130, 30, 20, 20)));
+    }
+
+    // ── 원문으로 둘 만한 표시 줄 ──
+
+    [Fact]
+    public void KeepsMarkedSfx_BigSoundOnTheArt_IsKept() =>
+        // 029쪽 그림 위 큰 '두근' 효과음 (1970×2880 쪽)
+        Assert.True(EmbeddedTranslator.KeepsMarkedSfx("ドクン", new Rect(179, 0, 208, 347), 1970, 2880));
+
+    [Fact]
+    public void KeepsMarkedSfx_SmallMarkedLine_IsTranslated() =>
+        // 124쪽 들쭉날쭉한 풍선 속 대사(풍선 판정이 놓침) — 보통 글자 크기면 표시가 붙어도 번역
+        Assert.False(EmbeddedTranslator.KeepsMarkedSfx("もうだめっ", new Rect(1579, 384, 109, 177), 1970, 2880));
+
+    [Fact]
+    public void KeepsMarkedSfx_LineWithAHeart_IsTranslated() =>
+        // 하트가 든 글은 신음·대사 — 크게 그려도 번역
+        Assert.False(EmbeddedTranslator.KeepsMarkedSfx("んあ♡", new Rect(924, 2340, 189, 540), 1970, 2880));
+
+    [Fact]
+    public void KeepsMarkedSfx_SmallMarkedLineSentFromOutsideTheBubble_IsKept() =>
+        // 흰 바탕이라 번역기에 맡긴 풍선 밖 효과음 꼴 글: 전엔 늘 원문이었으므로 표시만 받으면 작아도 원문
+        Assert.True(EmbeddedTranslator.KeepsMarkedSfx("ザーーッ", new Rect(1579, 384, 60, 177), 1970, 2880, anySize: true));
+
+    [Fact]
+    public void KeepsMarkedSfx_HeartLineSentFromOutsideTheBubble_IsTranslated() =>
+        Assert.False(EmbeddedTranslator.KeepsMarkedSfx("あっ♡", new Rect(1579, 384, 60, 177), 1970, 2880, anySize: true));
 }

@@ -92,6 +92,37 @@ public class EmbeddedTranslatorTests
         Assert.Equal(expected, EmbeddedTranslator.Decide(looksSfx, inBubble, s));
     }
 
+    // 가시 풍선 속 신음(2026-12-01): 풍선 판정이 못 잡아도 흰 바탕 위면 번역기(효과음 표시)에 맡겨 대사로 — 번역기가 표시를 못 하면 전처럼 뺀다
+    [Theory]
+    [InlineData(true, "Keep", BlockRole.Dialogue)]
+    [InlineData(false, "Keep", BlockRole.Drop)]
+    [InlineData(true, "Replace", BlockRole.Sfx)]   // 효과음 식자는 그대로
+    public void Decide_SoundLikeTextOnWhitePaper_GoesToTheTranslatorWhenItMarksSoundEffects(bool asksTranslator, string mode, BlockRole expected)
+    {
+        var s = new AppSettings { SfxMode = mode, TranslateBubbleOnly = true };
+        Assert.Equal(expected, EmbeddedTranslator.Decide(true, false, s, asksTranslator));
+    }
+
+    // 번역기에 효과음 표시를 부탁하는 조건(marking)과 흰 바탕 글을 번역기에 맡기는 조건(asksSfx)은 한 곳에서 정함
+    [Theory]
+    [InlineData(true, "Keep", true, true)]
+    [InlineData(true, "Keep", false, false)]     // Google·DeepL은 표시를 못 함
+    [InlineData(true, "Replace", true, false)]   // 효과음 식자
+    [InlineData(false, "Keep", true, false)]     // 풍선 밖도 대사처럼
+    public void MarksSfx_OnlyForLlmWhenOutsideSoundEffectsAreKept(bool bubbleOnly, string mode, bool llm, bool expected)
+    {
+        var s = new AppSettings { SfxMode = mode, TranslateBubbleOnly = bubbleOnly };
+        Assert.Equal(expected, EmbeddedTranslator.MarksSfx(s, llm));
+    }
+
+    // 042쪽: 쪽 절반만 한 장식 글씨를 번역기에 맡겨 지우고 식자함 — 가시 풍선 속 신음 블록은 짧은 변이 쪽 짧은 변의 1할 안팎
+    [Theory]
+    [InlineData(168, 739, 67, 112, true)]
+    [InlineData(1404, 1995, 572, 754, false)]
+    [InlineData(407, 94, 1108, 1486, false)]
+    public void SizedToAsk_OnlyBubbleSizedTextGoesToTheTranslator(int x, int y, int w, int h, bool expected) =>
+        Assert.Equal(expected, EmbeddedTranslator.SizedToAsk(new Rect(x, y, w, h), 1970, 2880));
+
     [Fact]
     public void TameRunaway_DoesNotSplitSurrogatePair()
     {

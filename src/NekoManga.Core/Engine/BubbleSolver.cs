@@ -840,6 +840,47 @@ public static class BubbleSolver
         return false;
     }
 
+    /// <summary>OnWhitePaper: 글 획 둘레 띠 (마스크에서 안쪽·바깥 px) · 띠에서 흰(≥ 200) 비율 하한 · 띠 최소 픽셀</summary>
+    internal const int PaperRingInner = 4, PaperRingOuter = 14, PaperRingMinPx = 30;
+    internal const double PaperWhiteMin = 0.6;
+
+    /// <summary>블록 글이 흰 바탕 위에 쓰였는지 (글 획 둘레 띠의 흰 비율)</summary>
+    /// <remarks>가시 풍선 속 신음은 테두리가 열리거나 글에 바짝 붙어 <see cref="IsInBubble"/>이 못 잡지만 둘레가 거의 흼.
+    /// 풍선 밖 효과음은 대개 톤·그림 위라 둘레가 어두움</remarks>
+    /// <param name="img">쪽 그림 (BGR)</param>
+    /// <param name="textMask">감지기 글자 마스크 (쪽 크기)</param>
+    /// <param name="block">글자 블록 상자</param>
+    /// <returns>둘레가 흰 바탕이면 true (띠가 너무 작으면 false)</returns>
+    public static bool OnWhitePaper(Mat img, Mat textMask, Rect block)
+    {
+        block &= new Rect(0, 0, img.Width, img.Height);
+        if (block.Width < 2 || block.Height < 2) return false;
+        var win = Enlarge(block, 1.3, img.Width, img.Height);
+        using var im = new Mat(img, win);
+        using var gray = im.Channels() == 1 ? im.Clone() : im.CvtColor(ColorConversionCodes.BGR2GRAY);
+        using var all = new Mat(textMask, win);
+        // 이 블록의 글 획만 띠의 중심으로 (이웃 블록 글은 띠에서만 뺌)
+        using var own = new Mat(win.Height, win.Width, MatType.CV_8UC1, Scalar.Black);
+        var local = new Rect(block.X - win.X, block.Y - win.Y, block.Width, block.Height);
+        using (var src = new Mat(textMask, block))
+        using (var dst = new Mat(own, local))
+            src.CopyTo(dst);
+        if (Cv2.CountNonZero(own) == 0) return false;
+        using var outer = new Mat(); using var inner = new Mat();
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(2 * PaperRingOuter + 1, 2 * PaperRingOuter + 1))) Cv2.Dilate(own, outer, k);
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(2 * PaperRingInner + 1, 2 * PaperRingInner + 1))) Cv2.Dilate(own, inner, k);
+        using var ring = new Mat();
+        Cv2.BitwiseOr(inner, all, inner);
+        Cv2.BitwiseNot(inner, inner);
+        Cv2.BitwiseAnd(outer, inner, ring);
+        int total = Cv2.CountNonZero(ring);
+        if (total < PaperRingMinPx) return false;
+        using var white = new Mat();
+        Cv2.Threshold(gray, white, 199, 255, ThresholdTypes.Binary);
+        Cv2.BitwiseAnd(white, ring, white);
+        return Cv2.CountNonZero(white) >= PaperWhiteMin * total;
+    }
+
     /// <summary>ClosedOutline의 테두리 찾기 값 (글 마스크 깎기 · canny 문턱 · 잇는 폭 · 덮임 비율): BT 기본값보다 풍선을 더 찾음 (잇는 폭을 13px로 키우면 되레 줄어듦)</summary>
     public const int BubbleTextErode = 9, BubbleCanny1 = 40, BubbleCanny2 = 100, BubbleEdgeDilate = 9;
     public const double BubbleCover = 0.8;

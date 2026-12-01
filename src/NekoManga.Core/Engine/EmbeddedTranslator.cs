@@ -309,6 +309,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         var keptAsIs = detBlocks.Where(d => d.HandLettered && !blocks.Any(k => ReferenceEquals(k.Box, d)))
             .Select(d => new Rect(d.X1, d.Y1, d.X2 - d.X1, d.Y2 - d.Y1)).ToList();
         int unmatched = 0;
+        var promoted = new HashSet<int>();   // 흰 바탕이라 번역기에 맡긴 풍선 밖 효과음 꼴 블록 (블록 차례)
         if (eraseOnly)
         {
             // 글만 다시 지우기: 지울 블록은 그 장의 식자 정보가 정함 (처음 식자한 블록 = 지운 블록, 손으로 넣은 블록은 원문이 없음)
@@ -334,6 +335,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         else
         {
             var kept = new List<(DetectedBlock Box, string Text)>();
+            // 효과음을 표시하는 번역기면 흰 바탕 위 효과음 꼴 글(풍선 판정이 못 잡는 가시 풍선 속 신음)은 번역기에 맡김 (아래 marking과 같은 조건)
+            bool asksSfx = MarksSfx(settings, TranslatorOverride != null || TranslatorFactory.IsLlm(settings));
             // 제목 로고 조각·지어낸 글은 번역도 지우기도 안 함 (조각마다 따로 옮겨져 반쪽 번역이 됨)
             var read = blocks;
             var asDrawn = await Task.Run(() => KeepAsDrawn(read, img.Width, img.Height, settings.TranslateBubbleOnly,
@@ -347,8 +350,11 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 // 효과음 꼴 = 글이 그렇게 생겼거나 갈라낸 손글씨 획 (OCR이 뭘로 읽었든)
                 bool looks = settings.TranslateBubbleOnly && (LooksLikeSfx(text) || b.HandLettered);
                 bool inBubble = !looks || await Task.Run(() => BubbleSolver.IsInBubble(img, textMask, rect), ct);   // 그림 분석은 효과음 꼴일 때만
-                var role = Decide(looks, inBubble, settings);
+                // 떼어 둔 큰 손글씨 효과음·쪽만 한 글씨는 맡기지 않음
+                bool asks = !inBubble && asksSfx && !b.HandLettered && SizedToAsk(rect, img.Width, img.Height) && await Task.Run(() => BubbleSolver.OnWhitePaper(img, textMask, rect), ct);
+                var role = Decide(looks, inBubble, settings, asks);
                 if (role == BlockRole.Drop) { outsideBubble++; keptAsIs.Add(rect); continue; }
+                if (asks) promoted.Add(kept.Count);
                 kept.Add((b, text));
                 roles.Add(role);
                 if (role == BlockRole.Sfx) sfxCount++;
@@ -400,7 +406,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             var translator = TranslatorOverride ?? TranslatorFactory.Create(settings);
             // 쪽 그림(옵션, 기본 끔)은 지우기 전 원고로 만들고, 그림을 못 쓰는 번역기(Google·DeepL)에는 안 만듦
             byte[]? pageImage = settings.TranslateSendImage && translator is LlmTranslator ? PageJpeg(img) : null;
-            marking = settings.TranslateBubbleOnly && settings.SfxMode == "Keep" && (translator is LlmTranslator || TranslatorOverride != null);
+            marking = MarksSfx(settings, translator is LlmTranslator || TranslatorOverride != null);
             var request = TranslateBlocksAsync(translator, blocks, roles, Glossary.Parse(settings.TranslateGlossary), ContextBefore(_spoken, at, ContextLines), new Size(img.Width, img.Height), pageImage, marks, sfxTags, requestCts.Token);
             _ = request.ContinueWith(_ => requestClock.Stop(), TaskContinuationOptions.ExecuteSynchronously);
             if (OverlapsTranslation(roles))
@@ -508,14 +514,14 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             laps.Add($"번역({blocks.Count}개·{engine}, 지우기와 나란히)={requestClock.ElapsedMilliseconds}ms");   // loc:none
             Lap("번역 기다림");   // loc:none
         }
-        // 번역기가 효과음으로 표시한 줄 중 풍선 밖인 것은 원문 그대로 둠 (지운 자리를 원본으로 되돌리고 식자 안 함)
+        // 번역기가 효과음으로 표시한 줄 중 풍선 밖의 큰 소리 글씨는 원문 그대로 둠 (지운 자리를 원본으로 되돌리고 식자 안 함)
         // 풍선 판정은 표시된 줄만, 지우기 전 원본으로 (지운 그림으로 재면 빈 자리가 풍선처럼 보임)
         var keptSfx = new HashSet<int>();
         if (original != null)
         {
             Mat before = original;
             foreach (var (i, rect, _, sfx) in lettered)
-                if (!sfx && sfxTags[i] && !await Task.Run(() => BubbleSolver.IsInBubble(before, textMask, rect), ct)) keptSfx.Add(i);
+                if (!sfx && sfxTags[i] && KeepsMarkedSfx(blocks[i].Text, rect, img.Width, img.Height, promoted.Contains(i)) && !await Task.Run(() => BubbleSolver.IsInBubble(before, textMask, rect), ct)) keptSfx.Add(i);
         }
         if (keptSfx.Count > 0)
         {
@@ -645,12 +651,31 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     internal const int ContextLines = 30;
 
     /// <summary>블록의 역할을 정함. 풍선 밖이면서 효과음 꼴일 때만 SfxMode를 따르고 그 밖은 대사</summary>
-    /// <returns>Replace면 효과음 (지우고 덮음), Keep이면 뺌, 그 밖은 대사. TranslateBubbleOnly가 꺼져 있으면 전부 대사</returns>
-    internal static BlockRole Decide(bool looksSfx, bool inBubble, AppSettings s)
+    /// <param name="asksTranslator">번역기에 효과음인지 맡길 글인지 (효과음을 표시하는 번역기 + 흰 바탕 위 글, Keep에서만 봄)</param>
+    /// <returns>Replace면 효과음 (지우고 덮음), Keep이면 뺌 (번역기에 맡길 글이면 대사), 그 밖은 대사. TranslateBubbleOnly가 꺼져 있으면 전부 대사</returns>
+    internal static BlockRole Decide(bool looksSfx, bool inBubble, AppSettings s, bool asksTranslator = false)
     {
         if (!s.TranslateBubbleOnly || !looksSfx || inBubble) return BlockRole.Dialogue;
-        return s.SfxMode == "Replace" ? BlockRole.Sfx : BlockRole.Drop;
+        if (s.SfxMode == "Replace") return BlockRole.Sfx;
+        // 풍선 판정이 못 잡는 가시 풍선 속 신음: 번역기가 효과음으로 표시하면 답을 받은 뒤 원문으로 되돌림
+        return asksTranslator ? BlockRole.Dialogue : BlockRole.Drop;
     }
+
+    /// <summary>번역기에 효과음 표시를 부탁하는지 (풍선 밖 효과음을 그대로 두는 설정 + LLM 번역기)</summary>
+    /// <remarks>표시 부탁(marking)과 흰 바탕 글을 번역기에 맡기기(asksSfx)가 같은 조건을 써야 맡긴 글이 표시를 받음</remarks>
+    /// <param name="llm">번역기가 LLM인지 (지시문을 받음)</param>
+    /// <returns>부탁하면 true</returns>
+    internal static bool MarksSfx(AppSettings s, bool llm) => s.TranslateBubbleOnly && s.SfxMode == "Keep" && llm;
+
+    /// <summary>SizedToAsk: 번역기에 맡길 블록 짧은 변의 상한 (쪽 짧은 변 대비)</summary>
+    internal const double AskMaxShare = 0.2;
+
+    /// <summary>흰 바탕 위 효과음 꼴 글을 번역기에 맡길 만한 크기인지 (쪽만 한 장식 글씨·큰 효과음은 아님)</summary>
+    /// <param name="block">블록 상자</param>
+    /// <param name="width">쪽 너비</param>
+    /// <param name="height">쪽 높이</param>
+    /// <returns>블록 짧은 변이 쪽 짧은 변의 <see cref="AskMaxShare"/> 이하면 true</returns>
+    internal static bool SizedToAsk(Rect block, int width, int height) => Math.Min(block.Width, block.Height) <= AskMaxShare * Math.Min(width, height);
 
     /// <summary>대사와 효과음을 따로 번역함. 대사는 용어집 + 앞 쪽 문맥, 효과음은 용어집 → 내장 사전(SfxDictionary) → 번역기(효과음 지시문) 순</summary>
     /// <param name="recent">앞 쪽 대사 (문맥)</param>
@@ -1147,15 +1172,13 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         {
             var roi = Grow(box, RestorePad).Intersect(page);
             if (roi.Width <= 0 || roi.Height <= 0) continue;
-            // 되돌릴 곳 = 여백 안 - 다른 블록 상자 (되돌릴 상자와 겹친 곳은 남김)
+            // 되돌릴 곳 = 여백 안 - 다른 블록 상자 (되돌릴 상자 안에 들거나 겹친 자리도 뺌 — 그 자리는 식자되므로 되살리면 일본어 위에 한국어가 얹힘)
             using var area = new Mat(roi.Height, roi.Width, MatType.CV_8UC1, Scalar.White);
             foreach (var o in others)
             {
                 var ex = Grow(o, 4).Intersect(roi);
                 if (ex.Width > 0 && ex.Height > 0) Cv2.Rectangle(area, new Rect(ex.X - roi.X, ex.Y - roi.Y, ex.Width, ex.Height), Scalar.Black, -1);
             }
-            var own = box.Intersect(roi);
-            if (own.Width > 0 && own.Height > 0) Cv2.Rectangle(area, new Rect(own.X - roi.X, own.Y - roi.Y, own.Width, own.Height), Scalar.White, -1);
             using var now = new Mat(img, roi);
             using var was = new Mat(original, roi);
             // 바뀐 픽셀만 (색 하나라도 다르면)
@@ -1170,6 +1193,24 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             if (regenMask != null)
                 using (var rm = new Mat(regenMask, roi)) rm.SetTo(Scalar.Black, area);
         }
+    }
+
+    /// <summary>번역기가 효과음으로 표시한 줄을 원문으로 둘 만한지 (그림 위의 큰 소리 글씨)</summary>
+    /// <remarks>풍선 판정이 들쭉날쭉한 풍선을 놓치고 번역기가 대사·신음에 표시를 붙이면 말풍선에 일본어가 남음.
+    /// 큰 글자(쪽 짧은 변의 4%·40px 이상)이고 하트가 없을 때만. 작은 효과음은 전처럼 번역</remarks>
+    /// <param name="text">읽은 글</param>
+    /// <param name="box">블록 상자</param>
+    /// <param name="width">쪽 너비</param>
+    /// <param name="height">쪽 높이</param>
+    /// <param name="anySize">크기를 안 봄 (번역기에 맡긴 풍선 밖 효과음 꼴 글 — 전엔 늘 원문이었음)</param>
+    /// <returns>원문으로 둘 만하면 true</returns>
+    internal static bool KeepsMarkedSfx(string text, Rect box, int width, int height, bool anySize = false)
+    {
+        // 하트가 든 글은 신음·대사
+        if (text.IndexOfAny(['♡', '♥', '❤']) >= 0) return false;
+        if (anySize) return true;
+        double glyph = Math.Sqrt((double)box.Width * box.Height / Math.Max(1, text.Count(c => !char.IsWhiteSpace(c))));
+        return glyph >= Math.Max(DisplayMinPx, Math.Min(width, height) * DisplayShare);
     }
 
     /// <summary>한자(CJK 통합 한자 + 확장 A)인지. <see cref="LooksLikeSource"/>와 같은 범위</summary>
