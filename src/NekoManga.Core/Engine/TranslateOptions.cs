@@ -17,6 +17,8 @@ public sealed record TranslateOptions(
     public IReadOnlyList<(int X, int Y)>? Places { get; init; }
     /// <summary>쪽 그림 (JPEG). 설정에서 켰을 때만 (기본 끔), 그림을 읽는 모델에 글과 같이 보냄</summary>
     public byte[]? PageImage { get; init; }
+    /// <summary>소리 글씨 줄에 &lt;SFX&gt; 표시를 붙이게 함 (LLM 번역기의 대사 요청만 — 풍선 밖 효과음을 원문으로 두려고)</summary>
+    public bool MarkSfx { get; init; }
 }
 
 /// <summary>작품 지침 (설정의 값 그대로)</summary>

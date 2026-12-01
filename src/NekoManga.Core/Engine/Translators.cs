@@ -346,6 +346,25 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
     /// <summary>번호 붙은 줄: "[n] 글" 또는 "n. 글"·"n) 글"·"n: 글"</summary>
     private static readonly Regex NumberedLine = new(@"^(?:\[(\d+)\]|(\d+)[\.\):])\s*(.*)$", RegexOptions.Compiled);
     private static readonly Regex PlaceTag = new(@"^\s*<\d{1,3}\s*,\s*\d{1,3}>\s*", RegexOptions.Compiled);
+    /// <summary>답 앞의 효과음 표시 (&lt;SFX&gt;, 괄호 모양·대소문자는 안 가림)</summary>
+    private static readonly Regex SfxMark = new(@"^\s*[<＜\[［(（【]\s*SFX\s*[>＞\]］)）】]\s*", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>소리 글씨 줄에 표시를 붙이라는 지시 (목소리는 안 붙임 — 신음·비명은 대사처럼 번역)</summary>
+    private const string SfxMarkRule = "- A line may be a sound effect: an onomatopoeia or mimetic word for a sound, an impact or a motion, drawn on the artwork rather than said by anyone (such as ドン, バタン, ドキドキ, ゴゴゴ). " +
+        "Start such a line with <SFX> and then give its translation as usual: [n] <SFX> translation. Speech, thoughts, narration and every voice — moans, gasps, screams, laughter, panting — are never <SFX>.\n";
+
+    /// <summary>답 앞의 효과음 표시를 뗌 (뒤에 따라 적은 풍선 자리 꼬리표도)</summary>
+    /// <param name="answer">번역기의 답 한 줄</param>
+    /// <param name="marked">표시가 있었는지</param>
+    /// <returns>표시를 뗀 번역문</returns>
+    internal static string StripSfxTag(string answer, out bool marked)
+    {
+        var m = SfxMark.Match(answer ?? "");
+        marked = m.Success;
+        // 표시가 없으면 답 그대로
+        if (!marked) return answer ?? "";
+        return PlaceTag.Replace(answer![m.Length..], "").Trim();
+    }
 
     /// <summary>번역할 줄을 "[n] 글" 꼴로 번호 붙여 한 덩어리로 만듦</summary>
     /// <param name="places">풍선 자리 (x,y %). 줄 수만큼 있을 때만 "[n] &lt;x,y&gt; 글"로 붙임 (수가 다르면 엉뚱한 줄에 붙으니 안 붙임)</param>
@@ -432,6 +451,7 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
               .Append("- The source text was read by OCR, so a line may contain a misread character or be only a fragment. When the surrounding bubbles make the intended words clear, translate those; ")
               .Append("otherwise translate what is written as plainly as you can. Never invent new content, and never spell out a line sound by sound: for an unreadable scrap, write the short natural reaction that fits the scene.\n")
               .Append(HonorificRule(g.Honorifics, tgtName));
+            if (o.MarkSfx) sb.Append(SfxMarkRule);
             if (g.Tone == "Literal") sb.Append("- Stay close to the wording of the original: do not embellish or localize beyond what the grammar needs.\n");
             if (o.Places is { Count: > 0 })
                 sb.Append("- Each line starts with the bubble's position on the page as <x,y> in percent (0,0 is the top-left corner, 100,100 the bottom-right). ")

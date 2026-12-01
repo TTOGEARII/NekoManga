@@ -303,7 +303,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         // Replace면 짧게 옮겨 원문을 지우고 굵게 덮음 (TextBlockInfo.Sfx)
         // 풍선 판정만으론 대사가 빠져서 두 조건을 같이 검 (테두리가 안 닫힌 풍선이 많음)
         var roles = new List<BlockRole>(blocks.Count);
-        int outsideBubble = 0, sfxCount = 0;
+        int outsideBubble = 0, sfxCount = 0, titleKept = 0;
         // 그대로 둘 블록의 자리 (획이 옆 블록의 지우기 창에 걸려 지워지지 않게 마스크에서 뺌, ProtectStrokes)
         // 읽히지 않아 여기까지 못 온 갈라낸 손글씨 획도 그대로 둠
         var keptAsIs = detBlocks.Where(d => d.HandLettered && !blocks.Any(k => ReferenceEquals(k.Box, d)))
@@ -334,9 +334,16 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         else
         {
             var kept = new List<(DetectedBlock Box, string Text)>();
-            foreach (var (b, text) in blocks)
+            // 제목 로고 조각·지어낸 글은 번역도 지우기도 안 함 (조각마다 따로 옮겨져 반쪽 번역이 됨)
+            var read = blocks;
+            var asDrawn = await Task.Run(() => KeepAsDrawn(read, img.Width, img.Height, settings.TranslateBubbleOnly,
+                k => BubbleSolver.IsInBubble(img, textMask, new Rect(read[k].Box.X1, read[k].Box.Y1, read[k].Box.X2 - read[k].Box.X1, read[k].Box.Y2 - read[k].Box.Y1))), ct);
+            for (int k = 0; k < blocks.Count; k++)
             {
+                var (b, text) = blocks[k];
                 var rect = new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1);
+                // 그대로 둘 글이면 옆 블록 지우기에 안 걸리게 자리만 남김
+                if (asDrawn[k]) { titleKept++; keptAsIs.Add(rect); continue; }
                 // 효과음 꼴 = 글이 그렇게 생겼거나 갈라낸 손글씨 획 (OCR이 뭘로 읽었든)
                 bool looks = settings.TranslateBubbleOnly && (LooksLikeSfx(text) || b.HandLettered);
                 bool inBubble = !looks || await Task.Run(() => BubbleSolver.IsInBubble(img, textMask, rect), ct);   // 그림 분석은 효과음 꼴일 때만
@@ -350,8 +357,9 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             // 거른 수를 진행 줄에 남김 (대사가 빠졌을 때 OCR 실패와 이 거르기를 가리려고)
             if (outsideBubble > 0) status?.Report(Loc.F($"풍선 밖 효과음 {outsideBubble}개는 번역하지 않는다냥"));
             if (sfxCount > 0) status?.Report(Loc.F($"효과음 {sfxCount}개는 지우고 번역으로 덮는다냥 (시험 중)"));
+            if (titleKept > 0) status?.Report(Loc.F($"제목 글씨처럼 큰 글자·잘못 읽힌 글 {titleKept}개는 번역하지 않고 그대로 둔다냥"));
         }
-        Lap($"풍선 밖 글 거르기({outsideBubble}블록 제외, 효과음 {sfxCount})");   // loc:none
+        Lap($"풍선 밖 글 거르기({outsideBubble}블록 제외, 효과음 {sfxCount}, 그대로 {titleKept})");   // loc:none
 
         // ── 번역 (배치) ──
         // 번역 요청은 띄워 두고 글자 지우기를 바로 시작함 (지우기는 번역문이 필요 없음)
@@ -380,6 +388,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         }
         Task<IReadOnlyList<string>>? pending = null;
         var marks = new string[blocks.Count];   // 블록별 번역 확인 까닭 (ReviewMark), 요청이 끝난 뒤에 읽음
+        var sfxTags = new bool[blocks.Count];   // 번역기가 소리 글씨로 표시한 줄, 요청이 끝난 뒤에 읽음
+        bool marking = false;   // 번역기에 효과음 표시를 부탁했는지 (LLM 번역기 + 풍선 밖 효과음 그대로 두는 설정)
         var requested = DateTime.UtcNow;
         var requestClock = System.Diagnostics.Stopwatch.StartNew();
         using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -390,7 +400,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             var translator = TranslatorOverride ?? TranslatorFactory.Create(settings);
             // 쪽 그림(옵션, 기본 끔)은 지우기 전 원고로 만들고, 그림을 못 쓰는 번역기(Google·DeepL)에는 안 만듦
             byte[]? pageImage = settings.TranslateSendImage && translator is LlmTranslator ? PageJpeg(img) : null;
-            var request = TranslateBlocksAsync(translator, blocks, roles, Glossary.Parse(settings.TranslateGlossary), ContextBefore(_spoken, at, ContextLines), new Size(img.Width, img.Height), pageImage, marks, requestCts.Token);
+            marking = settings.TranslateBubbleOnly && settings.SfxMode == "Keep" && (translator is LlmTranslator || TranslatorOverride != null);
+            var request = TranslateBlocksAsync(translator, blocks, roles, Glossary.Parse(settings.TranslateGlossary), ContextBefore(_spoken, at, ContextLines), new Size(img.Width, img.Height), pageImage, marks, sfxTags, requestCts.Token);
             _ = request.ContinueWith(_ => requestClock.Stop(), TaskContinuationOptions.ExecuteSynchronously);
             if (OverlapsTranslation(roles))
             {
@@ -403,6 +414,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         if (pending == null) Lap($"번역({blocks.Count}개·{engine})");   // loc:none
 
         // ── 글자 색 추출 + 글자 지우기 ──
+        // 번역기가 효과음으로 표시할 수 있으면 지우기 전 원본을 남김 (풍선 밖 효과음은 답을 받은 뒤 되돌림, 번역 대기와 지우기는 그대로 나란히)
+        using var original = marking ? img.Clone() : null;
         status?.Report(Loc.T("글자 지우는 중이다냥"));
         var result = new List<TextBlockInfo>();
         var lettered = new List<(int Index, Rect Rect, string Color, bool Sfx)>();   // 지운 블록 (번역을 받은 뒤 식자 정보로 만듦)
@@ -495,8 +508,25 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             laps.Add($"번역({blocks.Count}개·{engine}, 지우기와 나란히)={requestClock.ElapsedMilliseconds}ms");   // loc:none
             Lap("번역 기다림");   // loc:none
         }
+        // 번역기가 효과음으로 표시한 줄 중 풍선 밖인 것은 원문 그대로 둠 (지운 자리를 원본으로 되돌리고 식자 안 함)
+        // 풍선 판정은 표시된 줄만, 지우기 전 원본으로 (지운 그림으로 재면 빈 자리가 풍선처럼 보임)
+        var keptSfx = new HashSet<int>();
+        if (original != null)
+        {
+            Mat before = original;
+            foreach (var (i, rect, _, sfx) in lettered)
+                if (!sfx && sfxTags[i] && !await Task.Run(() => BubbleSolver.IsInBubble(before, textMask, rect), ct)) keptSfx.Add(i);
+        }
+        if (keptSfx.Count > 0)
+        {
+            RestoreDrawn(img, original!, [.. lettered.Where(l => keptSfx.Contains(l.Index)).Select(l => l.Rect)], [.. lettered.Where(l => !keptSfx.Contains(l.Index)).Select(l => l.Rect)], regenMask);
+            status?.Report(Loc.F($"효과음 {keptSfx.Count}개는 원문 그대로 둔다냥"));
+            Lap($"효과음 되돌리기({keptSfx.Count})");   // loc:none
+        }
         foreach (var (i, rect, color, sfx) in eraseOnly ? [] : lettered)   // 글만 다시 지울 때는 블록을 안 지음 (식자 정보는 넘긴 쪽에 있음)
         {
+            // 원문 그대로 둔 효과음은 식자 안 함
+            if (keptSfx.Contains(i)) continue;
             var (b, text) = blocks[i];
             var tr = i < translations.Count ? translations[i] : "";
             string mark = marks[i] ?? "";
@@ -629,7 +659,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="marks">블록별 확인 표시를 채워 돌려줄 배열</param>
     /// <returns>blocks와 같은 순서·길이의 번역문. 못 옮긴 줄은 "" (호출부가 원문으로 둠)</returns>
     private async Task<IReadOnlyList<string>> TranslateBlocksAsync(ITranslator translator, IReadOnlyList<(DetectedBlock Box, string Text)> blocks,
-        IReadOnlyList<BlockRole> roles, IReadOnlyList<(string Source, string Target)> glossary, (string Source, string Translation)[] recent, Size page, byte[]? pageImage, string[] marks, CancellationToken ct)
+        IReadOnlyList<BlockRole> roles, IReadOnlyList<(string Source, string Target)> glossary, (string Source, string Translation)[] recent, Size page, byte[]? pageImage, string[] marks, bool[] sfxTags, CancellationToken ct)
     {
         var result = new string[blocks.Count];
         var dialogue = new List<int>();
@@ -646,8 +676,9 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             var boxes = dialogue.Select(i => new Rect(blocks[i].Box.X1, blocks[i].Box.Y1, blocks[i].Box.X2 - blocks[i].Box.X1, blocks[i].Box.Y2 - blocks[i].Box.Y1)).ToList();
             var opts = DialogueOptions(settings, glossary, recent, boxes, page, pageImage);
             var dialogueMarks = new string[dialogue.Count];
-            var tr = await TranslateInReadingOrderAsync(translator, dialogue.Select(i => blocks[i].Text).ToList(), boxes, opts, settings.TranslateSource, settings.TranslateTarget, ct, marks: dialogueMarks);
-            for (int k = 0; k < dialogue.Count; k++) { result[dialogue[k]] = tr[k]; marks[dialogue[k]] = dialogueMarks[k]; }
+            var dialogueTags = new bool[dialogue.Count];
+            var tr = await TranslateInReadingOrderAsync(translator, dialogue.Select(i => blocks[i].Text).ToList(), boxes, opts, settings.TranslateSource, settings.TranslateTarget, ct, marks: dialogueMarks, sfxTags: dialogueTags);
+            for (int k = 0; k < dialogue.Count; k++) { result[dialogue[k]] = tr[k]; marks[dialogue[k]] = dialogueMarks[k]; sfxTags[dialogue[k]] = dialogueTags[k]; }
         }
         if (pendingSfx.Count > 0)
         {
@@ -687,18 +718,20 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="marks">줄별 확인 표시(ReviewMark)를 채울 배열</param>
     /// <returns>texts와 같은 차례의 번역문</returns>
     internal static async Task<string[]> TranslateInReadingOrderAsync(ITranslator translator, IReadOnlyList<string> texts, IReadOnlyList<Rect> boxes, TranslateOptions opts,
-        string sourceLang, string targetLang, CancellationToken ct, ITranslator? fallback = null, string[]? marks = null)
+        string sourceLang, string targetLang, CancellationToken ct, ITranslator? fallback = null, string[]? marks = null, bool[]? sfxTags = null)
     {
-        if (boxes.Count != texts.Count) return await TranslateCheckedAsync(translator, texts, opts, sourceLang, targetLang, ct, fallback, marks);   // 상자 수가 안 맞으면 읽는 차례를 못 정함
+        if (boxes.Count != texts.Count) return await TranslateCheckedAsync(translator, texts, opts, sourceLang, targetLang, ct, fallback, marks, sfxTags);   // 상자 수가 안 맞으면 읽는 차례를 못 정함
         var order = ReadingOrder(boxes, rightToLeft: LangCode.IsJapanese(sourceLang));
         var places = opts.Places is { } p && p.Count == texts.Count ? order.Select(i => p[i]).ToList() : null;
         var sentMarks = marks != null ? new string[texts.Count] : null;
-        var sent = await TranslateCheckedAsync(translator, order.Select(i => texts[i]).ToList(), opts with { Places = places }, sourceLang, targetLang, ct, fallback, sentMarks);
+        var sentTags = sfxTags != null ? new bool[texts.Count] : null;
+        var sent = await TranslateCheckedAsync(translator, order.Select(i => texts[i]).ToList(), opts with { Places = places }, sourceLang, targetLang, ct, fallback, sentMarks, sentTags);
         var result = new string[texts.Count];
         for (int k = 0; k < order.Length; k++)
         {
             result[order[k]] = sent[k];
             if (marks != null && order[k] < marks.Length) marks[order[k]] = sentMarks![k];   // 확인 표시도 답과 같이 블록의 차례로
+            if (sfxTags != null && order[k] < sfxTags.Length) sfxTags[order[k]] = sentTags![k];   // 효과음 표시도
         }
         return result;
     }
@@ -733,6 +766,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             Guide = new TranslateGuide(s.TranslateHonorifics, s.TranslateTone, s.TranslateNotes.Trim(), TranslateGuide.ParseCharacters(s.TranslateCharacters)),
             Places = boxes.Select(b => (Percent(b.X + b.Width / 2.0, page.Width), Percent(b.Y + b.Height / 2.0, page.Height))).ToList(),
             PageImage = s.TranslateSendImage ? pageImage : null,
+            // 풍선 밖 효과음을 그대로 두는 설정이면 번역기에 소리 글씨 줄을 표시하게 함
+            MarkSfx = s.TranslateBubbleOnly && s.SfxMode == "Keep",
         };
     }
 
@@ -919,10 +954,18 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="marks">줄별 확인 표시(ReviewMark)를 채울 배열</param>
     /// <returns>texts와 같은 순서의 번역문</returns>
     internal static async Task<string[]> TranslateCheckedAsync(ITranslator translator, IReadOnlyList<string> texts, TranslateOptions opts, string sourceLang, string targetLang,
-        CancellationToken ct, ITranslator? fallback = null, string[]? marks = null)
+        CancellationToken ct, ITranslator? fallback = null, string[]? marks = null, bool[]? sfxTags = null)
     {
+        var tagged = new bool[texts.Count];
+        // 효과음 표시를 부탁했으면 답 앞의 표시를 떼고 줄마다 적어 둠
+        string Answer(IReadOnlyList<string> answers, int i, out bool tag)
+        {
+            var a = i < answers.Count ? answers[i] ?? "" : "";
+            tag = false;
+            return opts.MarkSfx ? LlmTranslator.StripSfxTag(a, out tag) : a;
+        }
         var first = await translator.TranslateAsync(texts, sourceLang, targetLang, opts, ct);
-        var result = texts.Select((_, i) => i < first.Count ? first[i] ?? "" : "").ToArray();
+        var result = texts.Select((_, i) => Answer(first, i, out tagged[i])).ToArray();
         bool Ok(int i, string tr) => TranslationCheck.IsAcceptable(PolishTranslation(tr, targetLang), targetLang, opts.Sfx, texts[i]);
         void Mark(int i, string mark) { if (marks != null && i < marks.Length) marks[i] = mark; }
         var bad = Enumerable.Range(0, texts.Count).Where(i => !Ok(i, result[i])).ToList();
@@ -932,7 +975,11 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             // 쪽 전체를 같은 옵션으로 다시 묻고 걸린 줄의 답만 바꿈 (통과한 줄은 처음 답 그대로, 다시 온 답이 더 나은지는 모름)
             var again = await translator.TranslateAsync(texts, sourceLang, targetLang, opts, ct);
             foreach (int i in bad)
-                if (i < again.Count && Ok(i, again[i] ?? "")) result[i] = again[i];
+            {
+                var a = Answer(again, i, out bool tag);
+                // 다시 온 답이 통과하면 그 답과 그 답의 표시를 씀
+                if (i < again.Count && Ok(i, a)) { result[i] = a; tagged[i] = tag; }
+            }
             bad = bad.Where(i => !Ok(i, result[i])).ToList();
         }
         if (bad.Count > 0 && translator is not GoogleTranslator)   // Google의 답이 걸린 줄을 Google로 다시 메울 순 없음
@@ -949,6 +996,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         }
         foreach (var i in bad) Mark(i, ReviewMark.Failed);   // 끝까지 걸린 줄 (걸린 답이 그대로 감)
         if (opts.Sfx) foreach (var i in bad) result[i] = "";   // 못 옮긴 효과음은 지우지도 덮지도 않음
+        if (sfxTags != null) for (int i = 0; i < texts.Count && i < sfxTags.Length; i++) sfxTags[i] = tagged[i];
         return result;
     }
 
@@ -1005,6 +1053,123 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         }
         if (marks) return false;
         return kana && core.Length <= 1;
+    }
+
+
+    /// <summary>큰 글자의 바닥 (px) — 작은 그림에서 쪽 비율만 보면 보통 글이 큰 글자가 됨</summary>
+    private const double DisplayMinPx = 40;
+    /// <summary>큰 글자 = 쪽 짧은 변의 이 비율 이상 (한 화에서 대사는 거의 2%, 제목 로고는 5~14%)</summary>
+    private const double DisplayShare = 0.04;
+    /// <summary>아주 큰 글자 = 쪽 짧은 변의 이 비율 이상 (말풍선의 큰 외침 두 글자 한자는 7% 아래)</summary>
+    private const double GiantShare = 0.10;
+    /// <summary>글자 크기가 이보다 작으면 읽기 엔진이 지어낸 글 (작은 상자에 긴 문장)</summary>
+    private const double MisreadMaxPx = 12;
+
+    /// <summary>번역도 지우기도 안 하고 그대로 둘 블록을 고름 (제목 로고 조각, 읽기 엔진이 지어낸 글)</summary>
+    /// <remarks>제목 로고는 글자 묶음마다 따로 잡혀 조각마다 소리만 옮겨지고 못 잡은 글자는 원문으로 남아 반쪽 번역이 됨 (2026-12-01 사용자 결정 — 그럴 거면 번역 안 함).
+    /// 글자 크기 = 상자 넓이를 글자 수로 나눈 것의 제곱근. 한자만(가나 없음)인 큰 글자 조각을 한 줄로 묶고,
+    /// 그림 위(풍선 밖)의 씨앗 — 아주 큰 글자, 또는 조각이 둘 이상인 줄의 한 글자 — 가 있는 줄의 한자만 조각을 다 그대로 둠.
+    /// 혼자인 큰 한 글자와 조각이 다 풍선 안인 줄은 외침일 수 있어 번역함</remarks>
+    /// <param name="blocks">읽은 블록과 글</param>
+    /// <param name="width">쪽 너비</param>
+    /// <param name="height">쪽 높이</param>
+    /// <param name="titles">제목 규칙을 쓸지 (설정 TranslateBubbleOnly — 끄면 풍선 밖 글도 대사처럼 번역함)</param>
+    /// <param name="inBubble">블록 차례 → 풍선 안인지 (씨앗 후보만 물음). 없으면 다 풍선 밖</param>
+    /// <returns>블록마다 그대로 둘지</returns>
+    internal static bool[] KeepAsDrawn(IReadOnlyList<(DetectedBlock Box, string Text)> blocks, int width, int height, bool titles, Func<int, bool>? inBubble = null)
+    {
+        int n = blocks.Count;
+        var keep = new bool[n];
+        var glyph = new double[n];
+        var kanji = new int[n];
+        var cand = new bool[n];   // 한자만인 큰 글자 (제목 조각 후보)
+        int shortSide = Math.Min(width, height);
+        double display = Math.Max(DisplayMinPx, shortSide * DisplayShare), giant = Math.Max(DisplayMinPx, shortSide * GiantShare);
+        for (int i = 0; i < n; i++)
+        {
+            var (b, text) = blocks[i];
+            glyph[i] = Math.Sqrt((double)(b.X2 - b.X1) * (b.Y2 - b.Y1) / Math.Max(1, text.Count(c => !char.IsWhiteSpace(c))));
+            kanji[i] = text.Count(IsKanji);
+            // 상자에 견줘 글이 너무 많으면 지어낸 글
+            keep[i] = glyph[i] < MisreadMaxPx;
+            cand[i] = kanji[i] > 0 && !text.Any(IsKana) && glyph[i] >= display;
+        }
+        if (!titles) return keep;
+        // 조각끼리 한 줄로 붙은 묶음
+        var group = Enumerable.Range(0, n).ToArray();
+        int Root(int i) { while (group[i] != i) i = group[i] = group[group[i]]; return i; }
+        for (int i = 0; i < n; i++)
+            for (int j = i + 1; j < n; j++)
+                if (cand[i] && cand[j] && InOneLine(blocks[i].Box, blocks[j].Box, glyph[i], glyph[j]))
+                    group[Root(i)] = Root(j);
+        var pieces = new int[n];
+        for (int i = 0; i < n; i++) if (cand[i]) pieces[Root(i)]++;
+        // 제목 줄 = 풍선 밖 씨앗이 있는 줄 (풍선 판정은 아직 제목 줄이 아닌 묶음의 씨앗 후보만)
+        var titleLines = new HashSet<int>();
+        for (int i = 0; i < n; i++)
+            if (cand[i] && (glyph[i] >= giant || (kanji[i] == 1 && pieces[Root(i)] >= 2))
+                && !titleLines.Contains(Root(i)) && !(inBubble?.Invoke(i) ?? false))
+                titleLines.Add(Root(i));
+        for (int i = 0; i < n; i++)
+            if (cand[i] && titleLines.Contains(Root(i))) keep[i] = true;
+        return keep;
+    }
+
+    /// <summary>두 큰 글자 조각이 한 줄(세로 기둥이나 가로 줄)로 붙었는지 — 글자 크기가 2.5배 안(부제도 묶음)이고 사이가 글자 하나 안쪽</summary>
+    private static bool InOneLine(DetectedBlock a, DetectedBlock b, double ga, double gb)
+    {
+        double big = Math.Max(ga, gb);
+        if (big > 2.5 * Math.Min(ga, gb)) return false;
+        int xo = Math.Min(a.X2, b.X2) - Math.Max(a.X1, b.X1), yo = Math.Min(a.Y2, b.Y2) - Math.Max(a.Y1, b.Y1);
+        // 위아래로 쌓였으면 위아래 사이, 좌우로 나란하면 좌우 사이
+        if (xo >= 0.5 * Math.Min(a.X2 - a.X1, b.X2 - b.X1)) return Math.Max(0, Math.Max(b.Y1 - a.Y2, a.Y1 - b.Y2)) <= big;
+        if (yo >= 0.5 * Math.Min(a.Y2 - a.Y1, b.Y2 - b.Y1)) return Math.Max(0, Math.Max(b.X1 - a.X2, a.X1 - b.X2)) <= big;
+        return false;
+    }
+
+
+    /// <summary>되돌릴 블록 상자 둘레의 여백 (px) — 획 둘레 흰 테(TextHalo 8px)와 LaMa 마스크 번짐까지</summary>
+    private const int RestorePad = 24;
+
+    /// <summary>원문 그대로 둘 블록의 지운 자리를 지우기 전 픽셀로 되돌림 (번역기가 효과음으로 표시한 풍선 밖 블록)</summary>
+    /// <remarks>상자 둘레 RestorePad 안에서 지우기·메우기·LaMa로 바뀐 픽셀만 되돌림. 식자할 다른 블록의 상자(4px 넓힘)는 안 건드림 — 옆 대사의 원문이 되살아나지 않게 (되돌릴 상자 안은 다 되돌림).
+    /// 다시 그릴 자리 마스크(TextRegen)에서도 그 자리를 뺌</remarks>
+    /// <param name="img">글자를 지운 그림 (제자리에서 고침)</param>
+    /// <param name="original">지우기 전 그림</param>
+    /// <param name="keep">되돌릴 블록 상자</param>
+    /// <param name="others">식자할 블록 상자 (지운 그대로 둠)</param>
+    /// <param name="regenMask">다시 그릴 자리 마스크, 없으면 null</param>
+    internal static void RestoreDrawn(Mat img, Mat original, IReadOnlyList<Rect> keep, IReadOnlyList<Rect> others, Mat? regenMask)
+    {
+        var page = new Rect(0, 0, img.Width, img.Height);
+        static Rect Grow(Rect r, int d) => new(r.X - d, r.Y - d, r.Width + 2 * d, r.Height + 2 * d);
+        foreach (var box in keep)
+        {
+            var roi = Grow(box, RestorePad).Intersect(page);
+            if (roi.Width <= 0 || roi.Height <= 0) continue;
+            // 되돌릴 곳 = 여백 안 - 다른 블록 상자 (되돌릴 상자와 겹친 곳은 남김)
+            using var area = new Mat(roi.Height, roi.Width, MatType.CV_8UC1, Scalar.White);
+            foreach (var o in others)
+            {
+                var ex = Grow(o, 4).Intersect(roi);
+                if (ex.Width > 0 && ex.Height > 0) Cv2.Rectangle(area, new Rect(ex.X - roi.X, ex.Y - roi.Y, ex.Width, ex.Height), Scalar.Black, -1);
+            }
+            var own = box.Intersect(roi);
+            if (own.Width > 0 && own.Height > 0) Cv2.Rectangle(area, new Rect(own.X - roi.X, own.Y - roi.Y, own.Width, own.Height), Scalar.White, -1);
+            using var now = new Mat(img, roi);
+            using var was = new Mat(original, roi);
+            // 바뀐 픽셀만 (색 하나라도 다르면)
+            using var diff = new Mat();
+            Cv2.Absdiff(now, was, diff);
+            using var same = new Mat();
+            Cv2.InRange(diff, Scalar.All(0), Scalar.All(0), same);
+            using var changed = new Mat();
+            Cv2.BitwiseNot(same, changed);
+            Cv2.BitwiseAnd(changed, area, changed);
+            was.CopyTo(now, changed);
+            if (regenMask != null)
+                using (var rm = new Mat(regenMask, roi)) rm.SetTo(Scalar.Black, area);
+        }
     }
 
     /// <summary>한자(CJK 통합 한자 + 확장 A)인지. <see cref="LooksLikeSource"/>와 같은 범위</summary>

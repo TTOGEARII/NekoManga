@@ -1107,6 +1107,8 @@
   "\n· 여러 장을 고친 뒤 [고친 장 모두 다시 렌더링]으로 한꺼번에 돌릴 수 있다냥.": "\n· After fixing several pages, [Rerender all edited pages] redoes them at once.",
   "\n※ 같은 범위에 성별이 다른 조각이 있어 지금은 남녀 태그로 그린다냥 — 그 조각도 고르거나 ⚙ 설정의 '자리마다 그 성별의 태그만'을 켜 줘냥": "\n※ The same range contains a patch of another sex, so both tag sets are used for now — pick that patch too, or turn on 'only that sex's tags per area' in ⚙ Settings",
   "풍선 밖 효과음 {0}개는 번역하지 않는다냥": "Skipping {0} sound-effect block(s) outside speech bubbles",
+  "효과음 {0}개는 원문 그대로 둔다냥": "Leaving {0} sound effect(s) as drawn (marked by the translator)",
+  "제목 글씨처럼 큰 글자·잘못 읽힌 글 {0}개는 번역하지 않고 그대로 둔다냥": "Leaving {0} large title-like or misread text block(s) as they are, without translating",
   "위의 조각 그리기 CN 강도가 0이면 1단계는 ControlNet 없이 그려서 이 선택은 효과가 없다냥": "When 'Patch drawing CN strength' above is 0, stage 1 is drawn without ControlNet, so this choice has no effect",
   "-1 = 랜덤": "-1 = random",
   "8GB VRAM이면 1.5MP를 넘기지 말라냥.": "With 8 GB of VRAM, stay at or below 1.5 MP.",
