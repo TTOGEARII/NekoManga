@@ -13,10 +13,12 @@ public static class BubbleSplitter
     /// <param name="img">쪽 그림 (BGR)</param>
     /// <param name="textMask">감지기의 글자 마스크 (쪽 크기)</param>
     /// <param name="block">나눌 블록</param>
+    /// <param name="others">감지기가 낸 블록들 (자신 포함 가능, 이웃 블록 글을 가리는 데 씀)</param>
     /// <returns>풍선별 블록들 (나눌 게 없거나 실패하면 원래 블록 하나)</returns>
-    public static List<DetectedBlock> Split(Mat img, Mat textMask, DetectedBlock block)
+    public static List<DetectedBlock> Split(Mat img, Mat textMask, DetectedBlock block, IReadOnlyList<DetectedBlock>? others = null)
     {
         var one = new List<DetectedBlock> { block };
+        Mat? pageGray = null;   // 쪽 그레이는 처음 쓸 때 한 번만 만듦
         try
         {
             var rect = new Rect(block.X1, block.Y1, block.X2 - block.X1, block.Y2 - block.Y1);
@@ -54,6 +56,26 @@ public static class BubbleSplitter
                 var inter = box.Intersect(origLocal);
                 return inter.Width > 0 && inter.Height > 0 ? (double)inter.Width * inter.Height / ((double)box.Width * box.Height) : 0;
             }
+            // 덩어리(라벨) 중 원래 블록 안이고 이웃 블록 자리 밖인 몫의 넓이·상자, 없으면 null
+            (int Area, Rect Box)? InsidePart(int label)
+            {
+                var inBox = origLocal & new Rect(0, 0, tLabels.Cols, tLabels.Rows);
+                if (inBox.Width <= 0 || inBox.Height <= 0) return null;
+                using var part = new Mat(tLabels.Size(), MatType.CV_8UC1, Scalar.Black);
+                using (var src = new Mat(tLabels, inBox))
+                using (var dst = new Mat(part, inBox))
+                    Cv2.InRange(src, new Scalar(label), new Scalar(label), dst);
+                foreach (var o in others ?? [])
+                {
+                    if (o == block) continue;
+                    var r = new Rect(o.X1 - roi.X, o.Y1 - roi.Y, o.X2 - o.X1, o.Y2 - o.Y1) & new Rect(0, 0, part.Cols, part.Rows);
+                    if (r.Width <= 0 || r.Height <= 0) continue;
+                    using var hide = new Mat(part, r);
+                    hide.SetTo(Scalar.Black);
+                }
+                int area = Cv2.CountNonZero(part);
+                return area == 0 ? null : (area, Cv2.BoundingRect(part));
+            }
             bool InBlock(Rect box) => InsideShare(box) >= 0.3;
             double noise = Math.Max(150, totalArea * 0.06);   // 이보다 작으면 나눌지 셈할 때 안 침
             var majors = comps.Where(c => c.Area >= noise && InBlock(c.Box)).ToList();
@@ -65,31 +87,34 @@ public static class BubbleSplitter
             using var imRoi = new Mat(img, roi);
             using var gray = new Mat();
             Cv2.CvtColor(imRoi, gray, ColorConversionCodes.BGR2GRAY);
-            // 겹친 풍선(안이 이어진 풍선)은 위아래로 놓여도 사이에 먹선이 없으므로, 목이 가르면 다시 안 붙임 (NeckBetween)
-            // 쪽 그레이는 처음 쓸 때 한 번만 만듦
-            Mat? pageGray = null;
-            bool Neck(Rect a, Rect b)
+            Mat PageGray()
             {
                 if (pageGray == null) { pageGray = new Mat(); Cv2.CvtColor(img, pageGray, ColorConversionCodes.BGR2GRAY); }
-                DetectedBlock At(Rect r) => new(roi.X + r.X, roi.Y + r.Y, roi.X + r.Right, roi.Y + r.Bottom, block.Confidence, block.LangJa);
-                return NeckBetween(pageGray, At(a), At(b));
+                return pageGray;
             }
+            DetectedBlock At(Rect r) => new(roi.X + r.X, roi.Y + r.Y, roi.X + r.Right, roi.Y + r.Bottom, block.Confidence, block.LangJa);
+            // 겹친 풍선(안이 이어진 풍선)은 위아래로 놓여도 사이에 먹선이 없으므로, 목이 가르면 다시 안 붙임 (NeckBetween)
+            bool Neck(Rect a, Rect b) => NeckBetween(PageGray(), At(a), At(b));
             var parent = Enumerable.Range(0, majors.Count).ToArray();
             int Find(int i) => parent[i] == i ? i : parent[i] = Find(parent[i]);
-            try
-            {
-                for (int a = 0; a < majors.Count; a++)
-                    for (int b = a + 1; b < majors.Count; b++)
-                        if (SameBubble(gray, majors[a].Box, majors[b].Box) && !Neck(majors[a].Box, majors[b].Box))
-                            parent[Find(a)] = Find(b);
-            }
-            finally { pageGray?.Dispose(); }
+            for (int a = 0; a < majors.Count; a++)
+                for (int b = a + 1; b < majors.Count; b++)
+                    if (SameBubble(gray, majors[a].Box, majors[b].Box) && !Neck(majors[a].Box, majors[b].Box))
+                        parent[Find(a)] = Find(b);
+            var inBlock = majors;
             majors = majors
                 .Select((c, i) => (Comp: c, Root: Find(i)))
                 .GroupBy(t => t.Root)
                 .Select(grp => grp.Select(t => t.Comp).Aggregate((x, y) => (x.Area + y.Area, x.Box.Union(y.Box))))
                 .ToList();
             if (majors.Count < 2) return one;
+            // 이웃 블록 글과 마스크로 닿아 상자 대부분이 블록 밖인 덩어리 (기둥 끝 ♡가 아래 블록 첫 글자에 닿음) — 블록이 갈릴 때 버리면 블록 안 기둥이 번역도 지우기도 안 됨
+            // 블록 안 몫(이웃 블록 자리 뺌)이 크고 블록 안 다른 글과 같은 흰 바탕(풍선)이면 그 몫만 제 묶음으로 씀 (풍선 밖 그림 획은 안 살림)
+            // 안 갈리는 블록은 원래 상자가 그 기둥까지 덮으므로 안 살림
+            for (int ci = 0; ci < comps.Count; ci++)
+                if (!InBlock(comps[ci].Box) && InsideShare(comps[ci].Box) > 0 && InsidePart(ci + 1) is { } part && part.Area >= noise
+                    && inBlock.Any(m => SameWhiteRegion(PageGray(), textMask, At(part.Box), At(m.Box))))
+                    majors.Add(part);
 
             // 흰 풍선 속의 작은 덩어리(떨어진 기둥 끝·짧은 기둥)는 먹선 없이 닿는 가장 가까운 묶음에 붙임: 버리면 읽지도 번역하지도 지우지도 않아 일본어가 남음
             // 톤·그림 위의 조각과 감지 상자 밖으로 대부분 삐져나간 묶음(효과음)은 안 씀: 효과음 상자가 넓어지면 대사와 합쳐져 효과음이 지워짐
@@ -97,19 +122,29 @@ public static class BubbleSplitter
             var boxes = majors.Select(g => g.Box).ToArray();
             var canTake = boxes.Select(b => InsideShare(b) >= 0.6).ToArray();
             var grown = (Rect[])boxes.Clone();
-            foreach (var small in smalls)
+            var white = smalls.Select(sm => WhiteAround(gray, tdil, sm)).ToArray();
+            var owner = Enumerable.Repeat(-1, smalls.Count).ToArray();   // 조각이 붙은 묶음 (-1 = 안 붙음)
+            for (int k = 0; k < smalls.Count; k++)
             {
-                if (!WhiteAround(gray, tdil, small)) continue;
-                double reach = 1.5 * Math.Min(small.Width, small.Height);   // 글자 크기(짧은 변)쯤 안에 있을 때만 — 멀리 붙이면 상자가 옆 효과음까지 번짐
+                var small = smalls[k];
+                int side = Math.Min(small.Width, small.Height);
+                double reach = 1.5 * side;   // 글자 크기(짧은 변)쯤 안에 있을 때만 — 멀리 붙이면 상자가 옆 효과음까지 번짐
                 int best = -1; double bestGap = double.MaxValue;
                 for (int i = 0; i < boxes.Length; i++)
                 {
                     if (!canTake[i]) continue;   // 상자 밖으로 삐져나간 묶음
                     double gap = GapBetween(boxes[i], small);
-                    if (gap <= reach && gap < bestGap && NoInkBetween(gray, boxes[i], small)) { best = i; bestGap = gap; }
+                    // 톤·그림 위 조각은 세로쓰기 묶음 바로 옆에 나란히 놓여 머리를 맞춘 기둥만 (톤·검은 바탕에 걸친 대사의 첫 줄)
+                    // 톤 위 효과음 조각·가로 글줄 옆 항목은 안 붙임
+                    bool column = boxes[i].Height > boxes[i].Width;   // 세로쓰기 묶음 (짧은 첫 줄 조각은 거의 네모라 조각 모양은 안 봄)
+                    bool near = white[k] ? gap <= reach : column && gap <= 0.5 * side && Math.Abs(small.Y - boxes[i].Y) <= 0.5 * side
+                        && Math.Min(small.Bottom, boxes[i].Bottom) - Math.Max(small.Y, boxes[i].Y) >= 0.5 * small.Height;
+                    if (near && gap < bestGap && NoInkBetween(gray, boxes[i], small)) { best = i; bestGap = gap; }
                 }
-                if (best >= 0) grown[best] = grown[best].Union(small);   // 먹선 너머뿐이면 전처럼 버림
+                if (best >= 0) { grown[best] = grown[best].Union(small); owner[k] = best; }   // 먹선 너머뿐이면 전처럼 버림
             }
+            // 붙은 글자와 이어진 줄(기둥 너머 기둥·기둥 끝 느낌표)도 같은 묶음에
+            AttachRuns(gray, smalls, white, owner, grown, canTake);
 
             var result = new List<DetectedBlock>();
             foreach (var box in grown)
@@ -127,12 +162,14 @@ public static class BubbleSplitter
         {
             return one; // 분할은 보너스: 실패하면 원래 블록 그대로
         }
+        finally { pageGray?.Dispose(); }
     }
 
     /// <summary>같은 풍선 안에서 따로 잡힌 이웃 블록을 하나로 합침 (Split의 반대 방향 보정)</summary>
     /// <remarks>세로쓰기 풍선의 글 기둥이 기둥마다 블록으로 갈라지면 번역문이 좁은 띠에 억지로 들어가 옆 기둥과 겹치고 문장도 끊김.
     /// 같은 풍선 기준: 두 블록이 나란히 (세로 겹침 ≥ 작은 쪽 높이의 35%) 또는 위아래로 (가로 겹침 ≥ 작은 쪽 폭의 절반) 글자 크기 이내 틈으로 붙어 있고, 사이에 먹선(풍선 테두리)이 없음.
-    /// 글자 크기 = 블록의 짧은 변 (세로쓰기면 기둥 폭, 가로쓰기면 줄 높이). 다른 풍선끼리는 테두리가 사이를 지나가거나 틈이 글자 크기보다 훨씬 넓음</remarks>
+    /// 글자 크기 = 블록의 짧은 변 (세로쓰기면 기둥 폭, 가로쓰기면 줄 높이). 다른 풍선끼리는 테두리가 사이를 지나가거나 틈이 글자 크기보다 훨씬 넓음.
+    /// 작은 쪽 짧은 변보다 멀리 떨어진 짝은 먹으로 잰 글자 크기(<see cref="GlyphSize"/>)가 <see cref="SiblingGlyphRatioMax"/>배 넘게 다르면 안 합침</remarks>
     /// <param name="img">쪽 그림 (BGR)</param>
     /// <param name="textMask">감지기의 글자 마스크 (쪽 크기)</param>
     /// <param name="blocks">블록들</param>
@@ -151,8 +188,13 @@ public static class BubbleSplitter
             for (int a = 0; a < blocks.Count; a++)
                 for (int b = a + 1; b < blocks.Count; b++)
                     if (Adjacent(blocks[a], blocks[b])) pairs.Add((a, b));
+            // 작은 쪽 글자 크기보다 멀리 떨어진 짝은 글자 크기가 비슷해야 같은 풍선 (여러 기둥인 큰 손글씨 블록의 짧은 변으로 틈을 재면 멀리 떨어진 작은 대사도 이웃이 되고 테두리 틈으로 같은 흰 바탕이 됨)
+            // 바짝 붙은 짝은 안 봄 (작은 "っ"·점은 글자 크기가 절반쯤)
+            var far = pairs.Select(p => !Close(blocks[p.A], blocks[p.B])).ToArray();
+            var size = new double[blocks.Count];
+            foreach (var i in pairs.Where((p, k) => far[k]).SelectMany(p => new[] { p.A, p.B }).Distinct()) size[i] = GlyphSize(gray, textMask, blocks[i]);
             var same = pairs.AsParallel().AsOrdered()
-                .Select(p => SameWhiteRegion(gray, textMask, blocks[p.A], blocks[p.B]) && !NeckBetween(gray, blocks[p.A], blocks[p.B]))
+                .Select((p, k) => (!far[k] || SimilarGlyphs(size[p.A], size[p.B])) && SameWhiteRegion(gray, textMask, blocks[p.A], blocks[p.B]) && !NeckBetween(gray, blocks[p.A], blocks[p.B]))
                 .ToArray();
 
             var parent = Enumerable.Range(0, blocks.Count).ToArray();
@@ -176,6 +218,44 @@ public static class BubbleSplitter
             return blocks.ToList(); // 합치기는 보너스: 실패하면 그대로
         }
     }
+
+    /// <summary>MergeSiblings: 두 블록의 글자 크기(<see cref="GlyphSize"/>)가 이 배를 넘으면 한 풍선의 기둥이 아님
+    /// · 글자로 재는 먹 성분의 길이/폭 상한 (장음·느낌표는 안 잼) · 긴 변 하한 (점은 안 잼) · 먹으로 보는 밝기 (미만)</summary>
+    internal const double SiblingGlyphRatioMax = 2.5, GlyphAspectMax = 3.0;
+    internal const int GlyphMinPx = 12, GlyphInkDark = 110;
+
+    /// <summary>블록의 글자 크기를 잼: 글자 마스크 안 먹 성분(8연결) 중 글자 꼴인 것의 긴 변을 넓이로 가중한 가운뎃값</summary>
+    /// <param name="gray">쪽 그레이</param>
+    /// <param name="textMask">감지기 글자 마스크 (쪽 크기)</param>
+    /// <param name="b">블록</param>
+    /// <returns>글자 크기 (px), 잴 글자가 없으면 0</returns>
+    private static double GlyphSize(Mat gray, Mat textMask, DetectedBlock b)
+    {
+        var r = new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1) & new Rect(0, 0, gray.Cols, gray.Rows);
+        if (r.Width < 2 || r.Height < 2) return 0;
+        using var g = new Mat(gray, r);
+        using var m = new Mat(textMask, r);
+        using var ink = new Mat();
+        Cv2.Threshold(g, ink, GlyphInkDark - 1, 255, ThresholdTypes.BinaryInv);
+        Cv2.BitwiseAnd(ink, m, ink);
+        using var labels = new Mat(); using var stats = new Mat(); using var cent = new Mat();
+        int n = Cv2.ConnectedComponentsWithStats(ink, labels, stats, cent, PixelConnectivity.Connectivity8);
+        var sizes = new List<(double Value, double Weight)>();
+        for (int i = 1; i < n; i++)
+        {
+            int area = stats.At<int>(i, (int)ConnectedComponentsTypes.Area);
+            int w = stats.At<int>(i, (int)ConnectedComponentsTypes.Width), h = stats.At<int>(i, (int)ConnectedComponentsTypes.Height);
+            int len = Math.Max(w, h);
+            // 잡티·점·장음·느낌표는 글자 크기로 안 셈
+            if (area < 12 || len < GlyphMinPx || len > GlyphAspectMax * Math.Max(1, Math.Min(w, h))) continue;
+            sizes.Add((len, area));
+        }
+        return sizes.Count == 0 ? 0 : BubbleSolver.WeightedMedian(sizes);
+    }
+
+    /// <summary>두 블록의 글자 크기가 비슷한지 (못 잰 쪽이 있으면 비슷하다고 봄)</summary>
+    /// <returns>큰 쪽이 작은 쪽의 <see cref="SiblingGlyphRatioMax"/>배 이하면 true</returns>
+    private static bool SimilarGlyphs(double a, double b) => a <= 0 || b <= 0 || Math.Max(a, b) <= SiblingGlyphRatioMax * Math.Min(a, b);
 
     /// <summary>대사 블록에 붙은 손글씨 효과음 획을 떼어 냄 (뒤쪽 블록에 <see cref="DetectedBlock.HandLettered"/> 표시)</summary>
     /// <remarks>풍선 안의 글과 풍선 밖의 훨씬 굵고 큰 획이 마스크에서 이어져 한 블록이 되면 대사를 지울 때 효과음 획까지 LaMa로 지워짐. OCR은 글로는 효과음인지 알 수 없어서 그림으로 가름.
@@ -369,6 +449,17 @@ public static class BubbleSplitter
         int ox = Math.Min(a.X2, b.X2) - Math.Max(a.X1, b.X1);
         int gapY = Math.Max(a.Y1, b.Y1) - Math.Min(a.Y2, b.Y2);
         return ox >= 0.5 * Math.Min(wa, wb) && gapY <= maxGap;               // 위아래로 이어진 줄
+    }
+
+    /// <summary>두 블록이 작은 쪽 글자 크기(짧은 변) 안의 틈으로 붙어 있는지</summary>
+    /// <remarks><see cref="Adjacent"/>는 큰 쪽 짧은 변으로 재서 여러 기둥 블록 옆이면 틈을 넉넉히 봄</remarks>
+    /// <returns>틈이 작은 쪽 짧은 변의 0.9배(적어도 12px) 안이거나 겹치면 true</returns>
+    private static bool Close(DetectedBlock a, DetectedBlock b)
+    {
+        int wa = a.X2 - a.X1, ha = a.Y2 - a.Y1, wb = b.X2 - b.X1, hb = b.Y2 - b.Y1;
+        double maxGap = Math.Max(12, 0.9 * Math.Min(Math.Min(wa, ha), Math.Min(wb, hb)));
+        int gapX = Math.Max(a.X1, b.X1) - Math.Min(a.X2, b.X2), gapY = Math.Max(a.Y1, b.Y1) - Math.Min(a.Y2, b.Y2);
+        return Math.Max(gapX, gapY) <= maxGap;
     }
 
     /// <summary>두 블록이 같은 흰 영역(풍선 내부) 안에 있는지</summary>
@@ -739,14 +830,103 @@ public static class BubbleSplitter
         return Math.Sqrt((double)dx * dx + (double)dy * dy);
     }
 
+    /// <summary>붙은 글자와 이어진 작은 덩어리 줄(기둥 너머 기둥·기둥 끝 느낌표)을 같은 묶음에 붙임</summary>
+    /// <remarks>글자가 하나씩 따로 잡히는 풍선은 큰 덩어리 옆 기둥만 처음 묶음 상자로 붙고 그 너머 기둥이 빠졌음.
+    /// 이어짐 = 흰 바탕 조각끼리 같은 기둥(위아래)이나 같은 줄(좌우)로 글자 크기의 절반 안이고 사이에 먹선 없음.
+    /// 붙은 조각이 든 줄은 그 묶음으로. 안 붙은 줄은 두 조각 이상이고 넓어진 묶음 상자와 글자 1.5개 안·먹선 없을 때만 (한 조각짜리는 처음 규칙 그대로 — 흰 바탕 조각을 타고 번지지 않게)</remarks>
+    /// <param name="gray">ROI 회색 그림</param>
+    /// <param name="smalls">작은 덩어리 상자 (ROI 좌표)</param>
+    /// <param name="white">작은 덩어리 둘레가 흰 바탕인지</param>
+    /// <param name="owner">작은 덩어리가 붙은 묶음 (-1 = 안 붙음), 붙이면 고침</param>
+    /// <param name="grown">묶음 상자, 붙이면 넓힘</param>
+    /// <param name="canTake">묶음이 조각을 받을 수 있는지</param>
+    private static void AttachRuns(Mat gray, IReadOnlyList<Rect> smalls, bool[] white, int[] owner, Rect[] grown, bool[] canTake)
+    {
+        int n = smalls.Count;
+        var root = Enumerable.Range(0, n).ToArray();
+        int Root(int i) { while (root[i] != i) i = root[i] = root[root[i]]; return i; }
+        for (int a = 0; a < n; a++)
+            for (int b = a + 1; b < n; b++)
+                if (white[a] && white[b] && Continues(smalls[a], smalls[b]) && NoInkBetween(gray, smalls[a], smalls[b]))
+                    root[Root(a)] = Root(b);
+        foreach (var run in Enumerable.Range(0, n).Where(k => white[k]).GroupBy(Root))
+        {
+            var members = run.ToList();
+            // 다 붙었으면 그대로
+            if (members.All(k => owner[k] >= 0)) continue;
+            // 붙은 조각이 든 줄은 가장 많이 붙은 묶음으로
+            int to = members.Where(k => owner[k] >= 0).GroupBy(k => owner[k]).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault(-1);
+            if (to < 0 && members.Count >= 2)
+            {
+                // 안 붙은 줄: 넓어진 묶음 상자와 글자 1.5개 안이고 먹선 없을 때만
+                var box = members.Select(k => smalls[k]).Aggregate((x, y) => x.Union(y));
+                double reach = 1.5 * members.Max(k => Math.Min(smalls[k].Width, smalls[k].Height));
+                double bestGap = double.MaxValue;
+                for (int i = 0; i < grown.Length; i++)
+                {
+                    if (!canTake[i]) continue;
+                    double gap = GapBetween(grown[i], box);
+                    if (gap <= reach && gap < bestGap && NoInkBetween(gray, grown[i], box)) { to = i; bestGap = gap; }
+                }
+            }
+            if (to < 0) continue;
+            foreach (var k in members.Where(k => owner[k] < 0)) { grown[to] = grown[to].Union(smalls[k]); owner[k] = to; }
+        }
+    }
+
+    /// <summary>두 작은 덩어리가 같은 기둥(위아래)이나 같은 줄(좌우)로 이어지는지 — 겹침이 짧은 쪽의 절반 넘고 사이가 글자 크기의 절반 안</summary>
+    private static bool Continues(Rect a, Rect b)
+    {
+        int xo = Math.Min(a.Right, b.Right) - Math.Max(a.X, b.X), yo = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Y, b.Y);
+        // 위아래로 놓였으면 위아래 사이, 좌우로 놓였으면 좌우 사이
+        if (xo >= 0.5 * Math.Min(a.Width, b.Width)) return Math.Max(0, Math.Max(b.Y - a.Bottom, a.Y - b.Bottom)) <= 0.5 * Math.Max(a.Height, b.Height);
+        if (yo >= 0.5 * Math.Min(a.Height, b.Height)) return Math.Max(0, Math.Max(b.X - a.Right, a.X - b.Right)) <= 0.5 * Math.Max(a.Width, b.Width);
+        return false;
+    }
+
     /// <summary>두 글 덩어리가 같은 풍선 안인지 (같은 글 기둥이고 중심을 잇는 길에 먹선이 없으면 같은 풍선)</summary>
-    /// <remarks>같은 글 기둥 = x 겹침이 작은 쪽 폭의 절반 이상, 먹선 = 어두운 픽셀 2연속</remarks>
+    /// <remarks>같은 글 기둥 = x 겹침이 작은 쪽 폭의 절반 이상, 먹선 = 어두운 픽셀 2연속. 사이 먹이 기둥 안의 장음·점뿐이면 먹선이 아님 (<see cref="DashBetween"/>)</remarks>
     /// <returns>같은 풍선이면 true</returns>
     private static bool SameBubble(Mat gray, Rect a, Rect b)
     {
         int ox = Math.Min(a.Right, b.Right) - Math.Max(a.X, b.X);
         if (ox < 0.5 * Math.Min(a.Width, b.Width)) return false; // 기둥이 어긋나면 딴 풍선
-        return NoInkBetween(gray, a, b);
+        return NoInkBetween(gray, a, b) || DashBetween(gray, a, b);
+    }
+
+    /// <summary>DashBetween: 사이 띠에서 먹(&lt; 160)이 이 몫을 넘으면 톤·그림 위 · 먹 성분 폭이 띠 폭의 이 몫을 넘으면 가로지르는 먹선
+    /// · 세로 획으로 보는 높이/폭 하한 · 점으로 보는 긴 변 상한 · 안 셀 톤 점 넓이 (미만)</summary>
+    internal const double DashInkShareMax = 0.3, DashWidthShareMax = 0.5, DashAspectMin = 2.0;
+    internal const int DashDotMaxPx = 12, DashSpeckPx = 12;
+
+    /// <summary>위아래로 놓인 두 덩어리 사이의 먹이 기둥 안의 가는 획(긴 장음 "ー"·점)뿐인지</summary>
+    /// <remarks>장음은 감지기 마스크에 안 들어 중심 잇는 길의 먹선으로 잡혀 한 기둥이 둘로 갈렸음 (반쪽만 번역되고 반쪽은 일본어로 남음).
+    /// 풍선 테두리·칸 선은 두 덩어리가 겹치는 폭을 가로지르고, 톤·그림 위면 사이가 먹으로 차 있어 장음으로 안 봄</remarks>
+    /// <returns>사이 먹이 장음·점뿐이면 true</returns>
+    private static bool DashBetween(Mat gray, Rect a, Rect b)
+    {
+        var (t, d) = a.Y <= b.Y ? (a, b) : (b, a);
+        int x1 = Math.Max(a.X, b.X), x2 = Math.Min(a.Right, b.Right);
+        var band = new Rect(x1, t.Bottom, x2 - x1, d.Y - t.Bottom) & new Rect(0, 0, gray.Cols, gray.Rows);
+        if (band.Width < 6 || band.Height < 3) return false;   // 사이가 없거나 좁음
+        using var g = new Mat(gray, band);
+        using var dark = new Mat();
+        Cv2.Threshold(g, dark, 159, 255, ThresholdTypes.BinaryInv);
+        if (Cv2.CountNonZero(dark) > DashInkShareMax * band.Width * band.Height) return false;   // 톤·그림 위
+        using var labels = new Mat(); using var stats = new Mat(); using var cent = new Mat();
+        int n = Cv2.ConnectedComponentsWithStats(dark, labels, stats, cent, PixelConnectivity.Connectivity8);
+        int left = int.MaxValue, right = int.MinValue;
+        for (int i = 1; i < n; i++)
+        {
+            if (stats.At<int>(i, (int)ConnectedComponentsTypes.Area) < DashSpeckPx) continue;   // 톤 점
+            int x = stats.At<int>(i, (int)ConnectedComponentsTypes.Left);
+            int w = stats.At<int>(i, (int)ConnectedComponentsTypes.Width), h = stats.At<int>(i, (int)ConnectedComponentsTypes.Height);
+            if (w > DashWidthShareMax * band.Width) return false;   // 가로지르는 먹선
+            if (Math.Max(w, h) > DashDotMaxPx && h < DashAspectMin * w) return false;   // 점도 세로 획도 아님
+            left = Math.Min(left, x); right = Math.Max(right, x + w);
+        }
+        if (left > right) return false;   // 띠가 비었음 — 먹은 띠 밖 비스듬한 길에 걸린 다른 글
+        return right - left <= DashWidthShareMax * band.Width;   // 장음·점은 한 기둥에 줄지음 (흩어진 글자 획이 아님)
     }
 
     /// <summary>두 덩어리의 중심을 잇는 길에 먹선(풍선 테두리·칸 선)이 없는지</summary>

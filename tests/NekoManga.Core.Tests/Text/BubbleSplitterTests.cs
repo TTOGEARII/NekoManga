@@ -199,6 +199,43 @@ public class BubbleSplitterTests
     }
 
     [Fact]
+    public void Split_FirstColumnOnToneRightBesideTheDialogue_JoinsIt()
+    {
+        // 110쪽: 대사의 첫 줄(짧은 기둥)이 옅은 톤 위라 흰 바탕 조각이 아니어서 버려짐 — 바로 옆에서 머리를 맞춘 줄은 그 대사 줄
+        using var page = SolidPage(800, 600, 255);
+        using var mask = EmptyMask(page);
+        Cv2.Rectangle(page, new Rect(257, 160, 40, 70), new Scalar(180, 180, 180), -1);
+        var left = DrawGlyphs(page, mask, 200, 175, 3, 8);
+        DrawGlyphs(page, mask, 520, 175, 3, 8);
+        var first = DrawGlyphs(page, mask, 262, 175, 1, 2);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(left.X - 2, left.Y - 2, 576, left.Bottom + 2, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        Assert.Equal(2, parts.Count);
+        Assert.Contains(parts, p => Covers(p, first) && Covers(p, left));
+    }
+
+    [Fact]
+    public void Split_NextWordOfAHorizontalLineOnBlack_IsNotPulledIn()
+    {
+        // 006·008쪽 목차: 검은 바탕 가로 글줄 옆 항목까지 붙여 상자가 겹치고 덜 지워짐 — 머리 맞춘 조각 붙이기는 세로쓰기 기둥만
+        using var page = SolidPage(600, 600, 30);
+        using var mask = EmptyMask(page);
+        DrawGlyphs(page, mask, 100, 200, 12, 2, ink: 255);
+        var word = DrawGlyphs(page, mask, 324, 200, 1, 1, ink: 255);
+        DrawGlyphs(page, mask, 100, 400, 12, 2, ink: 255);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(98, 198, 340, 434, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        Assert.Equal(2, parts.Count);
+        Assert.All(parts, p => Assert.False(Covers(p, word)));
+    }
+
+    [Fact]
     public void Split_SmallTextFarFromTheDialogue_IsNotPulledIn()
     {
         // 같은 흰 바탕이라도 글자 크기보다 멀리 떨어진 조각은 안 붙임: 상자가 그쪽으로 넓어져 옆 효과음까지 한 블록으로 합쳐짐
@@ -255,6 +292,179 @@ public class BubbleSplitterTests
     }
 
     [Fact]
+    public void Split_ColumnsOfSeparateGlyphs_AllJoinTheirBubble()
+    {
+        // 글자가 하나씩 따로 잡히는 풍선(019쪽): 큰 덩어리는 이어 쓴 기둥 하나뿐이고 나머지 기둥은 글자마다 작은 덩어리 — 큰 덩어리 옆 기둥만 붙고 그 너머 기둥이 빠져 일본어가 남았음
+        using var page = SolidPage(600, 900, 150);
+        using var mask = EmptyMask(page);
+        DrawBubble(page, 290, 250, 200, 200);
+        DrawBubble(page, 290, 690, 200, 170);
+        var topMain = DrawGlyphs(page, mask, 340, 120, 1, 8, glyph: 20, gap: 4);
+        Rect[] topCols = [DrawGlyphs(page, mask, 300, 120, 1, 5, glyph: 20, gap: 14), DrawGlyphs(page, mask, 260, 120, 1, 5, glyph: 20, gap: 14), DrawGlyphs(page, mask, 220, 120, 1, 5, glyph: 20, gap: 14)];
+        var bottomMain = DrawGlyphs(page, mask, 340, 580, 1, 8, glyph: 20, gap: 4);
+        Rect[] bottomCols = [DrawGlyphs(page, mask, 300, 580, 1, 5, glyph: 20, gap: 14), DrawGlyphs(page, mask, 260, 580, 1, 5, glyph: 20, gap: 14)];
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(218, 118, 362, bottomMain.Bottom + 2, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        Assert.Equal(2, parts.Count);
+        var top = Assert.Single(parts, p => Covers(p, topMain));
+        var bottom = Assert.Single(parts, p => Covers(p, bottomMain));
+        Assert.All(topCols, c => Assert.True(Covers(top, c), $"위 풍선의 기둥 {c}"));
+        Assert.All(bottomCols, c => Assert.True(Covers(bottom, c), $"아래 풍선의 기둥 {c}"));
+        Assert.False(Touches(top, bottomMain));
+        Assert.False(Touches(bottom, topMain));
+    }
+
+    [Fact]
+    public void Split_RunOfGlyphsFarFromTheText_StaysOut()
+    {
+        // 여러 글자로 된 줄이라도 글 묶음과 글자 하나 넘게 떨어져 있으면 안 붙임 (흰 바탕의 효과음까지 한 블록이 되지 않게)
+        using var page = SolidPage(800, 600, 255);
+        using var mask = EmptyMask(page);
+        var left = DrawGlyphs(page, mask, 200, 175, 3, 8);
+        var right = DrawGlyphs(page, mask, 560, 175, 3, 8);
+        var run = DrawGlyphs(page, mask, 330, 180, 2, 2, glyph: 14, gap: 12);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(left.X - 2, left.Y - 2, right.Right + 2, right.Bottom + 2, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        Assert.Equal(2, parts.Count);
+        Assert.All(parts, p => Assert.False(Touches(p, run)));
+    }
+
+    [Fact]
+    public void Split_GlyphsAcrossABoxBorder_AreNotChainedIntoTheOtherBox()
+    {
+        // 이어진 줄을 찾을 때도 먹선(상자 테두리) 너머 글자는 안 이음 — 큰 글자는 테두리를 사이에 두고도 글자 절반 안에 놓일 수 있음
+        using var page = SolidPage(800, 420, 255);
+        using var mask = EmptyMask(page);
+        DrawBox(page, new Rect(100, 60, 300, 320));
+        DrawBox(page, new Rect(406, 60, 300, 320));
+        var leftMain = DrawGlyphs(page, mask, 170, 100, 1, 6, glyph: 40, gap: 4);
+        foreach (var x in new[] { 230, 290, 350 }) DrawGlyphs(page, mask, x, 100, 1, 4, glyph: 40, gap: 20);
+        var across = DrawGlyphs(page, mask, 416, 100, 1, 4, glyph: 40, gap: 20);
+        var rightMain = DrawGlyphs(page, mask, 600, 100, 1, 6, glyph: 40, gap: 4);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(leftMain.X - 2, leftMain.Y - 2, rightMain.Right + 2, rightMain.Bottom + 2, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block);
+
+        var left = Assert.Single(parts, p => Covers(p, leftMain));
+        Assert.True(left.X2 <= 400, "왼쪽 상자의 기둥까지만");
+        Assert.False(Touches(left, across));
+    }
+
+    [Fact]
+    public void Split_ColumnGluedToTheNextBlocksText_IsKept()
+    {
+        // 120쪽: 풍선 왼쪽 기둥 끝이 아래 블록 글의 첫 글자와 마스크로 닿아 한 덩어리가 되고, 덩어리 대부분이 블록 밖이라 기둥째 버려졌음
+        using var page = SolidPage(700, 900, 255);
+        using var mask = EmptyMask(page);
+        var right = DrawGlyphs(page, mask, 380, 120, 1, 16, glyph: 20, gap: 4);
+        var middle = DrawGlyphs(page, mask, 340, 120, 1, 16, glyph: 20, gap: 4);
+        var left = DrawGlyphs(page, mask, 300, 400, 1, 5, glyph: 20, gap: 4);
+        DrawGlyphs(page, mask, 250, 520, 3, 15, glyph: 20, gap: 4);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(298, 118, 402, 540, 0.9f, true);   // 아래 블록과 겹침 — 겹친 자리의 아래 글은 살린 몫에서 뺌
+        var next = new DetectedBlock(248, 516, 330, 880, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block, new[] { block, next });
+
+        var kept = Assert.Single(parts, p => Covers(p, left));
+        Assert.True(kept.Y2 < 530, $"아래 블록 글까지 끌고 오지 않음 ({string.Join(" | ", parts)})");
+        Assert.Contains(parts, p => Covers(p, middle));
+        Assert.Contains(parts, p => Covers(p, right));
+    }
+
+    [Fact]
+    public void Split_LongDashBetweenGlyphsOfOneColumn_KeepsTheColumnTogether()
+    {
+        // 042·033쪽: "は ー …♡"의 긴 장음(감지기 마스크에 없음)을 풍선 테두리로 봐서 한 기둥이 둘로 갈렸음 — 갈린 반쪽만 번역되고 반쪽은 일본어로 남음
+        using var page = SolidPage(400, 700, 255);
+        using var mask = EmptyMask(page);
+        DrawBubble(page, 200, 350, 90, 300);
+        var top = DrawGlyphs(page, mask, 180, 100, 1, 2, glyph: 30, gap: 6);
+        Cv2.Line(page, new Point(195, 175), new Point(195, 470), Scalar.Black, 4);
+        var bottom = DrawGlyphs(page, mask, 180, 480, 1, 2, glyph: 30, gap: 6);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(top.X - 2, top.Y - 2, top.Right + 2, bottom.Bottom + 2, 0.9f, true);
+
+        Assert.Equal(new[] { block }, BubbleSplitter.Split(page, mask, block));
+    }
+
+    [Fact]
+    public void Split_LongDashOnLightTone_KeepsTheColumnTogether()
+    {
+        // 033·030쪽: 옅은 톤 위 "はーっ…♡" — 사이 띠의 톤 점은 장음 판정에서 안 셈 (세면 점이 띠 폭 전체에 흩어져 기둥이 갈림)
+        using var page = SolidPage(400, 700, 255);
+        for (int y = 0; y < 700; y += 6)
+            for (int x = 0; x < 400; x += 6) page.Rectangle(new Rect(x, y, 2, 2), Scalar.Black, -1);
+        using var mask = EmptyMask(page);
+        var top = DrawGlyphs(page, mask, 180, 100, 1, 2, glyph: 30, gap: 6);
+        Cv2.Line(page, new Point(195, 175), new Point(195, 470), Scalar.Black, 4);
+        var bottom = DrawGlyphs(page, mask, 180, 480, 1, 2, glyph: 30, gap: 6);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(top.X - 2, top.Y - 2, top.Right + 2, bottom.Bottom + 2, 0.9f, true);
+
+        Assert.Equal(new[] { block }, BubbleSplitter.Split(page, mask, block));
+    }
+
+    [Fact]
+    public void Split_InkOffTheGapBetweenTwoBlocks_IsNotTakenForADash()
+    {
+        // 227쪽 후기: 셋째 글줄과 서명 사이 띠는 비었고 먹은 비스듬한 길에 걸린 넷째 줄 글자 — 빈 띠를 '장음뿐'으로 봐 서명까지 한 묶음이 되고 감지기의 좁은 상자가 그대로 쓰여 글줄 끝이 빠짐
+        using var page = SolidPage(800, 400, 255);
+        using var mask = EmptyMask(page);
+        DrawGlyphs(page, mask, 100, 100, 33, 1);
+        DrawGlyphs(page, mask, 100, 140, 21, 1);
+        DrawGlyphs(page, mask, 500, 190, 10, 3);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(98, 98, 692, 242, 0.9f, true);
+
+        Assert.Equal(2, BubbleSplitter.Split(page, mask, block).Count);
+    }
+
+    [Fact]
+    public void Split_ArtGluedToTheNextBlocksText_IsNotRescued()
+    {
+        // 108쪽: 이웃 블록 글에 붙은 그림 획(풍선 밖)은 블록 안 몫이 커도 새 블록으로 살리지 않음 — 살리면 그림 위에 번역이 얹힘
+        using var page = SolidPage(700, 900, 255);
+        using var mask = EmptyMask(page);
+        DrawBox(page, new Rect(330, 110, 80, 400));
+        var right = DrawGlyphs(page, mask, 380, 120, 1, 16, glyph: 20, gap: 4);
+        var middle = DrawGlyphs(page, mask, 340, 120, 1, 16, glyph: 20, gap: 4);
+        foreach (var (m, ink) in new[] { (page, Scalar.Black), (mask, Scalar.White) })
+            m.Rectangle(new Rect(298, 400, 22, 130), ink, -1);
+        DrawGlyphs(page, mask, 250, 520, 3, 15, glyph: 20, gap: 4);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(296, 118, 402, 520, 0.9f, true);
+        var next = new DetectedBlock(248, 516, 322, 880, 0.9f, true);
+
+        var parts = BubbleSplitter.Split(page, mask, block, new[] { block, next });
+
+        Assert.DoesNotContain(parts, p => p.X2 <= 330);
+    }
+
+    [Fact]
+    public void Split_OneBubbleWithAColumnGluedToTheNextBlocksText_ReturnsTheOriginalBlock()
+    {
+        // 블록 안 글이 한 묶음이면 원래 상자가 붙은 기둥까지 덮음 — 살린 몫이 따로 묶음이 되어 블록이 갈리면 안 됨
+        using var page = SolidPage(700, 900, 255);
+        using var mask = EmptyMask(page);
+        DrawGlyphs(page, mask, 340, 120, 1, 16, glyph: 20, gap: 4);
+        DrawGlyphs(page, mask, 300, 400, 1, 4, glyph: 20, gap: 4);
+        DrawGlyphs(page, mask, 250, 496, 3, 15, glyph: 20, gap: 4);
+        DilateLikeDetector(mask);
+        var block = new DetectedBlock(298, 118, 362, 520, 0.9f, true);
+        var next = new DetectedBlock(248, 516, 322, 880, 0.9f, true);
+
+        Assert.Equal(new[] { block }, BubbleSplitter.Split(page, mask, block, new[] { block, next }));
+    }
+
+    [Fact]
     public void Split_MaskOfWrongSize_ReturnsOriginalBlockInsteadOfThrowing()
     {
         // 나누기는 보너스다 — 무엇이 잘못돼도 원래 블록 그대로 돌려주고 번역은 계속된다
@@ -281,6 +491,56 @@ public class BubbleSplitterTests
         var merged = Assert.Single(BubbleSplitter.MergeSiblings(page, mask, new[] { a, b }));
 
         Assert.Equal(new DetectedBlock(b.X1, a.Y1, a.X2, a.Y2, 0.9f, true), merged);
+    }
+
+    [Fact]
+    public void MergeSiblings_BigHandLetteringBesideSmallText_StaysApart()
+    {
+        // 112쪽: 가시 풍선의 큰 손글씨 신음(여러 기둥)과 옆 작은 대사가 같은 흰 바탕으로 이어져 한 블록이 됨 — 여러 기둥 블록의 짧은 변으로 틈을 재면 멀리 떨어져도 이웃이 됨
+        using var page = SolidPage(900, 600, 255);
+        using var mask = EmptyMask(page);
+        var big = DrawGlyphs(page, mask, 520, 150, 3, 4, glyph: 48, gap: 8);
+        var small = DrawGlyphs(page, mask, 400, 150, 3, 10, glyph: 14, gap: 4);
+        DilateLikeDetector(mask);
+        var blocks = new[] { BlockOf(big, 3), BlockOf(small, 3) };
+
+        Assert.Equal(blocks, BubbleSplitter.MergeSiblings(page, mask, blocks));
+    }
+
+    [Fact]
+    public void MergeSiblings_ColumnOfDotsAndDashBesideText_StillMerges()
+    {
+        // 015·147쪽: 한 풍선의 "〜〜……!!"·"…う…" 기둥 — 긴 물결·점·느낌표만 든 기둥은 글자 크기를 못 재므로 글자 크기로 가르지 않음
+        using var page = SolidPage(800, 600, 255);
+        using var mask = EmptyMask(page);
+        var text = DrawGlyphs(page, mask, 410, 180, 1, 8, glyph: 24, gap: 6);
+        foreach (var (m, ink) in new[] { (page, Scalar.Black), (mask, Scalar.White) })
+        {
+            Cv2.Line(m, new Point(373, 182), new Point(373, 342), ink, 3);
+            m.Rectangle(new Rect(370, 352, 6, 6), ink, -1);
+            m.Rectangle(new Rect(370, 364, 6, 6), ink, -1);
+            m.Rectangle(new Rect(366, 378, 4, 20), ink, -1);
+            m.Rectangle(new Rect(376, 378, 4, 20), ink, -1);
+        }
+        DilateLikeDetector(mask);
+        var marks = new Rect(366, 180, 15, 218);   // 틈 23px — 바짝 붙은 짝(Close)은 아니고 이웃(Adjacent)인 거리
+
+        var merged = Assert.Single(BubbleSplitter.MergeSiblings(page, mask, new[] { BlockOf(text, 3), BlockOf(marks, 3) }));
+
+        Assert.True(merged.X1 <= marks.X && merged.X2 >= text.Right);
+    }
+
+    [Fact]
+    public void MergeSiblings_SmallKanaRightNextToBigKana_StillMerges()
+    {
+        // 027·039쪽 "よっ"·"あっ♡": 작은 "っ"는 글자 크기가 절반이라 크기로 가르면 한 풍선이 갈림 — 바짝 붙은 짝은 크기를 안 봄
+        using var page = SolidPage(600, 500, 255);
+        using var mask = EmptyMask(page);
+        var big = DrawGlyphs(page, mask, 250, 150, 1, 2, glyph: 60, gap: 8);
+        var small = DrawGlyphs(page, mask, 270, 290, 1, 1, glyph: 20);
+        DilateLikeDetector(mask);
+
+        Assert.Single(BubbleSplitter.MergeSiblings(page, mask, new[] { BlockOf(big, 3), BlockOf(small, 3) }));
     }
 
     [Theory]

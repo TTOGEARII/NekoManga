@@ -212,7 +212,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 // 맞닿은 풍선 묶음이 한 블록으로 잡히면 풍선별로 나눔 (안 나누면 여러 풍선 대사가 한꺼번에 번역됨)
                 // 블록마다 따로 재는 일이라 나란히 돌림 (결과와 차례는 그대로)
                 var detBlocks = await Task.Run(() => det.Blocks.AsParallel().AsOrdered().WithCancellation(ct)
-                    .SelectMany(b => BubbleSplitter.Split(img, textMask, b)).ToList(), ct);
+                    .SelectMany(b => BubbleSplitter.Split(img, textMask, b, det.Blocks)).ToList(), ct);
                 if (detBlocks.Count > det.Blocks.Count) // 읽기 순서 복원 (위→아래, 오른→왼)
                     detBlocks.Sort((a, b2) => a.Y1 != b2.Y1 ? a.Y1.CompareTo(b2.Y1) : b2.X1.CompareTo(a.X1));
                 Lap("풍선 나누기");   // loc:none
