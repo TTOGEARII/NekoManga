@@ -172,6 +172,77 @@ public class MissedStrokesTests
     }
 
     [Fact]
+    public void AddMissedStrokes_LongDashBetweenMaskedGlyphs_IsAdded()
+    {
+        // 042·073쪽: 세로쓰기의 긴 장음 "ー"가 마스크에 없어 안 지워지고 남음 — 글자보다 길어도 마스크 글자와 한 기둥에서 이어진 가는 세로 획은 글
+        using var page = SolidPage(300, 500);
+        using var mask = EmptyMask(page);
+        Column(page, mask, 140, 60, n: 2, masked: 2);
+        Cv2.Line(page, new Point(147, 98), new Point(147, 196), Scalar.Black, 3);
+        Column(page, mask, 140, 204, n: 2, masked: 2);
+        DilateLikeDetector(mask);
+        var block = new Rect(128, 50, 38, 200);
+
+        Assert.True(BubbleSolver.AddMissedStrokes(page, mask, block) > 0);
+
+        Assert.Equal(255, mask.At<byte>(150, 147));
+    }
+
+    [Fact]
+    public void AddMissedStrokes_DashBesideArtCutByTheBox_IsStillAdded_AndTheArtIsNot()
+    {
+        // 073쪽: 좁은 가시 풍선의 테두리 조각이 상자 변에 잘려 들어와 상자 전체를 손대지 않았음 — 기둥 안의 장음은 그래도 더함
+        using var page = SolidPage(300, 500);
+        using var mask = EmptyMask(page);
+        Column(page, mask, 140, 60, n: 2, masked: 2);
+        Cv2.Line(page, new Point(147, 98), new Point(147, 196), Scalar.Black, 3);
+        Column(page, mask, 140, 204, n: 2, masked: 2);
+        Cv2.Line(page, new Point(124, 40), new Point(134, 120), Scalar.Black, 4);
+        DilateLikeDetector(mask);
+        var block = new Rect(128, 50, 38, 200);
+
+        Assert.True(BubbleSolver.AddMissedStrokes(page, mask, block) > 0);
+
+        Assert.Equal(255, mask.At<byte>(150, 147));
+        Assert.Equal(0, mask.At<byte>(80, 130));
+    }
+
+    [Fact]
+    public void AddMissedStrokes_HorizontalLineBesideAVerticalColumn_AddsNothing()
+    {
+        // 세로쓰기 상자 안 가로 빗금·머리카락은 장음이 아님 — 장음은 쓰는 방향으로만 놓임
+        using var page = SolidPage(300, 300);
+        using var mask = EmptyMask(page);
+        Column(page, mask, 140, 60, n: 3, masked: 3);
+        page.Rectangle(new Rect(158, 80, 30, 3), Scalar.Black, -1);
+        DilateLikeDetector(mask);
+        var block = new Rect(128, 50, 70, 100);
+        using var before = mask.Clone();
+
+        Assert.Equal(0, BubbleSolver.AddMissedStrokes(page, mask, block));
+
+        Assert.Equal(0, Changed(before, mask));
+    }
+
+    [Fact]
+    public void AddMissedStrokes_DashLikeHatchingAmongOtherClutter_AddsNothing()
+    {
+        // 잔 것이 많은 상자(톤·빗금)는 장음처럼 생긴 조각이 섞여도 전처럼 손대지 않음 — 장음을 빼고 세면 톤 판정이 풀림
+        using var page = SolidPage(300, 300);
+        using var mask = EmptyMask(page);
+        Column(page, mask, 140, 60, n: 2, masked: 2);
+        foreach (var x in new[] { 141, 146, 151 }) page.Rectangle(new Rect(x, 96, 3, 14), Scalar.Black, -1);
+        page.Rectangle(new Rect(180, 60, 10, 10), Scalar.Black, -1);
+        DilateLikeDetector(mask);
+        var block = new Rect(128, 50, 70, 80);
+        using var before = mask.Clone();
+
+        Assert.Equal(0, BubbleSolver.AddMissedStrokes(page, mask, block));
+
+        Assert.Equal(0, Changed(before, mask));
+    }
+
+    [Fact]
     public void AddMissedStrokes_SolidBlobAmongThinStrokedGlyphs_AddsNothing()
     {
         // 획이 가는 글자(3px 굵기의 빈 네모) 사이의 꽉 찬 덩어리 — 크기는 글자만 하지만 획보다 한참 굵다. 먹 덩어리(그림)다
