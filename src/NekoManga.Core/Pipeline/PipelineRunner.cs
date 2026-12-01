@@ -307,6 +307,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <summary>1차: 결과 자리 검사, 옛 이름 옮기기, 검열 감지</summary>
     private void Stage1(RunContext cx, ReviewPage pg)
     {
+        // 번역하는 작업이면 앱이 번역한 결과물은 다시 번역하지 않음 (식자된 글을 엉뚱하게 읽어 뜻 없는 글이 됨)
+        if (cx.Translate && TranslatedResultReason(pg.File) is { } done) throw new IOException(done);
         if (ResultSlotConflict(cx, pg) is { } conflict) throw new IOException(conflict);
         MigrateLegacyName(cx, pg);   // 옛 이름 (<원고 이름>.png) 밑에 남은 이 원고의 결과·사이드카를 새 이름으로 한 번 옮김
         if (settings.EnableDecensor) FindCensor(cx, pg);

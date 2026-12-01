@@ -874,6 +874,8 @@
   "전에 돌린 다른 원고({0})": "a different page processed earlier ({0})",
   "결과 파일 이름({0})이 {1}의 결과와 같다냥 — 덮지 않도록 이 장은 건너뛴다냥.": "The result file name ({0}) is the same as the result of {1} — this page is skipped so that result is not overwritten.",
   "결과 이름({0})의 마스크·식자 자료(.neko 폴더)가 {1}의 것이다냥 — 덮지 않도록 이 장은 건너뛴다냥.": "The mask and lettering data saved under the result name ({0}) (in the .neko folder) belong to {1} — this page is skipped so that data is not overwritten.",
+  "이미 번역한 결과물이라 다시 번역하지 않는다냥 — 번역 전 원고를 넣어 줘냥.": "This page is already a translated result, so it is not translated again — add the original (untranslated) page instead.",
+  "NekoManga 결과 폴더의 그림이라 번역하지 않는다냥 (이미 번역한 그림을 다시 번역하면 글이 깨진다냥) — 번역 전 원고를 넣어 줘냥.": "This image is in a NekoManga result folder, so it is not translated (translating an already translated page garbles the text) — add the original (untranslated) page instead.",
   " 그 원고가 지금 없어도 이것이 하나뿐인 사본일 수 있다냥.": " Even if that page no longer exists (deleted, or the drive is disconnected), this may be the only copy.",
   " 같은 폴더의 {0}부터 한 번 돌리면 옛 이름의 자료가 새 이름으로 옮겨져 이 장도 돌릴 수 있다냥.": " If you run {0} in the same folder once first, that data left under the old-version name is moved to the new name, and this page can be run too.",
   " 출력 폴더를 바꾸거나 비워(원고 폴더 옆 _neko) 줘냥.": " Change the output folder or leave it empty (_neko inside the source folder).",

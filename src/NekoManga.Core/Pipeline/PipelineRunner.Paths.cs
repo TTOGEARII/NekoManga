@@ -354,6 +354,27 @@ public partial class PipelineRunner
         return Path.Combine(dir, Path.GetFileName(dir) + "_neko");
     }
 
+
+    /// <summary>번역을 켠 작업이 이 원고를 번역하면 안 되는 까닭 (앱이 번역해 식자한 결과물)</summary>
+    /// <remarks>식자 기록(.neko의 json)이 있으면 이미 번역한 결과물. 기본 결과 폴더(&lt;원고 폴더&gt;\&lt;원고 폴더 이름&gt;_neko) 안인데 기록이 하나도 없으면 무엇을 했는지 몰라 막음 (.neko가 없어진 결과 폴더).
+    /// 검열 제거·채색만 한 결과물(주인·마스크 기록만)은 번역 가능. 다시 번역하면 글자 읽기가 식자된 글을 엉뚱하게 읽어 뜻 없는 글이 식자됨 (2026-12-01)</remarks>
+    /// <param name="file">원고 경로</param>
+    /// <returns>까닭 (화면 글), 번역해도 되면 null</returns>
+    internal static string? TranslatedResultReason(string file)
+    {
+        // 식자 기록이 있으면 이미 번역한 결과물
+        if (File.Exists(LetterSidecar.JsonPathFor(file)))
+            return Loc.T("이미 번역한 결과물이라 다시 번역하지 않는다냥 — 번역 전 원고를 넣어 줘냥.");
+        var dir = Path.GetDirectoryName(NamingPathOf(file));
+        var parent = string.IsNullOrEmpty(dir) ? null : Path.GetDirectoryName(dir);
+        bool inResultFolder = !string.IsNullOrEmpty(parent)
+            && string.Equals(Path.GetFileName(dir), Path.GetFileName(parent) + "_neko", StringComparison.OrdinalIgnoreCase);
+        // 결과 폴더 안인데 기록이 하나도 없으면 막음
+        if (inResultFolder && !File.Exists(ResultOwner.PathFor(file)) && !File.Exists(MaskSidecar.JsonPathFor(file)))
+            return Loc.T("NekoManga 결과 폴더의 그림이라 번역하지 않는다냥 (이미 번역한 그림을 다시 번역하면 글이 깨진다냥) — 번역 전 원고를 넣어 줘냥.");
+        return null;
+    }
+
     /// <summary>폴더를 끌어다 놓았을 때 원고로 받을 파일 후보를 모음 (하위 폴더까지, 앱이 만든 것은 뺌)</summary>
     /// <remarks>뺄 것: 사이드카 폴더 (<c>.neko</c>), 그 폴더의 결과 폴더 (<see cref="DefaultOutputDirFor"/>), 설정에서 고정한 출력 폴더 안의 결과물.
     /// 고정한 출력 폴더는 폴더째 안 뺌 (원고 폴더 자신이거나 상위일 수 있음): <c>.neko</c>에 기록 (주인 기록·마스크·식자 json)이 있는 파일만 결과물로 보고 뺌.
