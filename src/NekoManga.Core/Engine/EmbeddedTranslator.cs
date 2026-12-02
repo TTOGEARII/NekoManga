@@ -40,7 +40,10 @@ public record TextBlockInfo(
     double SrcContrast = 0,        // 세로 획 ÷ 가로 획 굵기 (명조 2 이상, 고딕 1쯤), 0 = 못 잼
     string Prior = "",             // 화 전체 검수가 고치기 전의 글 (되돌리기용, 두 번 검수해도 처음 글 유지)
     string PriorReview = "",       // 검수가 덮은 확인 표시 (Filled·Failed), 되돌릴 때 복원 (ChapterReview.Restore)
-    string Declined = "")          // 되돌리기로 거절한 검수의 글 (같은 글을 다시 내도 안 받음, ChapterReview.Pick)
+    string Declined = "",          // 되돌리기로 거절한 검수의 글 (같은 글을 다시 내도 안 받음, ChapterReview.Pick)
+    // 늦게 넣은 블록: 기존 블록의 식자 계산·앞 쪽 문맥에 안 끼고 목록 끝에 붙음 (전부터 번역되던 블록이 달라지지 않게). 0 = 보통
+    // 1 = 번역기가 효과음으로 표시했지만 목소리 꼴이라 번역, 2 = 풍선 밖 효과음으로 빠지던 목소리 꼴 글, 3 = 글 지운 그림에서 다시 감지해 찾은 글
+    int Late = 0)
 {
     /// <summary>식자 탭에 보여 줄 원문 (OCR 글, 앞뒤 공백·줄바꿈 뗌)</summary>
     /// <returns>원문. [새 글 넣기]로 만든 글·옛 json이라 없으면 "" (창이 칸을 접음)</returns>
@@ -292,6 +295,12 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         var textMask = page.TextMask;
         var detBlocks = page.DetBlocks;
         var blocks = page.Blocks;
+        // 늦은 단계 (LateBlocks): 전부터 번역되던 블록은 그대로 두고, 지금 원문으로 남는 목소리 꼴 글·놓친 글만 본 단계 뒤에 따로 지우고 번역함
+        bool lateOn = LateBlocks.On(settings, TranslatorOverride != null || TranslatorFactory.IsLlm(settings));
+        var lateVoice = new List<(DetectedBlock Box, string Text)>();   // 풍선 밖 효과음으로 빠진 목소리 꼴 블록 (본 단계에서는 전처럼 그대로 둠)
+        var lateAgain = new List<Rect>();                               // 글만 다시 지울 때: 처음에 늦게 지운 블록 중 첫 감지에 있는 것
+        var lateSeek = new List<TextBlockInfo>();                       // 글만 다시 지울 때: 다시 감지해야 찾는 늦은 블록
+        using var late = new LateWork();
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var laps = new List<string>(page.Laps);
@@ -323,13 +332,25 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             {
                 var rect = new Rect(d.X1, d.Y1, d.X2 - d.X1, d.Y2 - d.Y1);
                 string text = blocks.FirstOrDefault(k => ReferenceEquals(k.Box, d)).Text ?? "";
-                int hit = LetteredAs(rect, text, was);
-                if (hit < 0) { if (text.Length > 0 || d.HandLettered) keptAsIs.Add(rect); continue; }
+                int hit = LetteredAsFirstLook(rect, text, was);
+                if (hit < 0)
+                {
+                    // 다시 감지해 찾았던 글을 이번엔 첫 감지가 통째로 잡음 (감지가 흔들림): 그 글도 본 단계 뒤에 지움
+                    int again = LateBlocks.CoveredFound(rect, was);
+                    if (again >= 0) { found[again] = true; keptAsIs.Add(rect); lateAgain.Add(rect); continue; }
+                    if (text.Length > 0 || d.HandLettered) keptAsIs.Add(rect);
+                    continue;
+                }
                 found[hit] = true;
+                // 처음에 늦게 지운 블록은 본 단계에서는 그대로 둘 글이었음 → 같은 차례로 본 단계 뒤에 지움
+                if (was[hit].Late >= LateBlocks.Voice) { keptAsIs.Add(rect); lateAgain.Add(rect); continue; }
                 kept.Add((d, text));
                 roles.Add(BlockRole.Dialogue);
             }
             blocks = kept;
+            // 늦게 지운 블록 중 첫 감지에 없는 것은 본 단계 뒤에 다시 감지해 찾음 (못 찾으면 그때 셈)
+            for (int k = 0; k < was.Count; k++)
+                if (!found[k] && was[k].Late >= LateBlocks.Voice) { lateSeek.Add(was[k]); found[k] = true; }
             unmatched = Enumerable.Range(0, was.Count).Count(i => !found[i] && !was[i].Hidden);
         }
         else
@@ -354,7 +375,13 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 bool asks = !inBubble && asksSfx && !b.HandLettered
                     && await Task.Run(() => AsksTranslator(text, rect, img.Width, img.Height, () => BubbleSolver.OnWhitePaper(img, textMask, rect)), ct);
                 var role = Decide(looks, inBubble, settings, asks);
-                if (role == BlockRole.Drop) { outsideBubble++; keptAsIs.Add(rect); continue; }
+                if (role == BlockRole.Drop)
+                {
+                    outsideBubble++; keptAsIs.Add(rect);
+                    // 목소리 꼴이면 본 단계 뒤에 따로 번역함 (본 단계에서는 전처럼 그대로 둘 글)
+                    if (lateOn && !b.HandLettered && LateBlocks.IsVoice(text, rect, img.Width, img.Height)) lateVoice.Add((b, text));
+                    continue;
+                }
                 if (asks) promoted.Add(kept.Count);
                 kept.Add((b, text));
                 roles.Add(role);
@@ -499,6 +526,84 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             Lap("배경 복원(LaMa)");   // loc:none
         }
 
+        // ── 늦은 단계 (LateBlocks): 더 번역할 글을 찾음 ──
+        // 본 단계가 그대로 둔 목소리 꼴 글과, 글 지운 그림에서 다시 감지해 찾은 글. 여기서는 찾기만 함 (그림도 번역 요청도 안 건드림)
+        // 번역을 청하고 지우는 건 본 번역을 다 받아 효과음을 되돌린 뒤 (아래). 실패하면 이 단계만 건너뜀 (전부터 되던 쪽이 실패하면 안 됨)
+        static Rect RectOf(DetectedBlock b) => new(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1);
+        var lateList = new List<(DetectedBlock Box, string Text, int Kind, Mat Mask, string Color, GlyphStats Glyph, double Paper)>();
+        if (lateOn && !eraseOnly)
+        {
+            try
+            {
+                var (missed, mask2) = await FindMissedAsync(img, [.. pageRects, .. detected], ct);
+                late.Mask2 = mask2;
+                // 획이 남의 블록 상자에 걸친 블록은 뺌 (그 자리는 안 건드려서 글이 반쯤 남음)
+                var seen = lateVoice.Select(v => (v.Box, v.Text, Kind: LateBlocks.Voice, Mask: textMask)).Concat(missed.Select(m => (m.Box, m.Text, Kind: LateBlocks.Found, Mask: mask2!)))
+                    .Where(c => LateBlocks.Erasable(c.Mask, RectOf(c.Box), [.. detBlocks.Where(d => !ReferenceEquals(d, c.Box)).Select(RectOf)])).ToList();
+                int cut = lateVoice.Count + missed.Count - seen.Count, thin = 0;
+                var covers = new List<string>();   // 후보마다 덮인 몫·상자 안의 몫 (시간 기록에 적음)
+                if (seen.Count > 0)
+                {
+                    // 지울 획이 글의 먹을 다 덮는 블록만 받음 (덜 덮이면 지워도 글자 조각이 남음). 지울 획은 지울 때와 같은 방식으로 고름
+                    var mine = seen.Select(c => RectOf(c.Box)).ToList();
+                    using var plan = await Task.Run(() => LateBlocks.LateStrokes(img, [.. seen.Select(c => (RectOf(c.Box), c.Mask))], [.. pageRects.Where(r => !mine.Contains(r))], textMask, eraseMask), ct);
+                    foreach (var (b, text, kind, mask) in seen)
+                    {
+                        var (cover, inBox, paper) = LateBlocks.InkCovered(img, plan, mask, RectOf(b));
+                        covers.Add($"{cover:0.00}·{inBox:0.00}");
+                        if (!LateBlocks.Clean(cover, inBox, kind)) { thin++; continue; }
+                        // 글자 색·크기는 지우기 전 그림에서 잼
+                        lateList.Add((b, text, kind, mask, SampleTextColor(img, mask, RectOf(b)), SourceGlyph.Measure(img, mask, RectOf(b), text), paper));
+                    }
+                }
+                Lap($"늦은 블록 찾기({lateList.Count}, 걸쳐서 뺌 {cut}, 덜 덮여 뺌 {thin}, 덮임 {string.Join('/', covers)})");   // loc:none
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                lateList.Clear();
+                status?.Report(Loc.T("더 찾는 단계에 실패해 건너뛴다냥: ") + ex.Message);
+            }
+        }
+        else if (eraseOnly && (lateAgain.Count > 0 || lateSeek.Count > 0))
+        {
+            // 글만 다시 지우기: 처음에 늦게 지운 블록을 같은 차례로 다시 지움 (다시 감지해 찾던 것은 다시 감지한 마스크에서)
+            // 실패해도 이 쪽은 계속함 (기존 블록은 이미 지웠음). 못 지운 늦은 블록은 원문을 못 찾은 블록으로 셈 (러너가 장의 경고로 남김)
+            int missing = 0;
+            try
+            {
+                var jobs = lateAgain.Select(r => (Rect: r, Mask: textMask)).ToList();
+                if (lateSeek.Count > 0)
+                {
+                    var again = await Task.Run(() => _detector.Detect(img), ct);
+                    late.Mask2 = again.TextMask;
+                    var bounds = new Rect(0, 0, img.Width, img.Height);
+                    foreach (var l in lateSeek)
+                    {
+                        var r = new Rect(l.X1, l.Y1, l.X2 - l.X1, l.Y2 - l.Y1) & bounds;
+                        bool there = false;
+                        if (!l.ManualRect && r.Width > 0 && r.Height > 0)
+                        {
+                            using var roi = new Mat(again.TextMask, r);
+                            there = Cv2.CountNonZero(roi) > 0;
+                        }
+                        if (there) jobs.Add((r, again.TextMask));
+                        else if (!l.Hidden) missing++;   // 그림에서 못 찾음 (자리를 옮겼거나 감지가 흔들림)
+                    }
+                }
+                // 획이 남의 블록 상자에 걸쳐 다 못 지우는 블록도 셈 (첫 감지가 처음과 다르게 잡은 경우)
+                var mine = jobs.Select(j => j.Rect).ToList();
+                var others = pageRects.Where(r => !mine.Contains(r)).ToList();
+                missing += jobs.Count(j => !LateBlocks.Erasable(j.Mask, j.Rect, others));
+                if (jobs.Count > 0) await EraseLateAsync(img, jobs, pageRects, textMask, late.Mask2, eraseMask, null, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                missing = lateAgain.Count + lateSeek.Count(l => !l.Hidden);
+                status?.Report(Loc.T("더 찾는 단계에 실패해 건너뛴다냥: ") + ex.Message);
+            }
+            unmatched += missing;
+        }
+
         // 다음 쪽의 읽기 단계를 미리 띄움. 이 쪽의 지우기·LaMa가 끝난 뒤라야 함 (무늬 메우기가 코어를 다 써서 지우기와 안 겹치게)
         // 번역 응답 대기·저장·식자와 겹쳐 돎. 실패는 그 쪽 차례에 그 쪽의 실패로 나옴
         if (nextImagePath != null)
@@ -518,11 +623,25 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         // 번역기가 효과음으로 표시한 줄 중 풍선 밖의 큰 소리 글씨는 원문 그대로 둠 (지운 자리를 원본으로 되돌리고 식자 안 함)
         // 풍선 판정은 표시된 줄만, 지우기 전 원본으로 (지운 그림으로 재면 빈 자리가 풍선처럼 보임)
         var keptSfx = new HashSet<int>();
+        var voiced = new HashSet<int>();   // 효과음으로 표시됐지만 목소리 꼴이라 번역할 블록 (LateBlocks.Marked)
         if (original != null)
         {
             Mat before = original;
             foreach (var (i, rect, _, sfx) in lettered)
-                if (!sfx && sfxTags[i] && KeepsMarkedSfx(blocks[i].Text, rect, img.Width, img.Height, promoted.Contains(i)) && !await Task.Run(() => BubbleSolver.IsInBubble(before, textMask, rect), ct)) keptSfx.Add(i);
+                if (!sfx && sfxTags[i] && KeepsMarkedSfx(blocks[i].Text, rect, img.Width, img.Height, promoted.Contains(i)) && !await Task.Run(() => BubbleSolver.IsInBubble(before, textMask, rect), ct))
+                {
+                    // 목소리 꼴이면 되돌리지 않고 번역함 (번역기의 표시는 돌릴 때마다 달라짐). 번역이 비었거나 확인 표시가 붙었으면 전처럼 되돌림
+                    bool voice = lateOn && !blocks[i].Box.HandLettered && LateBlocks.IsVoice(blocks[i].Text, rect, img.Width, img.Height)
+                        && LateBlocks.Usable(i < translations.Count ? translations[i] : "", marks[i]);
+                    if (voice)
+                    {
+                        // 지운 자리가 상했으면 (풍선이 무늬로 메워짐·테두리가 같이 지워짐) 전처럼 되돌림. 재다 실패해도 되돌림 (전과 같게)
+                        var others = pageRects.Where(r => r != rect).ToList();
+                        try { voice = await Task.Run(() => LateBlocks.ErasedWell(before, img, textMask, rect, others), ct); }
+                        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { voice = false; }
+                    }
+                    if (voice) voiced.Add(i); else keptSfx.Add(i);
+                }
         }
         if (keptSfx.Count > 0)
         {
@@ -533,7 +652,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         foreach (var (i, rect, color, sfx) in eraseOnly ? [] : lettered)   // 글만 다시 지울 때는 블록을 안 지음 (식자 정보는 넘긴 쪽에 있음)
         {
             // 원문 그대로 둔 효과음은 식자 안 함
-            if (keptSfx.Contains(i)) continue;
+            if (keptSfx.Contains(i) || voiced.Contains(i)) continue;   // 목소리 꼴 블록은 아래에서 목록 끝에 붙임
             var (b, text) = blocks[i];
             var tr = i < translations.Count ? translations[i] : "";
             string mark = marks[i] ?? "";
@@ -547,21 +666,121 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 color, Sfx: sfx, Machine: tr, Review: mark,
                 SrcEm: Math.Round(glyphs[i].Em, 1), SrcStroke: Math.Round(glyphs[i].Stroke, 3), SrcThick: Math.Round(glyphs[i].Thick, 3), SrcContrast: Math.Round(glyphs[i].Contrast, 2)));
         }
+        // ── 늦은 블록을 번역하고 지워 식자 정보로 만듦: 본 요청이 효과음으로 표시한 목소리 꼴 블록 + 따로 번역하는 블록 ──
+        // 여기의 그림이 전과 같은 글 지운 그림 (본 번역을 받아 효과음까지 되돌린 뒤), 표시됐지만 목소리 꼴인 블록만 안 되돌린 채
+        var lateInfos = new List<TextBlockInfo>();
+        if (lateOn && !eraseOnly && (voiced.Count > 0 || lateList.Count > 0))
+        {
+            var voicedRects = lettered.Where(l => voiced.Contains(l.Index)).Select(l => l.Rect).ToList();
+            var letteredRects = lettered.Where(l => !keptSfx.Contains(l.Index) && !voiced.Contains(l.Index)).Select(l => l.Rect).ToList();
+            Mat? today = null;
+            try
+            {
+                string? why = null;
+                // 이 단계가 어디서 실패해도 이 쪽은 전과 같게 둠 (늦은 블록 때문에 쪽이 실패하면 안 됨)
+                try
+                {
+                    // 전과 같은 글 지운 그림 (표시된 목소리 블록은 전처럼 원문으로 되돌린 것): 견줌의 기준이고 늦은 블록을 버릴 때 돌아갈 그림
+                    today = img.Clone();
+                    if (voicedRects.Count > 0) RestoreDrawn(today, original!, voicedRects, letteredRects, null);
+                    TextBlockInfo LateInfo(DetectedBlock b, string text, string tr, string color, GlyphStats glyph, int kind)
+                    {
+                        var rect = RectOf(b);
+                        tr = TameRunaway(PolishTranslation(tr, settings.TranslateTarget), text);
+                        return new TextBlockInfo(b.X1, b.Y1, b.X2, b.Y2, text, tr, EstimateFontSize(rect, tr.Length), Vertical: rect.Height > rect.Width * 1.3, color, Machine: tr,
+                            SrcEm: Math.Round(glyph.Em, 1), SrcStroke: Math.Round(glyph.Stroke, 3), SrcThick: Math.Round(glyph.Thick, 3), SrcContrast: Math.Round(glyph.Contrast, 2), Late: kind);
+                    }
+                    foreach (var (i, _, color, _) in lettered)
+                        if (voiced.Contains(i)) lateInfos.Add(LateInfo(blocks[i].Box, blocks[i].Text, translations[i], color, glyphs[i], LateBlocks.Marked));
+                    // 따로 번역: 본 번역을 다 받은 뒤에 보냄 (번역 요청이 겹치지 않게). 기다림은 LateBlocks.WaitSeconds까지
+                    IReadOnlyList<string> lateTr = [];
+                    var lateMarks = new string[lateList.Count];
+                    var lateSfx = new bool[lateList.Count];
+                    if (lateList.Count > 0)
+                    {
+                        using var lateCts = CancellationTokenSource.CreateLinkedTokenSource(requestCts.Token);
+                        lateCts.CancelAfter(TimeSpan.FromSeconds(LateBlocks.WaitSeconds));
+                        try
+                        {
+                            var extra = TranslatorOverride ?? TranslatorFactory.Create(settings);
+                            var boxes = lateList.Select(l => RectOf(l.Box)).ToList();
+                            var opts = DialogueOptions(settings, Glossary.Parse(settings.TranslateGlossary), ContextBefore(_spoken, at, ContextLines), boxes, new Size(img.Width, img.Height), null);
+                            lateTr = await WaitShowingSeconds(TranslateLateAsync(extra, [.. lateList.Select(l => l.Text)], boxes, opts, settings.TranslateSource, settings.TranslateTarget,
+                                lateCts.Token, lateMarks, lateSfx), DateTime.UtcNow);
+                            Lap($"늦은 블록 번역({lateList.Count})");   // loc:none
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                        {
+                            // 늦은 블록의 번역 실패·시간 초과는 이 쪽의 실패가 아님 (그 블록들은 전처럼 그대로 둠)
+                            status?.Report(Loc.T("더 찾은 글의 번역에 실패해 그대로 둔다냥: ") + (ex is OperationCanceledException ? Loc.T("시간 초과") : ex.Message));
+                        }
+                    }
+                    // 못 쓸 답(빈 답·확인 표시가 붙은 답·효과음으로 표시된 문장)의 블록은 안 넣음 (지우지도 않음)
+                    var jobs = new List<(Rect Rect, Mat Mask)>();
+                    var jobInfos = new List<TextBlockInfo>();
+                    var papers = new List<double>();
+                    for (int k = 0; k < lateList.Count; k++)
+                    {
+                        var l = lateList[k];
+                        string tr = k < lateTr.Count ? lateTr[k] : "";
+                        if (!LateBlocks.Takes(l.Text, RectOf(l.Box), img.Width, img.Height, tr, lateMarks[k], lateSfx[k])) continue;
+                        jobs.Add((RectOf(l.Box), l.Mask));
+                        jobInfos.Add(LateInfo(l.Box, l.Text, tr, l.Color, l.Glyph, l.Kind));
+                        papers.Add(l.Paper);
+                    }
+                    if (jobs.Count > 0)
+                    {
+                        // 지워 보니 바탕이 상한 블록(풍선이 무늬로 메워짐)은 안 지우고 안 넣음
+                        var erased = await EraseLateAsync(img, jobs, pageRects, textMask, late.Mask2, eraseMask, papers, ct);
+                        for (int j = 0; j < jobs.Count; j++)
+                            if (erased[j]) lateInfos.Add(jobInfos[j]);
+                        Lap($"늦은 블록 지우기({erased.Count(e => e)}/{jobs.Count})");   // loc:none
+                    }
+                    if (lateInfos.Count > 0)
+                    {
+                        var before = today!;
+                        var existing = result;
+                        var added = lateInfos;
+                        why = await Task.Run(() => LateBlocks.WhyDropped(before, img, existing, added, settings), ct);
+                        if (why != null) status?.Report(Loc.F($"더 찾은 글 {lateInfos.Count}개는 옆 풍선의 식자가 달라져 그대로 둔다냥"));
+                    }
+                    else why = "받은 블록 없음";   // loc:none
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    why = ex.GetType().Name;
+                    status?.Report(Loc.T("더 찾는 단계에 실패해 건너뛴다냥: ") + ex.Message);
+                }
+                if (why != null)
+                {
+                    // 늦은 블록을 다 버리고 전과 같은 그림으로 (표시된 목소리 블록도 전처럼 원문으로). 떠 두지도 못했으면 제자리에서 되돌림 (늦은 지우기 전임)
+                    if (today != null) today.CopyTo(img);
+                    else if (voicedRects.Count > 0) RestoreDrawn(img, original!, voicedRects, letteredRects, null);
+                    lateInfos = [];
+                }
+                else status?.Report(Loc.F($"풍선 밖 목소리·놓친 글 {lateInfos.Count}개도 번역한다냥"));
+                Lap($"늦은 블록 견주기({lateInfos.Count}{(why == null ? "" : ", " + why)})");   // loc:none
+            }
+            finally { today?.Dispose(); }
+        }
         // 사용자가 전에 고친 글은 새 번역으로 덮지 않음 (previous는 러너가 설정 TranslateKeepEdited일 때만 넘김)
-        // 앞 쪽 문맥에 넣기 전에 옮김 (다음 쪽 번역도 고친 글을 따르게)
+        // 앞 쪽 문맥에 넣기 전에 옮김 (다음 쪽 번역도 고친 글을 따르게). 늦은 블록은 따로 맞춤 (LateBlocks.CarryEdits)
         if (previous is { Count: > 0 })
         {
-            var carried = TextBlockInfo.CarryEdits(result, previous, out int kept);
+            var (carried, carriedLate) = LateBlocks.CarryEdits(result, lateInfos, previous, out int kept);
             if (kept > 0)
             {
                 result = carried;
+                lateInfos = carriedLate;
                 status?.Report(Loc.F($"고친 번역 {kept}줄은 그대로 둔다냥"));
             }
         }
         // 앞 쪽 문맥 (TranslateCarryContext): 이 쪽 대사를 제 차례에 적어 두고 뒤 쪽 LLM 번역에 참고로 넘김 (ContextBefore, 효과음 제외)
         // 못 옮겨 원문으로 둔 줄도 안 넣음 (LLM이 원문을 두라고 배우지 않게). 글만 다시 지울 때는 번역한 것이 없음
         if (settings.TranslateCarryContext && !eraseOnly)
-            _spoken[at] = [.. result.Where(r => !r.Sfx && r.Translation != r.SourceText).Select(r => (r.SourceText, r.Translation))];
+            _spoken[at] = SpokenLines(result);
+        // 늦은 블록은 앞 쪽 문맥을 적은 뒤에 목록 끝에 붙임 (뒤 쪽의 번역 요청과 기존 블록의 차례가 전과 같게)
+        result.AddRange(lateInfos);
 
 
         Directory.CreateDirectory(workDir);
@@ -578,6 +797,167 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         if (Environment.GetEnvironmentVariable("NEKO_TIMING") is { Length: > 0 } timing)
             try { File.AppendAllText(timing, Path.GetFileName(imagePath) + ": " + string.Join(", ", laps) + Environment.NewLine); } catch { }
         return new PageTranslation(outPath, result, regenPath, regenPath != null ? regenBlocks : 0, img.Cols, img.Rows, unmatched);
+    }
+
+    /// <summary>늦은 단계가 쥐는 그림 (쪽 처리가 끝나면 해제)</summary>
+    private sealed class LateWork : IDisposable
+    {
+        /// <summary>글 지운 그림에서 다시 감지한 글자 마스크, 찾은 것이 없으면 null</summary>
+        public Mat? Mask2;
+        /// <summary>쥔 그림을 해제</summary>
+        public void Dispose() => Mask2?.Dispose();
+    }
+
+    /// <summary>늦은 블록을 번역함: 본 요청과 같은 검증·다시 묻기, 다른 번역기로 메우지는 않음</summary>
+    /// <remarks>메운 답은 어차피 안 씀 (<see cref="LateBlocks.Usable"/>). 메우는 요청(Google)이 늘면 본 요청의 메우기가 막힐 수 있음</remarks>
+    /// <param name="texts">읽은 글들</param>
+    /// <param name="boxes">블록 상자들 (texts와 같은 차례)</param>
+    /// <param name="marks">줄별 확인 표시를 채울 배열</param>
+    /// <param name="sfxTags">줄별 효과음 표시를 채울 배열</param>
+    /// <returns>texts와 같은 차례의 번역문</returns>
+    internal static async Task<IReadOnlyList<string>> TranslateLateAsync(ITranslator translator, IReadOnlyList<string> texts, IReadOnlyList<Rect> boxes, TranslateOptions opts,
+        string sourceLang, string targetLang, CancellationToken ct, string[] marks, bool[] sfxTags) =>
+        await TranslateInReadingOrderAsync(translator, texts, boxes, opts, sourceLang, targetLang, ct, NoFill.Instance, marks, sfxTags);
+
+    /// <summary>아무것도 안 옮기는 번역기 (메우는 자리에 넣어 메우기를 끔)</summary>
+    private sealed class NoFill : ITranslator
+    {
+        /// <summary>하나뿐인 인스턴스</summary>
+        public static readonly NoFill Instance = new();
+
+        /// <summary>줄마다 빈 답을 돌려줌</summary>
+        public Task<IReadOnlyList<string>> TranslateAsync(IReadOnlyList<string> texts, string sourceLang, string targetLang, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<string>>([.. texts.Select(_ => "")]);
+    }
+
+    /// <summary>뒤 쪽 번역에 문맥으로 넘길 이 쪽의 대사 (원문, 번역)</summary>
+    /// <remarks>효과음과 못 옮겨 원문으로 둔 줄은 뺌 (LLM이 원문을 두라고 배우지 않게). 늦게 넣은 블록도 뺌 (뒤 쪽의 번역 요청이 전과 같게)</remarks>
+    /// <param name="blocks">이 쪽의 식자 블록</param>
+    /// <returns>문맥으로 넘길 줄들</returns>
+    internal static List<(string Source, string Translation)> SpokenLines(IReadOnlyList<TextBlockInfo> blocks) =>
+        [.. blocks.Where(r => !r.Sfx && r.Late == 0 && r.Translation != r.SourceText).Select(r => (r.SourceText, r.Translation))];
+
+    /// <summary>글만 다시 지울 때 첫 감지 블록이 어느 식자 블록의 원문인지 찾음 (<see cref="LetteredAs"/>). 다시 감지해 찾았던 블록(<see cref="LateBlocks.Found"/>)은 여기서 안 맞춤</summary>
+    /// <remarks>그런 블록 안에 든 첫 감지의 작은 조각(하트 하나)이 그 블록으로 잡히면 조각만 지워지고 글 기둥이 남음. 그 블록은 본 단계 뒤에 다시 감지해 찾음</remarks>
+    /// <param name="detected">감지한 블록의 상자</param>
+    /// <param name="text">그 블록에서 읽은 글</param>
+    /// <param name="lettered">식자 정보의 블록들</param>
+    /// <returns>맞는 블록의 번호 (lettered 안), 없으면 -1</returns>
+    internal static int LetteredAsFirstLook(Rect detected, string text, IReadOnlyList<TextBlockInfo> lettered)
+    {
+        var first = new List<int>();
+        for (int k = 0; k < lettered.Count; k++)
+            if (lettered[k].Late != LateBlocks.Found) first.Add(k);
+        if (first.Count == lettered.Count) return LetteredAs(detected, text, lettered);   // 그런 블록이 없음 (전과 같음)
+        int hit = LetteredAs(detected, text, [.. first.Select(k => lettered[k])]);
+        return hit < 0 ? -1 : first[hit];
+    }
+
+    /// <summary>글 지운 그림에서 글을 다시 감지해 첫 감지가 놓친 글을 찾음 (<see cref="LateBlocks.Found"/>)</summary>
+    /// <remarks>첫 감지의 블록·상자와 겹치는 것은 버림 (그대로 둔 효과음, 지운 글의 옅은 자국). 읽은 글이 목소리 꼴이거나 문장일 때만 받음 (<see cref="LateBlocks.Accepts"/>)</remarks>
+    /// <param name="erased">본 단계가 글을 지운 그림</param>
+    /// <param name="known">첫 감지의 블록·상자 자리들</param>
+    /// <returns>찾은 블록과 글, 다시 감지한 글자 마스크 (찾은 것이 없으면 null, 있으면 호출자가 해제)</returns>
+    private async Task<(List<(DetectedBlock Box, string Text)> Found, Mat? Mask)> FindMissedAsync(Mat erased, IReadOnlyList<Rect> known, CancellationToken ct)
+    {
+        var det = await Task.Run(() => _detector.Detect(erased), ct);
+        var mask = det.TextMask;
+        try
+        {
+            var found = new List<(DetectedBlock Box, string Text)>();
+            var readable = new List<DetectedBlock>();
+            var crops = new List<Mat>();
+            try
+            {
+                foreach (var b in det.Blocks)
+                {
+                    var rect = new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1);
+                    if (LateBlocks.Known(rect, known)) continue;   // 이미 아는 자리
+                    var crop = new Mat(erased, BubbleSolver.Enlarge(rect, 1.1, erased.Width, erased.Height));
+                    if (IsFlatCrop(crop)) { crop.Dispose(); continue; }
+                    readable.Add(b);
+                    crops.Add(crop);
+                }
+                ct.ThrowIfCancellationRequested();
+                if (crops.Count > 0)
+                {
+                    var texts = await Task.Run(() => _ocr.RecognizeBatch(crops), ct);
+                    for (int i = 0; i < texts.Length; i++)
+                    {
+                        var b = readable[i];
+                        if (string.IsNullOrWhiteSpace(texts[i]) || !LooksLikeSource(texts[i], settings.TranslateSource)) continue;
+                        if (LateBlocks.Accepts(texts[i], new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1), erased.Width, erased.Height)) found.Add((b, texts[i]));
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var crop in crops) crop.Dispose();
+            }
+            if (found.Count > 0) return (found, mask);
+            mask.Dispose();
+            return (found, null);
+        }
+        catch { mask.Dispose(); throw; }
+    }
+
+    /// <summary>늦은 블록들을 지움: 본 단계와 같은 방식(지울 획 고르기 → 단색 → 무늬 → LaMa)으로 사본에서 지우고 제 자리만 그림에 옮김</summary>
+    /// <remarks>제 자리 = 블록마다 건드려도 되는 자리(<see cref="LateBlocks.Reach"/>)에서 남의 첫 감지 블록 상자를 뺀 것 (기존 블록의 픽셀은 안 바뀜).
+    /// 끝에 한 번에 옮겨서 도중에 실패하면 그림은 그대로. papers를 주면 지운 자리의 바탕이 상한 블록(<see cref="LateBlocks.Spoiled"/>)을 빼고 처음부터 다시 지움
+    /// (상한 블록의 지운 자리가 옆 블록의 자리에 섞이지 않게)</remarks>
+    /// <param name="img">본 단계가 글을 지운 그림 (직접 고침)</param>
+    /// <param name="jobs">늦은 블록의 자리와 그 획이 든 글자 마스크 (첫 감지의 것 또는 다시 감지한 것)</param>
+    /// <param name="pageRects">첫 감지 블록 전부의 자리</param>
+    /// <param name="textMask">첫 감지의 글자 마스크</param>
+    /// <param name="mask2">다시 감지한 글자 마스크 (없으면 null)</param>
+    /// <param name="erasedBefore">본 단계가 지운 자리 (획 + 흰 테)</param>
+    /// <param name="papers">블록마다 바탕의 밝기 (jobs와 같은 차례). null이면 바탕을 안 봄 (글만 다시 지우기: 처음에 받은 블록)</param>
+    /// <returns>블록마다 지워서 옮겼는지 (jobs와 같은 차례)</returns>
+    private async Task<bool[]> EraseLateAsync(Mat img, IReadOnlyList<(Rect Rect, Mat Mask)> jobs, IReadOnlyList<Rect> pageRects, Mat textMask, Mat? mask2, Mat erasedBefore,
+        IReadOnlyList<double>? papers, CancellationToken ct)
+    {
+        var keep = Enumerable.Repeat(true, jobs.Count).ToArray();
+        for (int round = 0; round < 2; round++)
+        {
+            var now = jobs.Where((_, j) => keep[j]).ToList();
+            if (now.Count == 0) break;
+            var rects = now.Select(j => j.Rect).ToList();
+            // 남의 첫 감지 블록 (지울 늦은 블록의 상자는 뺌)
+            var others = pageRects.Where(r => !rects.Contains(r)).ToList();
+            using var work = img.Clone();
+            using var strokes = await Task.Run(() => LateBlocks.LateStrokes(work, now, others, textMask, erasedBefore), ct);
+            using var eraseMask = strokes.Clone();
+            using var lamaMask = new Mat(img.Rows, img.Cols, MatType.CV_8UC1, Scalar.Black);
+            using var textureMask = settings.EraseTextureFill ? new Mat(img.Rows, img.Cols, MatType.CV_8UC1, Scalar.Black) : null;
+            using var textureJobs = new OwnedMasks();
+            var all = pageRects.Concat(rects).ToList();
+            bool needLama = false;
+            foreach (var rect in rects)
+            {
+                var erased = await Task.Run(() => EraseBlock(work, strokes, eraseMask, rect, lamaMask, textureMask, null, all, textureJobs), ct);
+                if (erased.Kind == EraseKind.Lama) needLama = true;
+            }
+            if (textureJobs.Count > 0)
+            {
+                using var avoid = new Mat();
+                Cv2.BitwiseOr(textMask, eraseMask, avoid);
+                if (mask2 != null) Cv2.BitwiseOr(avoid, mask2, avoid);
+                var fill = await Task.Run(() => FillTextures(work, textureJobs, avoid, lamaMask, ct), ct);
+                if (fill.HandedOver) needLama = true;
+            }
+            if (needLama) await Task.Run(() => _lama.Inpaint(work, lamaMask), ct);
+            if (papers != null && round == 0)
+            {
+                // 바탕이 상한 블록이 있으면 그 블록을 빼고 처음부터 다시 지움
+                bool spoiled = false;
+                for (int j = 0; j < jobs.Count; j++)
+                    if (LateBlocks.Spoiled(img, work, LateBlocks.Reach(jobs[j].Rect, img.Width, img.Height), others, papers[j], jobs[j].Rect)) { keep[j] = false; spoiled = true; }
+                if (spoiled) continue;
+            }
+            LateBlocks.PasteInside(img, work, [.. rects.Select(r => LateBlocks.Reach(r, img.Width, img.Height))], others);
+            return keep;
+        }
+        return new bool[jobs.Count];   // 옮긴 것이 없음 (다 상했음)
     }
 
     /// <summary>쪽별 대사 (원문 → 번역), 쪽 차례순. 차례가 뒤인 쪽의 LLM 번역에 문맥으로 넘김 (TranslateCarryContext)</summary>
@@ -1260,7 +1640,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <summary>이어져도 되풀이로 안 세는 글자 ("..."·"……" 등)</summary>
     private static readonly char[] RunBreakers = ['.', '…', '・', '、', '。', '!', '?', '！', '？', ' ', '　'];
     /// <summary>효과음의 알맹이를 가릴 때 빼는 채움 글자 (장음·기호·작은 가나·탁점)</summary>
-    private const string SfxFiller = "ー〜～~♡♥…・.,、。!?！？ 　\n\tっッぁぃぅぇぉゃゅょゎァィゥェォャュョヮ゛゜゙゚";
+    internal const string SfxFiller = "ー〜～~♡♥…・.,、。!?！？ 　\n\tっッぁぃぅぇぉゃゅょゎァィゥェォャュョヮ゛゜゙゚";
 
     /// <summary>번역문 뒷손질: 일본어가 아닌 목표 언어에 남은 장음 기호 ー·〜는 ~로, 전각 ！？는 반각으로 바꿈</summary>
     /// <remarks>LLM이 "또ー!?"처럼 그대로 두는 것을 막고, 세로쓰기 기호가 가로 식자에서 긴 막대로 그려지는 것도 막음.

@@ -52,6 +52,17 @@ public class ChapterReviewTests
     }
 
     [Fact]
+    public void LinesOf_SkipsLateBlocks()
+    {
+        // 늦게 넣은 블록(풍선 밖 목소리·다시 찾은 글)은 검수에 안 보냄: 끼면 기존 줄의 차례와 요청이 전과 달라짐
+        var page = new List<TextBlockInfo> { B(300, 10, "こんにちは", "안녕"), B(100, 10, "あっ", "앗") with { Late = 2 }, B(100, 300, "さよなら", "잘 가") };
+
+        var lines = ChapterReview.LinesOf([page], rightToLeft: true);
+
+        Assert.Equal([0, 2], lines.Select(l => l.Index));
+    }
+
+    [Fact]
     public void LinesOf_LocksWhatTheUserTouched_AndWhatItCannotTell()
     {
         // 사용자가 고친 글·직접 나눈 줄은 고치지 않는다(기준으로만 보낸다). 번역기의 글을 모르는 옛 결과의 줄도 잠근다 — 고친 글인지 알 수 없다
