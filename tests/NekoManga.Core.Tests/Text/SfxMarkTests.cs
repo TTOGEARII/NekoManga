@@ -31,6 +31,17 @@ public class SfxMarkTests
     }
 
     [Fact]
+    public void Prompt_MarkSfx_ShowsShortSoundWordsAndVoices()
+    {
+        // 놓친 효과음 꼴(짧은 가타카나 소리·한 글자 조각)과 효과음이 아닌 목소리(비명) 예를 보여 줌
+        var p = LlmTranslator.BuildSystemPrompt("Japanese", "Korean", Marked);
+
+        Assert.Contains("ドキ", p);
+        Assert.Contains("ザッ", p);
+        Assert.Contains("キャッ", p);
+    }
+
+    [Fact]
     public void Prompt_WithoutMarkSfx_HasNoMark() =>
         Assert.DoesNotContain("<SFX>", LlmTranslator.BuildSystemPrompt("Japanese", "Korean", new TranslateOptions([], [], false)));
 

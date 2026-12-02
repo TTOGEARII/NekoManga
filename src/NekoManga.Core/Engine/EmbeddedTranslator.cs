@@ -350,8 +350,9 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 // 효과음 꼴 = 글이 그렇게 생겼거나 갈라낸 손글씨 획 (OCR이 뭘로 읽었든)
                 bool looks = settings.TranslateBubbleOnly && (LooksLikeSfx(text) || b.HandLettered);
                 bool inBubble = !looks || await Task.Run(() => BubbleSolver.IsInBubble(img, textMask, rect), ct);   // 그림 분석은 효과음 꼴일 때만
-                // 떼어 둔 큰 손글씨 효과음·쪽만 한 글씨는 맡기지 않음
-                bool asks = !inBubble && asksSfx && !b.HandLettered && SizedToAsk(rect, img.Width, img.Height) && await Task.Run(() => BubbleSolver.OnWhitePaper(img, textMask, rect), ct);
+                // 떼어 둔 큰 손글씨 효과음은 맡기지 않음
+                bool asks = !inBubble && asksSfx && !b.HandLettered
+                    && await Task.Run(() => AsksTranslator(text, rect, img.Width, img.Height, () => BubbleSolver.OnWhitePaper(img, textMask, rect)), ct);
                 var role = Decide(looks, inBubble, settings, asks);
                 if (role == BlockRole.Drop) { outsideBubble++; keptAsIs.Add(rect); continue; }
                 if (asks) promoted.Add(kept.Count);
@@ -676,6 +677,42 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="height">쪽 높이</param>
     /// <returns>블록 짧은 변이 쪽 짧은 변의 <see cref="AskMaxShare"/> 이하면 true</returns>
     internal static bool SizedToAsk(Rect block, int width, int height) => Math.Min(block.Width, block.Height) <= AskMaxShare * Math.Min(width, height);
+
+    /// <summary>AsksTranslator: 숨소리로 맡길 블록 짧은 변의 상한 (쪽 짧은 변 대비)</summary>
+    internal const double BreathMaxShare = 0.05;
+
+    /// <summary>글이 히라가나 한 소리뿐인지 (채움 글자를 빼면 같은 히라가나만 — "は"·"ふー…"·"はぁっ♡")</summary>
+    /// <remarks>숨소리·한숨은 히라가나 한 소리로 쓰고, 가타카나 한 소리("ド"·"バ")는 흔히 효과음 조각</remarks>
+    /// <param name="text">읽은 글</param>
+    /// <returns>히라가나 한 소리면 true</returns>
+    internal static bool BreathLike(string text)
+    {
+        char? sound = null;
+        foreach (var ch in text)
+        {
+            if (SfxFiller.Contains(ch)) continue;
+            if (ch is < 'ぁ' or > 'ゖ') return false;   // 히라가나가 아님
+            if (sound != null && ch != sound) return false;   // 두 소리
+            sound = ch;
+        }
+        return sound != null;
+    }
+
+    /// <summary>풍선 밖 효과음 꼴 글을 번역기에 맡길지 (효과음이면 번역기가 표시하고 아니면 번역)</summary>
+    /// <remarks>흰 바탕 위 글(가시 풍선 속 신음)과 작은 숨소리(톤 위 "ふー…")만. 쪽만 한 글씨는 안 맡김</remarks>
+    /// <param name="text">읽은 글</param>
+    /// <param name="block">블록 상자</param>
+    /// <param name="width">쪽 너비</param>
+    /// <param name="height">쪽 높이</param>
+    /// <param name="onWhitePaper">글이 흰 바탕 위인지 (그림 분석이라 필요할 때만 부름)</param>
+    /// <returns>맡기면 true</returns>
+    internal static bool AsksTranslator(string text, Rect block, int width, int height, Func<bool> onWhitePaper)
+    {
+        if (!SizedToAsk(block, width, height)) return false;   // 쪽만 한 글씨
+        // 작은 숨소리는 톤·그림 위여도 맡김
+        if (BreathLike(text) && Math.Min(block.Width, block.Height) <= BreathMaxShare * Math.Min(width, height)) return true;
+        return onWhitePaper();
+    }
 
     /// <summary>대사와 효과음을 따로 번역함. 대사는 용어집 + 앞 쪽 문맥, 효과음은 용어집 → 내장 사전(SfxDictionary) → 번역기(효과음 지시문) 순</summary>
     /// <param name="recent">앞 쪽 대사 (문맥)</param>

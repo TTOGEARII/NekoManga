@@ -123,6 +123,28 @@ public class EmbeddedTranslatorTests
     public void SizedToAsk_OnlyBubbleSizedTextGoesToTheTranslator(int x, int y, int w, int h, bool expected) =>
         Assert.Equal(expected, EmbeddedTranslator.SizedToAsk(new Rect(x, y, w, h), 1970, 2880));
 
+    // 톤 위 숨소리(049·088쪽 "ふー…"·"はー…"): 장음 기둥을 한 블록으로 합치자 글자 읽기가 한 글자만 읽어 효과음 꼴 + 풍선 밖이 됨 — 히라가나 한 소리는 숨소리
+    [Theory]
+    [InlineData("は", true)]
+    [InlineData("ふー…", true)]
+    [InlineData("はぁっ♡", true)]
+    [InlineData("す〜♡", true)]
+    [InlineData("ド", false)]       // 가타카나 한 소리는 효과음 조각
+    [InlineData("ドキ", false)]
+    [InlineData("あん", false)]     // 두 소리 (흰 바탕 규칙이 맡음)
+    [InlineData("…", false)]
+    public void BreathLike_OneHiraganaSoundOnly(string text, bool expected) =>
+        Assert.Equal(expected, EmbeddedTranslator.BreathLike(text));
+
+    [Theory]
+    [InlineData("ふー…", 60, false, true)]     // 톤 위 작은 숨소리
+    [InlineData("ふー…", 300, false, false)]   // 큰 글씨는 숨소리 규칙 밖 (효과음 조각일 수 있음)
+    [InlineData("ドキ", 60, false, false)]
+    [InlineData("ドキ", 60, true, true)]       // 흰 바탕 위 글은 전처럼 맡김
+    [InlineData("ドキ", 900, true, false)]     // 쪽만 한 글씨는 안 맡김
+    public void AsksTranslator_SmallBreathOrTextOnWhitePaper(string text, int side, bool onPaper, bool expected) =>
+        Assert.Equal(expected, EmbeddedTranslator.AsksTranslator(text, new Rect(100, 100, side, side * 3), 1970, 2880, () => onPaper));
+
     [Fact]
     public void TameRunaway_DoesNotSplitSurrogatePair()
     {

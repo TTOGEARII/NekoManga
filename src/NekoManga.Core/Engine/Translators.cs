@@ -350,8 +350,10 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
     private static readonly Regex SfxMark = new(@"^\s*[<＜\[［(（【]\s*SFX\s*[>＞\]］)）】]\s*", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>소리 글씨 줄에 표시를 붙이라는 지시 (목소리는 안 붙임 — 신음·비명은 대사처럼 번역)</summary>
-    private const string SfxMarkRule = "- A line may be a sound effect: an onomatopoeia or mimetic word for a sound, an impact or a motion, drawn on the artwork rather than said by anyone (such as ドン, バタン, ドキドキ, ゴゴゴ). " +
-        "Start such a line with <SFX> and then give its translation as usual: [n] <SFX> translation. Speech, thoughts, narration and every voice — moans, gasps, screams, laughter, panting — are never <SFX>.\n";
+    private const string SfxMarkRule = "- A line may be a sound effect: an onomatopoeia or mimetic word for a sound, an impact or a motion, drawn on the artwork rather than said by anyone. " +
+        "It is usually a short katakana word such as ドン, バタン, ドキ, ドキドキ, ザッ, バッ, ギッ, グググ, ゴゴゴ, or even a single fragment of one such as バ or タ. " +
+        "Start such a line with <SFX> and then give its translation as usual: [n] <SFX> translation. Speech, thoughts, narration and every voice — moans, gasps, screams, laughter, panting " +
+        "(such as あっ, はぁ, んっ, キャッ) — are never <SFX>, and neither is any line with a sentence in it.\n";
 
     /// <summary>답 앞의 효과음 표시를 뗌 (뒤에 따라 적은 풍선 자리 꼬리표도)</summary>
     /// <param name="answer">번역기의 답 한 줄</param>
