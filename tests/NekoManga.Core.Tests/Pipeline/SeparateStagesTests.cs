@@ -620,6 +620,116 @@ public class SeparateStagesTests
     }
 
     [Fact]
+    public async Task ReRun_WithKeepEditedOff_StillCarriesTheHandAddedText()
+    {
+        // 고친 번역 지키기를 꺼도 손으로 넣은 글([새 글 넣기])은 다시 돌린 결과에 남음 (번역기 글이 아니라 새 번역이 대신할 것이 없음 — 사용자 결정 "넣은 글도 남김").
+        // 번역기에는 전의 블록을 안 넘김 (고친 번역은 새 번역으로 덮임)
+        using var t = new TempDir();
+        using var probe = new Probe();
+        var src = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        var s = Settings(t, translate: true);
+        s.TranslateKeepEdited = false;
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        using (var first = Runner(s, t)) await Run(first, src);
+        var hand = new TextBlockInfo(34, 24, 56, 36, "", "손글", 12, false, "#000000", ManualRect: true, Added: true);
+        var was = LetterSidecar.Load(outPath)!;
+        (was with { Blocks = [.. was.Blocks, hand] }).Save(outPath);
+
+        using (var second = Runner(s, t, probe)) await Run(second, src);
+
+        Assert.Null(Assert.Single(probe.Translated).Call.Previous);
+        var now = LetterSidecar.Load(outPath)!.Blocks;
+        Assert.Equal(2, now.Count);
+        Assert.Equal("아", now[0].Translation);
+        Assert.False(now[0].Added);
+        Assert.True(now[1].Added);
+        Assert.Equal(("손글", 34, 24, 56, 36), (now[1].Translation, now[1].X1, now[1].Y1, now[1].X2, now[1].Y2));
+    }
+
+    [Fact]
+    public async Task ReRun_WithKeepEditedOn_TheHandAddedTextTheTranslatorCarried_IsNotAddedAgain()
+    {
+        // 고친 번역 지키기를 켠 실행은 번역기가 전의 블록(previous)에서 손글을 옮김 — 러너가 한 번 더 붙이면 같은 글이 둘이 됨
+        using var t = new TempDir();
+        var src = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        var s = Settings(t, translate: true);
+        Assert.True(s.TranslateKeepEdited);
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        using (var first = Runner(s, t)) await Run(first, src);
+        var hand = new TextBlockInfo(34, 24, 56, 36, "", "손글", 12, false, "#000000", ManualRect: true, Added: true);
+        var was = LetterSidecar.Load(outPath)!;
+        (was with { Blocks = [.. was.Blocks, hand] }).Save(outPath);
+
+        using (var second = Runner(s, t))
+        {
+            var translate = second.TranslatePageOverride!;
+            second.TranslatePageOverride = call =>
+            {
+                var tr = translate(call);
+                return tr with { Blocks = TextBlockInfo.CarryAdded(tr.Blocks, call.Previous!, out _) };   // 번역기가 하는 일
+            };
+            await Run(second, src);
+        }
+
+        var now = LetterSidecar.Load(outPath)!.Blocks;
+        Assert.Equal(2, now.Count);
+        Assert.Equal(1, now.Count(b => b.Added));
+    }
+
+    [Fact]
+    public async Task ReRun_WithKeepEditedOff_AndNoHandAddedText_KeepsOnlyTheFreshBlocks()
+    {
+        // 손으로 넣은 글이 없는 쪽은 전과 같음: 고친 번역은 새 번역으로 덮이고 블록이 늘지 않음
+        using var t = new TempDir();
+        var src = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        var s = Settings(t, translate: true);
+        s.TranslateKeepEdited = false;
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        using (var first = Runner(s, t)) await Run(first, src);
+        var was = LetterSidecar.Load(outPath)!;
+        (was with { Blocks = [was.Blocks[0] with { Translation = "고친 글" }] }).Save(outPath);
+
+        using (var second = Runner(s, t)) await Run(second, src);
+
+        Assert.Equal("아", Assert.Single(LetterSidecar.Load(outPath)!.Blocks).Translation);
+    }
+
+    [Fact]
+    public async Task ReRun_WithKeepEditedOff_EarlierLetteringLockedWhileReading_GoesOnWithTheFreshTranslation()
+    {
+        // 고친 번역 지키기를 끈 실행은 전 식자 정보를 손글만 옮기려고 읽음 — 그때 쥐여 있어 못 읽어도 (백신·동기화) 그 장을 멈추지 않음 (전에도 이 설정에서는 안 읽고 새 번역으로 갔음).
+        // 잠금은 검열을 지운 직후에 걸고 번역이 시작되면 놓음 (식자 걸음은 식자 정보를 새로 써야 함)
+        using var t = new TempDir();
+        var src = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        var s = Settings(t, translate: true);
+        s.TranslateKeepEdited = false;
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        using (var first = Runner(s, t, detect: BarMask)) await Run(first, src);
+        var log = new ProgressLog();
+        FileStream? held = null;
+        bool wasHeld = false;
+        try
+        {
+            using var second = Runner(s, t, detect: BarMask);
+            var repair = second.RepairOverride!;
+            second.RepairOverride = (img, mask) =>
+            {
+                repair(img, mask);
+                held = File.Open(LetterSidecar.JsonPathFor(outPath), FileMode.Open, FileAccess.Read, FileShare.None);
+                wasHeld = true;
+            };
+            var translate = second.TranslatePageOverride!;
+            second.TranslatePageOverride = call => { held?.Dispose(); held = null; return translate(call); };
+            await second.RunAsync([src], log, CancellationToken.None);
+        }
+        finally { held?.Dispose(); }
+
+        Assert.True(wasHeld);
+        Assert.Null(log.FinalOf(src).Error);
+        Assert.Equal("아", Assert.Single(LetterSidecar.Load(outPath)!.Blocks).Translation);
+    }
+
+    [Fact]
     public async Task EarlierLetteringThatIsLocked_StillFailsThePage_InsteadOfSavingWithoutTranslation()
     {
         // 번역 걸음이 전의 식자 정보(고친 글)를 읽으려는데 잠겨 있으면(백신·동기화) 그 장은 전처럼 실패다 — 번역 없이 저장하면 고친 글이 든 그 식자 정보를 치우거나 결과물과 어긋나게 둔다.

@@ -93,7 +93,11 @@ public partial class ResultWindow
     }
 
     /// <summary>[↪ 다시 실행] — 식자 탭 편집을 다시 함</summary>
-    private void BtnRedo_Click(object sender, RoutedEventArgs e) { if (!_busy && LetterMode && !_letterPreview) LetterUndo(redo: true); }
+    private void BtnRedo_Click(object sender, RoutedEventArgs e)
+    {
+        if (RetouchMode) { RetouchUndo(redo: true); return; }   // 손질 탭: 손질을 다시 함
+        if (!_busy && LetterMode && !_letterPreview) LetterUndo(redo: true);
+    }
 
     /// <summary>식자 탭 단축키 처리 (텍스트박스 포커스 중에도 받음 — 창의 Preview 단계)</summary>
     /// <remarks>Ctrl+Z 되돌리기 · Ctrl+Y(Ctrl+Shift+Z) 다시 실행 · Esc 글 고치기/새 글 넣기 끝
@@ -174,7 +178,7 @@ public partial class ResultWindow
         if (on)
         {
             var bs = LetterScaleNow(_sidecar, _baseImg);
-            var lines = TextRenderer.DrawnLines(_baseImg, _letterBlocks, bs.X, bs.Y, LetterStyle(), i, LetterCommon());
+            var lines = TextRenderer.DrawnLines(LetterBase!, _letterBlocks, bs.X, bs.Y, LetterStyle(), i, LetterCommon());
             text = lines.Length > 0 ? string.Join("\n", lines) : b.Translation;
         }
         else text = string.Join(" ", b.Translation.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -202,7 +206,7 @@ public partial class ResultWindow
         if (_letterCommon <= 0 && _sidecar != null && _baseImg != null)
         {
             var bs = LetterScaleNow(_sidecar, _baseImg);
-            try { _letterCommon = TextRenderer.CommonSize(_baseImg, _letterBlocks, bs.X, bs.Y, LetterStyle()); }
+            try { _letterCommon = TextRenderer.CommonSize(LetterBase!, _letterBlocks, bs.X, bs.Y, LetterStyle()); }
             catch { }   // 못 구하면 0 → 식자할 때마다 구함
         }
         return _letterCommon;
@@ -217,13 +221,13 @@ public partial class ResultWindow
             var bs = LetterScaleNow(_sidecar, _baseImg);   // 원본 → 결과 좌표 (축별, 최종 식자와 같은 비율)
             try
             {
-                var live = TextRenderer.Render(_baseImg, _letterBlocks, bs.X, bs.Y, LetterStyle(), out var sizes, out var layouts, _editBlock, LetterCommon());
+                var live = TextRenderer.Render(LetterBase!, _letterBlocks, bs.X, bs.Y, LetterStyle(), out var sizes, out var layouts, _editBlock, LetterCommon());
                 _letterLive?.Dispose();
                 (_letterLive, _drawnSizes, _liveLayouts, _letterStale) = (live, sizes, layouts, false);
             }
             catch (Exception ex) { TxtStatus.Text = Loc.T("식자 미리보기 실패: ") + ex.Message; }
         }
-        return _letterLive ?? _baseImg!;
+        return _letterLive ?? LetterBase!;
     }
 
     /// <summary>편집 화면을 지금 다시 그림 (그림 + 선택 상자)</summary>
@@ -625,6 +629,7 @@ public partial class ResultWindow
     private bool ApplyLettering()
     {
         if (_sidecar == null) return false;
+        if (!SaveRetouchSidecar()) return false;   // 식자가 디스크의 손질 레이어를 얹으므로 먼저 씀
         var tmp = Path.Combine(Path.GetTempPath(), $"neko-relett-{Guid.NewGuid():N}.png");
         try
         {
@@ -641,6 +646,7 @@ public partial class ResultWindow
             _editBlock = -1; _letterStale = true;
             bool blocksSaved = SaveLetterSidecar();   // 고친 블록이 다음 다시 렌더링에도 쓰이게
             _letterDirty = false;    // 고친 글은 이제 _img에 들어 있음 (결과물에 쓰는 건 [저장]의 몫)
+            _retouchDirty = false;   // 손질도 (레이어를 얹어 그림)
             RefreshManualMaskBase(); // 저장 마스크 없는 장의 마스크 보기 바탕도 새 결과물로
             Redraw();
             TxtStatus.Text = Loc.F($"최종 렌더링 미리보기 (블록 {_letterBlocks.Count}개)다냥 — [저장] 또는 그림 클릭으로 다시 편집")
@@ -719,7 +725,7 @@ public partial class ResultWindow
                 // 여기서 글을 고치면 그 줄이 블록에 박힘(ManualLines)
                 string editText = b.Translation;
                 if (!b.ManualLines)
-                    try { if (TextRenderer.DrawnLines(_baseImg, _letterBlocks, bs.X, bs.Y, style, i, LetterCommon()) is { Length: > 0 } drawn) editText = string.Join("\n", drawn); }
+                    try { if (TextRenderer.DrawnLines(LetterBase!, _letterBlocks, bs.X, bs.Y, style, i, LetterCommon()) is { Length: > 0 } drawn) editText = string.Join("\n", drawn); }
                     catch { }
                 var tb = new TextBox
                 {

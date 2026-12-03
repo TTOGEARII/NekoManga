@@ -643,6 +643,7 @@ public partial class ResultWindow
         if (_pendingPages.Count == 0) { TxtStatus.Text = Loc.T("마스크를 고친 장이 없다냥"); return; }
         // 지금 장도 돌 장이면 식자 탭에서 고친 글·숨김이 다시 렌더링 뒤에도 남게 (낱장 [지우기]와 같다) — 못 쓰면 옛 글로 돌게 두지 않는다
         if (_sidecar != null && _pendingPages.Contains(_index) && !SaveLetterSidecar()) return;
+        if (_pendingPages.Contains(_index) && !SaveRetouchSidecar()) return;   // 저장 안 한 손질도 같이 (식자 걸음이 디스크의 레이어를 얹음)
         if (!ConfirmDiscard()) return;               // 결과물에 저장 안 한 손 편집만 묻는다(다시 렌더링이 덮는다)
         // 이 창이 아는 고친 장을 같이 넘긴다 — 메인 창은 사이드카를 다시 훑지만, 방금 저장한 json을 백신·동기화가 잠깐 쥐고 있으면 못 읽어 그 장이 말없이 빠진다
         RerenderEditedPages = [.. _pendingPages.Order().Select(i => (SourceOf(_refs[i]), _refs[i].OutPath))];
@@ -685,8 +686,9 @@ public partial class ResultWindow
         if (_maskSc == null || _maskMat == null || _busy || _loading) return;
         if (ChkMSkip.IsChecked != true && Cv2.CountNonZero(_maskMat) == 0) { TxtStatus.Text = Loc.T("마스크가 비어 있다냥 — 지울 곳을 칠하거나 '검열 없음'으로 표시해 줘냥"); return; }
         if (!SaveMaskSidecar()) return;              // 먼저 — [지우기]는 이 마스크를 쓰라는 뜻이라 "고친 마스크를 저장할까냥?"를 묻지 않는다(하네스에서 창이 멈춰 잡힘). 못 썼으면 옛 마스크로 돌리지 않는다
+        if (!SaveRetouchSidecar()) return;   // 저장 안 한 손질도 다시 렌더링 뒤에 남게 (식자 걸음이 디스크의 레이어를 얹음)
         if (_sidecar != null && !SaveLetterSidecar()) return;   // 식자 탭에서 고친 글·숨김이 다시 렌더링 뒤에도 남게 — 못 썼으면 옛 글로 돌리지 않는다
-        if (!ConfirmDiscard()) return;               // 결과물에 저장 안 한 손 편집만 묻는다(다시 렌더링이 덮는다)
+        if (!ConfirmDiscard(retouchApplied: true)) return;   // 결과물에 저장 안 한 손 편집만 묻는다(다시 렌더링이 덮는다). 손질은 이 다시 렌더링이 결과물에 넣으니 안 물음
         var source = WaitKey;
         var outPath = _refs[_index].OutPath;
         var options = new PipelineRunner.RedoPageOptions(DecensorAndLetterOnly: true, Grow: GrowPx);
@@ -709,6 +711,7 @@ public partial class ResultWindow
             await Task.Run(() => runner.RedoPageAsync(source, progress, ct, outPath, options), CancellationToken.None);
             _busy = false;
             _dirty = false;
+            _retouchDirty = false;   // 손질도 새 결과물에 들어감 (취소·실패면 그대로 남아 떠날 때 물음)
             var after = MaskSidecar.Load(outPath);
             SyncEditedPage(_index, after);   // 러너가 표시를 지웠다 — 아래 LoadPage가 끝나기 전에 장을 넘겨도 ✎·장 수가 남지 않게 여기서 맞춘다
             // 재생성이면 이번에 쓴 시드를 알려 준다 — 마음에 들면 재생성 설정의 '이 장의 시드 고정'으로 붙잡아 둘 수 있다

@@ -291,7 +291,7 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <TabItem x:Name="TabLetter" Header="💬 식자 다시 하기">
+                <TabItem x:Name="TabLetter" Header="💬 식자">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="4,6,8,4">
                             <!-- 안내: 접이식 (검열 지우기 탭과 같이 움직임). 첫 줄은 늘 보이고 조작 표(마우스·키 | 설명)만 접힘 -->
@@ -544,6 +544,153 @@
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>
+
+                <!-- 손질 = 식자 전 원고 위의 손질 레이어에 직접 칠함 (2026-12-02 사용자 "반수동으로 역식할수있게 식질할때 사용하는 툴들").
+                     칠은 식자한 글 아래에 깔리고 따로 저장돼(.neko의 retouch.png) 다시 렌더링해도 남음. 코드는 ResultWindow.Retouch.cs -->
+                <TabItem x:Name="TabRetouch" Header="🖌 손질">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="4,6,8,4">
+                            <Border Style="{StaticResource SideCard}">
+                                <StackPanel>
+                                    <ToggleButton x:Name="TglGuideRetouch" Style="{StaticResource SideCardToggle}" Checked="Guide_Toggled" Unchecked="Guide_Toggled">
+                                        <TextBlock Text="안내" Style="{StaticResource SideTitle}"/>
+                                    </ToggleButton>
+                                    <StackPanel Style="{StaticResource SideBody}">
+                                        <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap"
+                                                   Text="남은 글을 손으로 지운다냥.&#10;· 지운 자리의 글은 [💬 식자]의 [＋ 새 글 넣기]로 넣는다냥."/>
+                                        <Grid x:Name="PnlGuideRetouch" Visibility="Collapsed" Margin="0,6,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+                                            <Border Grid.Row="0" Style="{StaticResource KeyCap}"><TextBlock Text="B" Style="{StaticResource KeyCapText}"/></Border>
+                                            <TextBlock Grid.Row="0" Grid.Column="1" Text="브러시 (Alt+클릭 = 색 따기)" Style="{StaticResource KeyDesc}"/>
+                                            <Border Grid.Row="1" Style="{StaticResource KeyCap}"><TextBlock Text="S" Style="{StaticResource KeyCapText}"/></Border>
+                                            <TextBlock Grid.Row="1" Grid.Column="1" Text="복제 도장 (Alt+클릭 = 원본 자리)" Style="{StaticResource KeyDesc}"/>
+                                            <Border Grid.Row="2" Style="{StaticResource KeyCap}"><TextBlock Text="J" Style="{StaticResource KeyCapText}"/></Border>
+                                            <TextBlock Grid.Row="2" Grid.Column="1" Text="채우기 붓 (칠한 자리를 메움)" Style="{StaticResource KeyDesc}"/>
+                                            <Border Grid.Row="3" Style="{StaticResource KeyCap}"><TextBlock Text="L" Style="{StaticResource KeyCapText}"/></Border>
+                                            <TextBlock Grid.Row="3" Grid.Column="1" Text="올가미 (끌어서 고름)" Style="{StaticResource KeyDesc}"/>
+                                            <Border Grid.Row="4" Style="{StaticResource KeyCap}"><TextBlock Text="Y" Style="{StaticResource KeyCapText}"/></Border>
+                                            <TextBlock Grid.Row="4" Grid.Column="1" Text="원본 되살리기" Style="{StaticResource KeyDesc}"/>
+                                            <Border Grid.Row="5" Style="{StaticResource KeyCap}"><TextBlock Text="I" Style="{StaticResource KeyCapText}"/></Border>
+                                            <TextBlock Grid.Row="5" Grid.Column="1" Text="스포이트" Style="{StaticResource KeyDesc}"/>
+                                            <Border Grid.Row="6" Style="{StaticResource KeyCap}"><TextBlock Text="[ ]" Style="{StaticResource KeyCapText}"/></Border>
+                                            <TextBlock Grid.Row="6" Grid.Column="1" Text="붓 크기 (Shift = 경도)" Style="{StaticResource KeyDesc}"/>
+                                            <Border Grid.Row="7" Style="{StaticResource KeyCap}"><TextBlock Text="Enter" Style="{StaticResource KeyCapText}"/></Border>
+                                            <TextBlock Grid.Row="7" Grid.Column="1" Text="고른 자리 채우기 (Esc 취소)" Style="{StaticResource KeyDesc}"/>
+                                            <Border Grid.Row="8" Style="{StaticResource KeyCap}"><TextBlock Text="Ctrl+Z" Style="{StaticResource KeyCapText}"/></Border>
+                                            <TextBlock Grid.Row="8" Grid.Column="1" Text="되돌리기 (Ctrl+Shift+Z 다시 실행)" Style="{StaticResource KeyDesc}"/>
+                                            <Border Grid.Row="9" Style="{StaticResource KeyCap}"><TextBlock Text="Space" Style="{StaticResource KeyCapText}"/></Border>
+                                            <TextBlock Grid.Row="9" Grid.Column="1" Text="누른 채 끌면 화면 이동" Style="{StaticResource KeyDesc}"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SideCard}">
+                                <StackPanel>
+                                    <Border Style="{StaticResource SideCardHead}"><TextBlock Text="도구" Style="{StaticResource SideTitle}"/></Border>
+                                    <WrapPanel Margin="10,8,10,4">
+                                        <RadioButton x:Name="RbRBrush" Content="🖌 브러시" IsChecked="True" GroupName="RetouchTool" Style="{StaticResource SideRadio}" Margin="0,0,12,6" Checked="RetouchTool_Changed"
+                                                     ToolTip="B — 고른 색으로 칠한다냥"/>
+                                        <RadioButton x:Name="RbRClone" Content="📋 복제 도장" GroupName="RetouchTool" Style="{StaticResource SideRadio}" Margin="0,0,12,6" Checked="RetouchTool_Changed"
+                                                     ToolTip="S — Alt+클릭으로 원본 자리를 찍고 칠하면 그 그림을 옮긴다냥"/>
+                                        <RadioButton x:Name="RbRFill" Content="✨ 채우기" GroupName="RetouchTool" Style="{StaticResource SideRadio}" Margin="0,0,12,6" Checked="RetouchTool_Changed"
+                                                     ToolTip="J — 칠한 자리를 둘레에 맞춰 메운다냥"/>
+                                        <RadioButton x:Name="RbRLasso" Content="⭕ 올가미" GroupName="RetouchTool" Style="{StaticResource SideRadio}" Margin="0,0,12,6" Checked="RetouchTool_Changed"
+                                                     ToolTip="L — 끌어서 둘러싼 자리를 메운다냥"/>
+                                        <RadioButton x:Name="RbRRestore" Content="↺ 되살리기" GroupName="RetouchTool" Style="{StaticResource SideRadio}" Margin="0,0,12,6" Checked="RetouchTool_Changed"
+                                                     ToolTip="Y — 지우기가 깎은 그림을 원고에서 되칠한다냥"/>
+                                        <RadioButton x:Name="RbRPick" Content="💧 스포이트" GroupName="RetouchTool" Style="{StaticResource SideRadio}" Margin="0,0,12,6" Checked="RetouchTool_Changed"
+                                                     ToolTip="I — 그림에서 붓 색을 딴다냥"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SideCard}">
+                                <StackPanel>
+                                    <Border Style="{StaticResource SideCardHead}"><TextBlock Text="붓" Style="{StaticResource SideTitle}"/></Border>
+                                    <StackPanel Style="{StaticResource SideBody}">
+                                        <DockPanel Style="{StaticResource SideRow}">
+                                            <TextBlock Text="크기" Style="{StaticResource SideLabel}"/>
+                                            <TextBlock x:Name="TxtRSize" DockPanel.Dock="Right" Text="20px" Foreground="{DynamicResource NekoText}" VerticalAlignment="Center" Margin="8,0,0,0" MinWidth="44"/>
+                                            <Slider x:Name="SldRSize" Minimum="1" Maximum="300" Value="20" VerticalAlignment="Center" ToolTip="붓 반지름(px) — [ ] 키로도 바꾼다냥"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SideRow}">
+                                            <TextBlock Text="경도" Style="{StaticResource SideLabel}"/>
+                                            <TextBlock x:Name="TxtRHard" DockPanel.Dock="Right" Text="80%" Foreground="{DynamicResource NekoText}" VerticalAlignment="Center" Margin="8,0,0,0" MinWidth="44"/>
+                                            <Slider x:Name="SldRHard" Minimum="0" Maximum="100" Value="80" VerticalAlignment="Center" ToolTip="100이면 가장자리까지 또렷하고 낮출수록 번진다냥 — Shift+[ ]"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SideRow}">
+                                            <TextBlock Text="불투명도" Style="{StaticResource SideLabel}"/>
+                                            <TextBlock x:Name="TxtROpacity" DockPanel.Dock="Right" Text="100%" Foreground="{DynamicResource NekoText}" VerticalAlignment="Center" Margin="8,0,0,0" MinWidth="44"/>
+                                            <Slider x:Name="SldROpacity" Minimum="10" Maximum="100" Value="100" VerticalAlignment="Center" ToolTip="한 획 안에서는 겹쳐 칠해도 안 쌓인다냥"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SideRow}">
+                                            <TextBlock Text="색" Style="{StaticResource SideLabel}"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Border x:Name="SwRColor" Width="22" Height="22" CornerRadius="3" BorderBrush="{DynamicResource NekoStroke}" BorderThickness="1"
+                                                        Cursor="Hand" VerticalAlignment="Center" Margin="0,0,6,0" MouseLeftButtonUp="Swatch_Click"
+                                                        Tag="{Binding ElementName=TxtRColor}" ToolTip="색 고르기"/>
+                                                <TextBox x:Name="TxtRColor" Width="92" Text="#FFFFFF" VerticalAlignment="Center" TextChanged="RetouchColor_Changed"
+                                                         ToolTip="브러시의 색 (#RRGGBB)이다냥"/>
+                                                <Border x:Name="BtnRWhite" Width="22" Height="22" CornerRadius="3" Background="White" BorderBrush="{DynamicResource NekoStroke}" BorderThickness="1"
+                                                        Cursor="Hand" VerticalAlignment="Center" Margin="12,0,0,0" MouseLeftButtonUp="BtnRWhite_Click" ToolTip="흰색"/>
+                                                <Border x:Name="BtnRBlack" Width="22" Height="22" CornerRadius="3" Background="Black" BorderBrush="{DynamicResource NekoStroke}" BorderThickness="1"
+                                                        Cursor="Hand" VerticalAlignment="Center" Margin="6,0,0,0" MouseLeftButtonUp="BtnRBlack_Click" ToolTip="검정"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SideCard}">
+                                <StackPanel>
+                                    <Border Style="{StaticResource SideCardHead}"><TextBlock Text="채우기" Style="{StaticResource SideTitle}"/></Border>
+                                    <StackPanel Style="{StaticResource SideBody}">
+                                        <DockPanel Style="{StaticResource SideRow}">
+                                            <TextBlock Text="방식" Style="{StaticResource SideLabel}"/>
+                                            <ComboBox x:Name="CmbRFill" VerticalAlignment="Center">
+                                                <ComboBoxItem Tag="Auto" Content="자동 (무늬 → AI)" IsSelected="True" ToolTip="둘레가 평평하면 그 색, 무늬면 옮겨 잇고, 못 이은 자리만 AI로 메운다냥"/>
+                                                <ComboBoxItem Tag="Texture" Content="무늬 잇기만" ToolTip="둘레의 톤·무늬를 그대로 옮겨 잇는다냥"/>
+                                                <ComboBoxItem Tag="Lama" Content="AI (LaMa)" ToolTip="내장 복원 모델로 그려 메운다냥 — 선·그림 위에 쓴다냥"/>
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <CheckBox x:Name="ChkRFillNow" Content="떼면 바로 채우기" IsChecked="True" Style="{StaticResource SideCheck}"
+                                                  ToolTip="끄면 여러 곳을 고른 뒤 Enter나 [채우기]로 한꺼번에 메운다냥"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Style="{StaticResource SideCard}">
+                                <StackPanel>
+                                    <Border Style="{StaticResource SideCardHead}"><TextBlock Text="손질" Style="{StaticResource SideTitle}"/></Border>
+                                    <StackPanel Style="{StaticResource SideBody}">
+                                        <CheckBox x:Name="ChkRShowText" Content="식자한 글 보기" IsChecked="True" Style="{StaticResource SideCheck}" Margin="0,0,0,6"
+                                                  Checked="RetouchShowText_Changed" Unchecked="RetouchShowText_Changed"
+                                                  ToolTip="끄면 글 밑의 바탕만 보인다냥 (칠은 늘 글 아래에 깔린다냥)"/>
+                                        <ui:Button x:Name="BtnRClear" Content="🗑 손질 모두 지우기" Click="BtnRClear_Click" Padding="12,5"
+                                                   ToolTip="이 장의 손질을 다 지우고 자동 결과로 돌아간다냥 (되돌릴 수 있다냥)"/>
+                                        <TextBlock x:Name="TxtRInfo" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,6,0,0" Text=""/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
             </TabControl>
         </Border>
 
@@ -563,6 +710,8 @@
                                   MouseDown="Host_MouseDown" MouseUp="Host_MouseUp" MouseLeave="Host_MouseLeave"
                                   MouseMove="Host_MouseMove" Background="Transparent" Cursor="Cross">
                                 <Image x:Name="ImgView" Stretch="Fill" SnapsToDevicePixels="True"/>
+                                <!-- 손질 탭: 식자한 글만 담은 겹 (칠은 이 아래의 그림에 깔림) -->
+                                <Image x:Name="ImgLetter" Stretch="Fill" SnapsToDevicePixels="True" IsHitTestVisible="False" Visibility="Collapsed"/>
                                 <Canvas x:Name="Overlay" IsHitTestVisible="False"/>
                                 <!-- 조각의 성별 표시(2026-11-15): 재생성이 조각마다 어느 성별의 태그로 그리는지 — 눌러서 바꾼다(ResultWindow.Sex.cs).
                                      배경이 없어 자식(표시)만 클릭을 받고, 빈 곳은 아래 ImageHost가 칠하기를 받는다 -->

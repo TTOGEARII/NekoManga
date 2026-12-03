@@ -32,6 +32,8 @@ public static class TextRenderer
         IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings? settings = null, double commonSize = 0)
     {
         using var mat = ImgIo.Read(imagePath, ImreadModes.Color);
+        // 식자 전 원고 옆에 이 원고의 손질 레이어가 있으면 얹고 식자함 (결과 창 손질 탭, 없으면 전과 같음)
+        RetouchSidecar.ApplyBeside(imagePath, sourceSizeRefPath, mat);
         RenderBlocks(mat, Path.GetFileName(imagePath), sourceSizeRefPath, srcW, srcH, blocks, outPath, settings, commonSize);
     }
 

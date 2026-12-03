@@ -44,12 +44,16 @@ public partial class ResultWindow
     /// <summary>지금 화면에 깔리는 그림의 원본 크기 — 마스크 탭은 검열 제거 전 원고, 식자 편집은 base, 그 외 결과물.</summary>
     private (int W, int H) ShownSize =>
         MaskMode && _maskPre != null ? (_maskPre.Width, _maskPre.Height)
+        : RetouchMode && _baseImg != null ? (_baseImg.Width, _baseImg.Height)
         : LetterMode && !_letterPreview && _baseImg != null ? (_baseImg.Width, _baseImg.Height)
         : (_img.Width, _img.Height);
 
     private void Redraw()
     {
         if (_img.Empty()) return;
+        if (!RetouchMode) ImgLetter.Visibility = Visibility.Collapsed;   // 글 겹은 손질 탭에만
+        // 손질 탭: 식자 전 원고에 손질을 얹은 그림 (바뀐 자리만 다시 쓰는 비트맵) + 식자한 글의 겹
+        if (RetouchMode && _baseImg != null) { RedrawRetouch(); return; }
         if (MaskMode && _maskPre != null && _maskMat != null)
         {
             // 마스크 탭: 검열 제거 전 원고(축소본) 위에 빨간 마스크 합성 — 결과물이 아니라 마스크 좌표계(원본 크기)의 그림
@@ -103,6 +107,8 @@ public partial class ResultWindow
     private void DrawShapes()
     {
         Overlay.Children.Clear();
+        // 손질 탭: 끄는 올가미·복제 원본 자리 + 붓 커서
+        if (RetouchMode) { DrawRetouchShapes(); UpdateBrushCursor(); return; }
 
         // 식자 모드의 블록 표시는 EditLayer의 텍스트박스 자체가 담당한다
         if (LetterMode) return;
@@ -129,9 +135,11 @@ public partial class ResultWindow
 
     private void UpdateBrushCursor()
     {
-        bool show = _cursorVisible && !_img.Empty() && MaskMode && _maskMat != null && RbMPoly.IsChecked != true;
-        double r = SldMBrush.Value * _scale;
-        _cursorInner.Stroke = RbMErase.IsChecked == true ? Brushes.DeepSkyBlue : Brushes.Red;
+        // 손질 탭은 붓을 쓰는 도구(브러시·도장·채우기 붓·되살리기)일 때만
+        bool retouch = RetouchMode && _retouch != null && Tool is RTool.Brush or RTool.Clone or RTool.Fill or RTool.Restore;
+        bool show = _cursorVisible && !_img.Empty() && (retouch || (MaskMode && _maskMat != null && RbMPoly.IsChecked != true));
+        double r = (retouch ? SldRSize.Value : SldMBrush.Value) * _scale;
+        _cursorInner.Stroke = retouch || RbMErase.IsChecked == true ? Brushes.DeepSkyBlue : Brushes.Red;
         foreach (var el in new[] { _cursorOuter, _cursorInner })
         {
             if (!Overlay.Children.Contains(el)) Overlay.Children.Add(el);
@@ -186,6 +194,14 @@ public partial class ResultWindow
 
     private void Host_MouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (e.ChangedButton == MouseButton.Left && _retouchStroke)
+        {
+            // 손질 탭: 획을 레이어에 얹거나 고른 자리를 마무리함
+            RetouchUp();
+            ImageHost.ReleaseMouseCapture();
+            e.Handled = true;
+            return;
+        }
         if (e.ChangedButton == MouseButton.Left && _maskPainting)
         {
             _maskPainting = false;
@@ -207,6 +223,7 @@ public partial class ResultWindow
         if (_spaceDown) { StartPan(e); return; }   // 손 도구 — 어느 탭이든 그리지 않고 화면을 끈다
 
         if (MaskMode) { MaskLeftClick(e); return; }
+        if (RetouchMode) { RetouchLeftDown(e); return; }
 
         if (LetterMode)
         {
@@ -243,6 +260,12 @@ public partial class ResultWindow
 
         _hover = e.GetPosition(ImageHost); _cursorVisible = true;
 
+        if (RetouchMode)
+        {
+            if (_retouchStroke && e.LeftButton == MouseButtonState.Pressed) RetouchMove(ToImage(_hover));
+            UpdateBrushCursor();
+            return;
+        }
         if (MaskMode)
         {
             if (_maskPainting && e.LeftButton == MouseButtonState.Pressed)
@@ -294,6 +317,8 @@ public partial class ResultWindow
         if (LetterMode && !_letterPreview && LetterKey(e)) { e.Handled = true; return; }
         if (Keyboard.FocusedElement is TextBox) return;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        // 손질 탭은 Alt를 도구로 씀 (Alt+클릭 = 원본 자리·색 따기) — 혼자 눌렀다 떼면 창 메뉴로 넘어가 다음 글쇠 하나가 먹히므로 여기서 받음
+        if (RetouchMode && key is Key.LeftAlt or Key.RightAlt) { e.Handled = true; return; }
         bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         if (HandleShortcut(key, ctrl, e)) e.Handled = true;
     }
@@ -301,6 +326,8 @@ public partial class ResultWindow
     private void Window_PreviewKeyUp(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Space) EndSpace();
+        // 손질 탭: Alt를 뗄 때도 받음 (위와 같은 까닭)
+        if (RetouchMode && (e.Key == Key.System ? e.SystemKey : e.Key) is Key.LeftAlt or Key.RightAlt) e.Handled = true;
     }
 
     protected override void OnDeactivated(EventArgs e)
@@ -318,6 +345,7 @@ public partial class ResultWindow
 
     private bool HandleShortcut(Key key, bool ctrl, KeyEventArgs e)
     {
+        if (RetouchMode && RetouchShortcut(key, ctrl, e)) return true;   // 손질 탭의 도구·채우기 키가 먼저
         switch (key)
         {
             case Key.Space:
@@ -344,6 +372,7 @@ public partial class ResultWindow
     {
         static double Step(double v, int d) => d > 0 ? Math.Max(v + 1, Math.Round(v * 1.2)) : Math.Min(v - 1, Math.Round(v / 1.2));
         if (MaskMode) SldMBrush.Value = Math.Clamp(Step(SldMBrush.Value, dir), SldMBrush.Minimum, SldMBrush.Maximum);
+        else if (RetouchMode) SldRSize.Value = Math.Clamp(Step(SldRSize.Value, dir), SldRSize.Minimum, SldRSize.Maximum);
     }
 
     // ── 확대/축소 ───────────────────────────────────────────

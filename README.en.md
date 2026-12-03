@@ -49,8 +49,9 @@ Setup checks your PC and tells you where to get any missing driver or runtime. G
 
 To fix a result, open **🔍 View & edit**:
 
-- 🙈 **Erase censorship** — Edit the mask with the brush or eraser, then click **Erase** to redo censorship removal and lettering for that page only (the translation is not redone).
-- 💬 **Edit lettering** — Select a bubble to change its text, position, size, or font.
+- 🙈 **Decensor** — Edit the mask with the brush or eraser, then click **Erase** to redo censorship removal and lettering for that page only (the translation is not redone).
+- 💬 **Lettering** — Select a bubble to change its text, position, size, or font.
+- 🖌 **Retouch** — Clean up leftover text by hand with the brush, clone stamp, or fill. Retouching is saved separately, so it stays after a rerender.
 - To fix translations on many pages, export them with **📑 CSV** in the main window, edit them, and import them back.
 
 To translate into English, open **⚙ Settings → 💬 Translation** and set **Translation language** to English (the source must be Japanese). Choose the interface language (Korean, English, 日本語) under **⚙ Settings → ℹ About**.

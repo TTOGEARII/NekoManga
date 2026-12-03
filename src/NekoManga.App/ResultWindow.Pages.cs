@@ -32,10 +32,10 @@ public partial class ResultWindow
 {
     /// <summary>디스크에서 읽은 한 페이지 묶음 (결과물·사이드카·식자 전 원고·마스크)</summary>
     private sealed record PageData(Mat Img, LetterSidecar? Sidecar, Mat? Base,
-        MaskSidecar? MaskSc = null, Mat? Mask = null, Mat? Pre = null, Mat? PreDisp = null, DiskStamp Stamp = default, string ViewPath = "")
+        MaskSidecar? MaskSc = null, Mat? Mask = null, Mat? Pre = null, Mat? PreDisp = null, DiskStamp Stamp = default, string ViewPath = "", Mat? Retouch = null, bool RetouchUnreadable = false)
     {
         /// <summary>들고 있는 Mat을 전부 해제함</summary>
-        public void Dispose() { Img.Dispose(); Base?.Dispose(); Mask?.Dispose(); Pre?.Dispose(); PreDisp?.Dispose(); }
+        public void Dispose() { Img.Dispose(); Base?.Dispose(); Mask?.Dispose(); Pre?.Dispose(); PreDisp?.Dispose(); Retouch?.Dispose(); }
     }
 
     /// <summary>원본 원고 경로 (--result 모드면 ViewPath)</summary>
@@ -76,7 +76,8 @@ public partial class ResultWindow
         }
         var result = Stat(r.OutPath) + Stat(AsIsOf(r));
         var rest = Stat(r.ViewPath) + Stat(LetterSidecar.JsonPathFor(r.OutPath)) + Stat(LetterSidecar.BasePathFor(r.OutPath))
-                 + Stat(MaskSidecar.JsonPathFor(r.OutPath)) + Stat(MaskSidecar.MaskPathFor(r.OutPath)) + Stat(MaskSidecar.PrePathFor(r.OutPath));
+                 + Stat(MaskSidecar.JsonPathFor(r.OutPath)) + Stat(MaskSidecar.MaskPathFor(r.OutPath)) + Stat(MaskSidecar.PrePathFor(r.OutPath))
+                 + Stat(RetouchSidecar.JsonPathFor(r.OutPath)) + Stat(RetouchSidecar.PngPathFor(r.OutPath));
         return new DiskStamp(result, result + rest);
     }
     private readonly Dictionary<int, Task<PageData>> _prefetch = [];   // 이웃 페이지 미리 읽기 (번호 → 읽는 작업)
@@ -113,6 +114,12 @@ public partial class ResultWindow
         }
         var b = sc != null ? ImgIo.Read(sc.BasePath) : null;
         if (b is { } bm && bm.Empty()) { bm.Dispose(); b = null; }
+        // 손질 레이어: 이 원고의 것이고 식자 전 원고와 크기가 같을 때만 (아니면 없는 셈)
+        Mat? retouch = null;
+        bool retouchUnreadable = false;
+        if (sc != null && b != null)
+            try { retouch = RetouchSidecar.Load(r.OutPath, sc.Source, b.Width, b.Height); }
+            catch (IOException) { retouchUnreadable = true; }   // 다른 프로그램이 쥠: 없는 셈 치면 빈 레이어로 덮어쓰게 되므로 손질 탭을 막음
 
         // 마스크 사이드카는 검열 제거를 켜고 돌린 페이지에만 있음. 표시용 축소본도 미리 만듦
         Mat? mask = null, pre = null, preDisp = null;
@@ -130,7 +137,7 @@ public partial class ResultWindow
                 Cv2.Resize(pre, preDisp, new Size((int)Math.Round(pre.Width * ds), (int)Math.Round(pre.Height * ds)), 0, 0, InterpolationFlags.Area);
             }
         }
-        return new PageData(img, sc, b, msc, mask, pre, preDisp, stamp, path);
+        return new PageData(img, sc, b, msc, mask, pre, preDisp, stamp, path, retouch, retouchUnreadable);
     }
 
     /// <summary>페이지를 읽는 작업을 받음 (미리 읽어 둔 게 있으면 그것)</summary>
@@ -266,6 +273,7 @@ public partial class ResultWindow
         {
             // 못 읽은 장은 앞 장의 식자 상태를 비움 (남기면 [고친 장 모두 다시 렌더링] 때 앞 장 블록이 쓰임)
             _sidecar = null; _letterBlocks = []; _letterCommon = 0; _letterDirty = false;
+            ResetRetouch(); data.Retouch?.Dispose();
             _baseImg?.Dispose(); _baseImg = null;
             _letterPreview = false;
             DropLetterLive();
@@ -281,11 +289,23 @@ public partial class ResultWindow
         _letterBlocks = _sidecar?.Blocks.ToList() ?? [];
         _letterCommon = _sidecar?.CommonSize ?? 0;
         _letterDirty = false;
+        ResetRetouch();   // 앞 장의 손질 (base를 빌려 쓰므로 base보다 먼저 놓음)
         _baseImg?.Dispose();
         _baseImg = data.Base;
+        // 저장된 손질이 있으면 바로 얹음 (식자 탭도 손질이 얹힌 바탕에 식자함). 없으면 손질 탭에 들어올 때 빈 레이어를 만듦
+        if (data.Retouch != null)
+        {
+            try { if (_baseImg != null && _sidecar != null) _retouch = new RetouchLayer(_baseImg, data.Retouch); }
+            catch (ArgumentException) { }   // 크기·채널이 안 맞음: 없는 셈
+            if (_retouch == null) data.Retouch.Dispose();
+        }
+        _retouchUnreadable = data.RetouchUnreadable;
+        if (_retouchUnreadable) statusAfter ??= Loc.T("손질 파일을 다른 프로그램이 쥐고 있어 못 읽었다냥 — 손질 탭은 쪽을 다시 열면 쓸 수 있다냥");
         _letterPreview = false;
         DropLetterLive();   // 앞 장의 편집 화면 그림·고치던 풍선
         TabLetter.IsEnabled = _sidecar != null && _baseImg != null;
+        TabRetouch.IsEnabled = TabLetter.IsEnabled && !_retouchUnreadable;   // 손질도 식자 정보와 식자 전 원고가 있어야 함 (레이어를 못 읽은 쪽은 막음)
+        if (!TabRetouch.IsEnabled && TabMode.SelectedItem == TabRetouch) TabMode.SelectedIndex = 0;
         if (!TabLetter.IsEnabled && TabMode.SelectedItem == TabLetter) TabMode.SelectedIndex = 0;   // 꺼진 식자 탭에 있으면 검열 지우기 탭으로
         TabDecensor.IsEnabled = _maskMat != null && _maskPre != null;   // ResetMaskState가 저장 마스크 없는 장에도 빈 마스크를 만듦 → 그림을 못 읽은 장만 꺼짐
         if (!TabDecensor.IsEnabled && TabMode.SelectedItem == TabDecensor) TabMode.SelectedIndex = 1;   // 꺼진 검열 지우기 탭에 있으면 식자 탭으로

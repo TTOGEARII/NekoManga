@@ -160,6 +160,7 @@ public partial class ResultWindow
     {
         if (_img.Empty() || _busy || _loading) return;
 
+        if (RetouchMode) { await RetouchFillAsync(); return; }   // 손질 탭: 고른 자리 채우기
         if (LetterMode) { ApplyLettering(); return; }   // 실패하면 상태 줄에 까닭이 있다
         await DecensorApplyAsync();   // 검열 지우기 탭 — 검토 대기면 진행 알림, 아니면 이 장만 다시 렌더링
     }
@@ -167,6 +168,7 @@ public partial class ResultWindow
     private void BtnUndo_Click(object sender, RoutedEventArgs e)
     {
         if (MaskMode) { MaskUndo(); return; }
+        if (RetouchMode) { RetouchUndo(redo: false); return; }   // 손질 탭: 손질을 한 걸음 되돌림
         if (LetterMode && !_letterPreview && LetterUndo(redo: false)) return;   // 식자 탭: 풍선 편집을 먼저 되돌린다 — 다 되돌렸으면 아래(결과 그림)
         if (_undo.Count == 0) return;
         _img.Dispose();

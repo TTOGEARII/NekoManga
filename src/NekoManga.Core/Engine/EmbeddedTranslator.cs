@@ -122,6 +122,45 @@ public record TextBlockInfo(
         }
         return result;
     }
+
+    /// <summary>옮긴 손글과 '겹친다'고 보는 겹침의 하한 (겹친 넓이 ÷ 둘 중 작은 상자)</summary>
+    internal const double CarryAddedOverlap = 0.5;
+
+    /// <summary>다시 번역한 블록 뒤에 전 식자 정보의 손으로 넣은 글([새 글 넣기])을 그대로 붙임 (사용자 결정)</summary>
+    /// <remarks>손으로 넣은 글은 원문이 없어 새 번역에 안 나옴 (안 옮기면 다시 돌릴 때 사라지고, 손질 탭에서 지운 자리가 글 없는 빈자리로 남음).
+    /// 이번에 새로 잡힌 글(전의 자동 블록 어느 것과도 자리가 안 맞는 블록)이 옮긴 글과 겹치면 새 글을 숨김 (같은 자리에 글이 둘 그려지지 않게, 손으로 한 쪽이 이김).
+    /// 전에도 같이 보이던 자동 글과 숨겨 둔 손글 자리의 새 글은 그대로 둠 (숨겨 둔 자동 글의 자리는 '전에도 보이던 글'이 아님)</remarks>
+    /// <param name="fresh">다시 번역한 블록들</param>
+    /// <param name="old">전 식자 정보의 블록들</param>
+    /// <param name="carried">옮긴 손글 수</param>
+    /// <returns>fresh 뒤에 손글을 전의 차례로 붙인 블록들 (손글이 없으면 fresh와 같은 내용)</returns>
+    public static List<TextBlockInfo> CarryAdded(IReadOnlyList<TextBlockInfo> fresh, IReadOnlyList<TextBlockInfo> old, out int carried)
+    {
+        var result = fresh.ToList();
+        var added = old.Where(o => o.Added).ToList();
+        carried = added.Count;
+        if (carried == 0) return result;
+        // 겹친 넓이 ÷ 둘 중 작은 상자
+        static double Overlap(TextBlockInfo a, TextBlockInfo b)
+        {
+            double w = Math.Min(a.X2, b.X2) - Math.Max(a.X1, b.X1), h = Math.Min(a.Y2, b.Y2) - Math.Max(a.Y1, b.Y1);
+            if (w <= 0 || h <= 0) return 0;
+            double small = Math.Min((double)(a.X2 - a.X1) * (a.Y2 - a.Y1), (double)(b.X2 - b.X1) * (b.Y2 - b.Y1));
+            return small <= 0 ? 0 : w * h / small;
+        }
+        // 전에도 보이던 자동 글 (숨겨 둔 것은 뺌: 숨기고 그 자리에 손글을 넣었으면 다시 잡힌 글이 손글과 겹쳐 그려짐)
+        var before = old.Where(o => !o.Added && !o.Hidden).ToList();
+        for (int i = 0; i < result.Count; i++)
+        {
+            var f = result[i];
+            if (f.Added || f.Hidden) continue;
+            if (before.Any(o => Overlap(f, o) >= CarryAddedOverlap)) continue;   // 전에도 그 자리에 있던 글
+            // 새로 잡힌 글이 보이는 손글과 겹침 → 새 글을 숨김
+            if (added.Any(a => !a.Hidden && Overlap(f, a) >= CarryAddedOverlap)) result[i] = f with { Hidden = true };
+        }
+        result.AddRange(added);
+        return result;
+    }
 }
 
 /// <summary>번역을 확인할 까닭의 표시값 (<see cref="TextBlockInfo.Review"/>). 실패를 흔적 없이 '완료'로 두지 않으려는 것 (사용자 결정)</summary>
@@ -781,7 +820,12 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             _spoken[at] = SpokenLines(result);
         // 늦은 블록은 앞 쪽 문맥을 적은 뒤에 목록 끝에 붙임 (뒤 쪽의 번역 요청과 기존 블록의 차례가 전과 같게)
         result.AddRange(lateInfos);
-
+        // 손으로 넣은 글([새 글 넣기])은 새 번역에 안 나오므로 전 식자 정보에서 그대로 옮김 (맨 끝에, 앞 쪽 문맥에는 안 낌)
+        if (previous is { Count: > 0 })
+        {
+            result = TextBlockInfo.CarryAdded(result, previous, out int handAdded);
+            if (handAdded > 0) status?.Report(Loc.F($"손으로 넣은 글 {handAdded}개는 그대로 둔다냥"));
+        }
 
         Directory.CreateDirectory(workDir);
         var outPath = Path.Combine(workDir, (stem ?? Path.GetFileNameWithoutExtension(imagePath)) + ".inpainted.png");

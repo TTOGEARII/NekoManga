@@ -620,6 +620,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             previous = PreviousBlocks(pg.OutPath, pg.File, settings.TranslateTarget, out bool unreadable);
             if (unreadable) Warn(cx, pg, Loc.T("전에 고친 번역을 읽지 못했다냥(식자 정보가 깨졌다냥) — 이 장은 새 번역으로 간다냥"));
         }
+        // 고친 번역 지키기를 꺼도 손으로 넣은 글([새 글 넣기])은 옮김 (새 번역이 대신할 것이 없는 글 — 사용자 결정 "넣은 글도 남김"). 켰으면 번역기가 previous에서 옮김
+        var handOld = settings.TranslateKeepEdited ? null : EarlierBlocksOrNone(pg.OutPath, pg.File, settings.TranslateTarget);
         // 다음 쪽을 알려 줌: 번역 응답을 기다리는 동안 그 쪽의 감지·글자 읽기를 미리 돌림 (번역으로 가져갈 그림이 정해진 쪽만: NextToTranslate)
         string? next = NextToTranslate(cx, i);
         PageTranslation tr;
@@ -643,6 +645,16 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         // 번역기가 읽은 그림은 원고이거나 크기가 같은 그림 (검열을 지운 것)이라 그 크기를 식자에 넘김 (원본을 크기만 보려고 다시 디코드하지 않게)
         (pg.SrcW, pg.SrcH) = (tr.Width, tr.Height);
         pg.Blocks = tr.Blocks;
+        if (handOld != null)
+        {
+            // 손으로 넣은 글만 새 블록 뒤에 붙임 (새로 잡힌 글이 그 자리에 겹치면 숨김: TextBlockInfo.CarryAdded)
+            var carried = TextBlockInfo.CarryAdded(tr.Blocks, handOld, out int handAdded);
+            if (handAdded > 0)
+            {
+                pg.Blocks = carried;
+                ((IProgress<string>)status).Report(Loc.F($"손으로 넣은 글 {handAdded}개는 그대로 둔다냥"));
+            }
+        }
         // 다른 번역기로 메웠거나 못 옮긴 줄이 있으면 그 장의 경고로 남김
         if (ReviewWarning(tr.Blocks) is { } check) Warn(cx, pg, check);
         // 글자 지운 자리 다시 그리기: LaMa가 뭉갠 자리 (그림 위의 글)만 SDXL로, 실패해도 이 장은 LaMa 결과로 감 (경고만)
@@ -738,6 +750,15 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         return string.Equals(record.Target, target, StringComparison.OrdinalIgnoreCase) ? record.Blocks : null;
     }
 
+    /// <summary>전의 블록을 구하되 못 읽으면 없는 것으로 침 (고친 번역 지키기를 끈 실행이 손으로 넣은 글만 옮기려고 읽음)</summary>
+    /// <remarks>잠겼거나 깨져도 그 장을 멈추지 않음: 이 설정에서는 전에도 전 식자 정보를 안 읽고 새 번역으로 갔음</remarks>
+    /// <returns>전의 블록, 없거나 못 읽으면 null</returns>
+    internal static IReadOnlyList<TextBlockInfo>? EarlierBlocksOrNone(string outPath, string file, string target)
+    {
+        try { return PreviousBlocks(outPath, file, target, out _); }
+        catch (IOException) { return null; }
+    }
+
     /// <summary>번역을 확인할 줄이 있으면 그 장의 경고 글을 만듦 (다른 번역기로 메움·못 옮김)</summary>
     /// <returns>경고 글, 확인할 줄이 없으면 null</returns>
     internal static string? ReviewWarning(IReadOnlyList<TextBlockInfo> blocks)
@@ -790,7 +811,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <summary>식자 걸음 (2차의 끝): 식자 전 원고와 식자 정보를 결과의 .neko에 남기고 번역 글을 그려 결과물을 씀</summary>
     /// <remarks>식자 정보가 있어야 결과 창 식자 탭이 글꼴·색·번역문을 바꿔 다시 식자할 수 있음 (없으면 번역부터 다시 돌려야 함).
     /// 쪽마다 하던 헛일을 줄임: 원본 크기는 번역 걸음이 적어 둔 것을 쓰고 (0이면 원본에서 읽음), 작업 그림은 한 번만 디코드하고,
-    /// 식자 전 원고는 이 작업이 쓴 png면 파일을 복사함 (바이트까지 같음). 작업 그림을 못 읽으면 그 장의 실패 (식자 정보도 안 남김)</remarks>
+    /// 식자 전 원고는 이 작업이 쓴 png면 파일을 복사함 (바이트까지 같음). 작업 그림을 못 읽으면 그 장의 실패 (식자 정보도 안 남김).
+    /// 결과 창 손질 탭의 레이어(<see cref="RetouchSidecar"/>)가 있으면 식자 앞에 얹음 (식자 전 원고 파일에는 안 굽음)</remarks>
     /// <param name="commonSize">쪽 공통 글자 크기 (px)</param>
     /// <param name="srcW">원본 가로 (0이면 원본에서 읽음)</param>
     /// <param name="srcH">원본 세로 (0이면 원본에서 읽음)</param>
@@ -805,6 +827,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             using var srcImg = ImgIo.Read(file);
             (srcW, srcH) = srcImg.Empty() ? (0, 0) : (srcImg.Width, srcImg.Height);
         }
+        // 이 원고의 손질 레이어는 먼저 읽음 (쥐여 있어 못 읽으면 이 장의 실패 — 식자 전 원고·식자 정보를 쓰기 전에 던짐)
+        using var retouch = baseImg.Empty() ? null : RetouchSidecar.Load(outPath, file, baseImg.Width, baseImg.Height);
         if (!baseImg.Empty() && srcW > 0 && srcH > 0)
         {
             var basePath = LetterSidecar.BasePathFor(outPath);
@@ -813,6 +837,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             new LetterSidecar(file, srcW, srcH, basePath, [.. blocks], SrcLen: MaskSidecar.LengthOf(file), CommonSize: commonSize, Target: settings.TranslateTarget).Save(outPath);
             LetterSidecar.DropAside(outPath);   // 새 식자 정보가 생겨 번역 없이 돌릴 때 치워 둔 옛 것은 이제 안 씀
         }
+        // 손질은 식자 앞에 얹음 (식자 전 원고 파일은 위에서 손질 없는 그림으로 이미 씀)
+        if (retouch != null && baseImg.Type() == MatType.CV_8UC3) RetouchLayer.Composite(baseImg, retouch);
         TextRenderer.RenderBlocks(baseImg, Path.GetFileName(work), file, srcW, srcH, blocks, outPath, settings, commonSize);
     }
 

@@ -106,8 +106,8 @@ public partial class ResultWindow
         _syncingGuide = true;
         try
         {
-            TglGuideMask.IsChecked = open; TglGuideLetter.IsChecked = open;
-            PnlGuideMask.Visibility = PnlGuideLetter.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            TglGuideMask.IsChecked = open; TglGuideLetter.IsChecked = open; TglGuideRetouch.IsChecked = open;
+            PnlGuideMask.Visibility = PnlGuideLetter.Visibility = PnlGuideRetouch.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         }
         finally { _syncingGuide = false; }
     }
@@ -132,6 +132,7 @@ public partial class ResultWindow
         // '기본' 모델은 늘 Aletheia Lens 복원('이전 방식' 엔진은 2026-11-12 삭제) — 손으로 고른 자리는 막대 모델로 지운다. 이름·툴팁은 XAML의 ItemEngineBasic
         foreach (var p in _refs) CmbPages.Items.Add(Path.GetFileName(p.ViewPath));
         SldMBrush.ValueChanged += (_, _) => { TxtMBrush.Text = $"{(int)SldMBrush.Value}px"; if (IsLoaded) UpdateBrushCursor(); };
+        InitRetouchUi();
 
         foreach (var f in System.Drawing.FontFamily.Families.Select(f => f.Name).OrderBy(n => n))
             CmbLFont.Items.Add(f);
@@ -185,10 +186,14 @@ public partial class ResultWindow
         _maskPoly.Clear();
         _letterPreview = false;      // 탭에 들어오면 항상 편집 모드부터
         _editBlock = -1; _letterStale = true;
+        _retouchTextStale = true;    // 식자 탭에서 글을 고쳤을 수 있음 (손질 탭의 글 겹을 다시 만듦)
         if (_addingBlock) { _addingBlock = false; ImageHost.Cursor = null; }
+        EndRetouchDrag();            // 손질 탭에서 긋던 획은 마무리하고 끌던 올가미는 버림
         if (!_img.Empty()) FitToWindow();   // 마스크 탭은 검열 제거 전 원고(원본 크기)를, 다른 탭은 결과물을 보여 줘 크기가 다를 수 있다
         Redraw();
-        if (LetterMode)
+        if (RetouchMode)
+            TxtStatus.Text = Loc.T("손질이다냥 — 남은 글을 칠해 지우고, 글은 식자 탭의 [새 글 넣기]로 넣는다냥");
+        else if (LetterMode)
             TxtStatus.Text = _letterBlocks.Count > 0
                 ? Loc.F($"번역 블록 {_letterBlocks.Count}개 — 클릭해 고르고, 두 번 클릭하면 글을 고친다냥")
                 : Loc.T("이 장은 보일 블록이 없다냥");
@@ -201,6 +206,7 @@ public partial class ResultWindow
     /// <summary>탭에 따라 아래 버튼 바의 글자·표시를 맞춤</summary>
     private void UpdateModeButtons()
     {
+        if (RetouchMode) { UpdateRetouchButtons(); return; }   // 손질 탭: 채우기·저장·되돌리기/다시 실행
         BtnApply.Content = LetterMode ? Loc.T("✍ 다시 식자")
                          : IsWaitingPage ? Loc.T("✔ 검열 제거 시작")
                          : Loc.T("✨ 지우기 (이 장 다시 렌더링)");
@@ -259,17 +265,21 @@ public partial class ResultWindow
     /// <remarks>닫을 땐 마스크도 묻고, 결과물의 손 편집(_dirty)은 늘 물음. 마스크를 버리려면 넘기기 전에 되돌리기나 [자동 감지로]</remarks>
     /// <param name="autoSaveMask">장을 넘길 때 true — 고친 마스크를 묻지 않고 저장 (사용자 결정)</param>
     /// <returns>계속해도 되면 true, 취소·저장 실패로 이 장에 머물면 false</returns>
-    private bool ConfirmDiscard(bool autoSaveMask = false)
+    private bool ConfirmDiscard(bool autoSaveMask = false, bool retouchApplied = false)
     {
         if (_loading)
         {
             // 앞 넘김이 아직 읽는 중 — 화면의 마스크·식자 블록은 떠난 장 것이라 쓸 자리 없음 (떠날 때 이미 묻거나 저장함)
-            _maskDirty = false; _letterDirty = false;
+            _maskDirty = false; _letterDirty = false; _retouchDirty = false; _retouchFileStale = false;
         }
-        else SettleMaskBeforeLeaving();
+        else
+        {
+            SettleMaskBeforeLeaving();
+            EndRetouchDrag();   // 긋던 획은 마무리해 아래 물음에 들어가게
+        }
         // 버림 표시는 떠나기가 확정된 끝에서 지움 (앞 물음에 '아니요', 뒤 물음에 '취소'면 이 장에 남는데,
         // 그때 수정이 표시 없이 남으면 다음 넘김에서 묻지도 저장하지도 않고 사라짐)
-        bool dropMask = false, dropLetter = false, dropResult = false;
+        bool dropMask = false, dropLetter = false, dropResult = false, dropRetouch = false;
         if (_maskDirty && autoSaveMask && !SaveMaskSidecar()) return false;   // 저장 실패 — 상태 줄에 까닭이 있다. 고친 것을 말없이 잃지 않게 이 장에 머문다
         if (_maskDirty)
         {
@@ -278,8 +288,11 @@ public partial class ResultWindow
             if (mr == MessageBoxResult.Yes) { if (!SaveMaskSidecar()) return false; }
             else dropMask = true;
         }
-        if (_letterDirty && _sidecar != null)
+        // 식자 탭의 수정과 손질 탭의 손질은 같은 물음으로 (둘 다 다시 식자해야 결과물에 들어감)
+        bool letterEdits = _letterDirty && _sidecar != null, retouchEdits = !retouchApplied && (_retouchDirty || _retouchFileStale) && _retouch != null && _sidecar != null;
+        if (letterEdits || retouchEdits)
         {
+            bool letterUnsaved = false, retouchUnsaved = false;   // 사이드카로도 못 남김
             // 다시 식자해 저장할지는 아래 경우가 아닐 때만 물음
             //  - 고친 장(✎): [고친 장 모두 다시 렌더링]이 새 글로 식자하니 글은 사이드카에만 남김
             //  - 결과 그림의 손 편집(_dirty): 다시 식자가 지우므로 글만 사이드카에 남기고 그림은 아래에서 따로 물음
@@ -287,16 +300,30 @@ public partial class ResultWindow
             bool askReletter = !(_canRerenderEdited && _pendingPages.Contains(_index)) && !_dirty && !_busy;
             if (askReletter)
             {
-                var lr = MessageBox.Show(Loc.T("식자 탭에서 고친 글·자리를 아직 결과물에 반영하지 않았다냥.\n다시 식자해서 저장할까냥?"), Loc.T("식자 수정"), MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                // 손질만 고쳤으면 손질의 물음으로 (예 = 다시 식자해 저장: ApplyLettering이 손질 레이어부터 씀)
+                var lr = letterEdits
+                    ? MessageBox.Show(Loc.T("식자 탭에서 고친 글·자리를 아직 결과물에 반영하지 않았다냥.\n다시 식자해서 저장할까냥?"), Loc.T("식자 수정"), MessageBoxButton.YesNoCancel, MessageBoxImage.Question)
+                    : MessageBox.Show(Loc.T("손질한 내용을 아직 결과물에 반영하지 않았다냥.\n다시 식자해서 저장할까냥?\n(아니요를 눌러도 손질은 남는다냥)"), Loc.T("손질"), MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
                 if (lr == MessageBoxResult.Cancel) return false;
                 if (lr == MessageBoxResult.Yes) { if (!(ApplyLettering() && Save())) return false; }
-                else dropLetter = true;
+                else
+                {
+                    // 아니요: 고친 글은 버리고 (전과 같음), 손질은 버리지 않고 레이어 파일로 남김 (결과물은 그대로 — 다음에 [저장]이나 다시 렌더링으로 들어감)
+                    dropLetter = letterEdits;
+                    if (retouchEdits) { if (SaveRetouchSidecar()) dropRetouch = true; else retouchUnsaved = true; }
+                }
             }
-            else if (!SaveLetterSidecar())
+            else
+            {
+                // 묻지 않는 경우: 둘 다 사이드카에 말없이 남김
+                if (letterEdits && !SaveLetterSidecar()) letterUnsaved = true;
+                if (retouchEdits && !SaveRetouchSidecar()) retouchUnsaved = true;
+            }
+            if (letterUnsaved || retouchUnsaved)
             {
                 // 저장 실패 → 버릴 길을 줌 (머물기만 하면 출력 폴더가 사라졌을 때 창을 못 닫음)
-                if (MessageBox.Show(Loc.T("식자 탭에서 고친 내용을 저장하지 못했다냥.\n버리고 계속할까냥?"), Loc.T("식자 수정"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return false;
-                dropLetter = true;
+                if (MessageBox.Show(letterUnsaved ? Loc.T("식자 탭에서 고친 내용을 저장하지 못했다냥.\n버리고 계속할까냥?") : Loc.T("손질한 내용을 저장하지 못했다냥.\n버리고 계속할까냥?"), letterUnsaved ? Loc.T("식자 수정") : Loc.T("손질"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return false;
+                (dropLetter, dropRetouch) = (letterEdits, retouchEdits);
             }
         }
         if (_dirty)
@@ -309,6 +336,7 @@ public partial class ResultWindow
         }
         if (dropMask) _maskDirty = false;
         if (dropLetter || _sidecar == null) _letterDirty = false;
+        if (dropRetouch || _sidecar == null) { _retouchDirty = false; _retouchFileStale = false; }
         if (dropResult) _dirty = false;
         return true;
     }
@@ -321,6 +349,7 @@ public partial class ResultWindow
     /// <summary>[저장] — 마스크 탭이면 마스크를, 아니면 결과 그림을 저장함</summary>
     private void BtnSave_Click(object sender, RoutedEventArgs e)
     {
+        if (RetouchMode) { RetouchSave(); return; }   // 손질 탭: 손질 저장 → 다시 식자 → 결과물
         if (MaskMode)
         {
             if (!HasStoredMask) { TxtStatus.Text = Loc.T("이 장은 저장 마스크가 없어 마스크를 저장하지 않는다냥 — [지우기]로 지운 뒤 [저장]하라냥"); return; }
@@ -401,6 +430,7 @@ public partial class ResultWindow
         if (!_busy) _img.Dispose();
         _redoCts?.Cancel();   // 다시 렌더링 중 닫으면 러너를 멈춘다 — 취소 없이 Dispose만 하면 닫힌 창 뒤에서 끝까지 돌아 결과물을 덮었다(하네스 실측, 최종 검수)
         _redoCts?.Dispose(); _redoCts = null;
+        ResetRetouch();   // base를 빌려 쓰므로 base보다 먼저 놓음
         _baseImg?.Dispose();
         DropLetterLive();
         ResetMaskState(null);
