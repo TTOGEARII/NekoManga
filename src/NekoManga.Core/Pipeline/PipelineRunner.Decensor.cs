@@ -10,19 +10,19 @@ namespace NekoManga.Core.Pipeline;
 public partial class PipelineRunner
 {
     /// <summary>검열 마스크만 필요할 때 (진단·검토 창 미리보기) — 종류 지도는 버린다.</summary>
-    public Mat? DetectCensorMask(Mat img, IReadOnlyList<Rect>? exclude, out string kindUsed, bool autoBubbles = false)
+    public Mat? DetectCensorMask(Mat img, IReadOnlyList<Rect>? exclude, out string kindUsed, bool autoBubbles = false, string? veilGroup = null)
     {
-        var mask = DetectCensorMask(img, exclude, out kindUsed, out var kinds, autoBubbles);
+        var mask = DetectCensorMask(img, exclude, out kindUsed, out var kinds, autoBubbles, veilGroup);
         kinds?.Dispose();
         return mask;
     }
 
     /// <summary>검열 마스크 + 종류 지도 — Aletheia Lens(막대·모자이크)에 기존 방식의 흰선 보완을 더한 것(AletheiaDecensor.Detect).
     /// 시험용 DetectorOverride가 있으면 그것이 감지한다(종류 지도 없음). ('이전 방식' CensorNet 1순위·규칙 폴백 경로는 2026-11-12 삭제.)</summary>
-    public Mat? DetectCensorMask(Mat img, IReadOnlyList<Rect>? exclude, out string kindUsed, out Mat? kinds, bool autoBubbles = false) =>
-        DetectCensor(img, exclude, out kindUsed, out kinds, autoBubbles);
+    public Mat? DetectCensorMask(Mat img, IReadOnlyList<Rect>? exclude, out string kindUsed, out Mat? kinds, bool autoBubbles = false, string? veilGroup = null) =>
+        DetectCensor(img, exclude, out kindUsed, out kinds, autoBubbles, veilGroup);
 
-    private Mat? DetectCensor(Mat img, IReadOnlyList<Rect>? exclude, out string kindUsed, out Mat? kinds, bool autoBubbles)
+    private Mat? DetectCensor(Mat img, IReadOnlyList<Rect>? exclude, out string kindUsed, out Mat? kinds, bool autoBubbles, string? veilGroup = null)
     {
         kinds = null;
         // 말풍선 오탐(실측 Confusion 12·21쪽: 흰 말풍선을 흰 검열로 봄)은 BuildMask의 텍스트 블록 필터가 걸러 주는데, 번역을 끄면
@@ -41,8 +41,13 @@ public partial class PipelineRunner
                 catch { /* 글자 감지 실패는 치명적이지 않다 — 필터 없이 진행 */ }
             }
         }
-        if (DetectorOverride != null) { kindUsed = "시험용 감지기"; return DetectorOverride(img, exclude); }   // loc:none
-        return Aletheia.Detect(img, exclude, out kindUsed, out kinds);
+        // 비치는 덧칠(재생성 모드): 감지기가 못 잡거나 헐렁하게 잡는 반투명 검열을 더함 — veilGroup은 앞서 잰 세기를 나눠 쓰는 묶음(원고 폴더)
+        bool veils = SeeThroughOn();
+        List<Rect>? otherTone = veils ? [] : null;
+        Mat? mask;
+        if (DetectorOverride != null) { kindUsed = "시험용 감지기"; mask = DetectorOverride(img, exclude); }   // loc:none
+        else mask = Aletheia.Detect(img, exclude, out kindUsed, out kinds, otherTone);
+        return veils ? AddSeeThrough(img, mask, ref kinds, ref kindUsed, otherTone, veilGroup) : mask;
     }
 
     /// <summary>검출의 이 비율 이상이 글 블록 안에 있고, 그 블록의 이 비율 이상을 덮으면 글을 지운 자리가 잡힌 것으로 본다.</summary>
@@ -94,14 +99,15 @@ public partial class PipelineRunner
     /// 파이프라인과 같은 복원 경로를 쓰므로 결과물의 성격이 일관된다.
     /// mode: "Basic" | "ComfyRegen" | "ComfyCustom" (옛 "Strong"·"DeepCream"은 2026-10-19, "ComfyLama"는 2026-11-12 폐기 — 모르는 값은 ArgumentException).</summary>
     /// <param name="regenSettings">재생성(ComfyRegen)에서만 쓰는 설정 — 결과 창이 '이 페이지만' 프롬프트·수치를 바꾼 사본(null이면 전역 설정).</param>
-    /// <param name="kinds">기본(Basic)에서만 쓰는 종류 지도 — 없으면 손으로 칠한 자리로 보고 전부 막대 모델로 지운다(Aletheia 수동 복원과 같다).</param>
+    /// <param name="kinds">종류 지도 — 기본(Basic)은 성분마다 모델을 고르는 데(없으면 전부 막대 모델), 재생성은 비치는 덧칠 조각을 가리는 데 쓴다(없으면 칠한 조각에서 덧칠을 찾는다).</param>
+    /// <param name="maskGrown">재생성에서만 — 넘긴 마스크가 저장 마스크보다 넓혀진 px(결과 창의 여유). 덧칠 둘레의 그만큼은 지우지 않는다.</param>
     /// <param name="sexMarks">재생성(ComfyRegen)에서만 — 사용자가 조각에 고른 성별(그림 좌표). 이 길은 사이드카가 없어 결과 창이 들고 있다가 넘긴다.</param>
     public async Task ManualDecensorAsync(Mat img, Mat mask, string mode,
-        IProgress<string>? status, CancellationToken ct, AppSettings? regenSettings = null, Mat? kinds = null, IReadOnlyList<SexMark>? sexMarks = null)
+        IProgress<string>? status, CancellationToken ct, AppSettings? regenSettings = null, Mat? kinds = null, IReadOnlyList<SexMark>? sexMarks = null, int maskGrown = 0)
     {
         // 커스텀은 검열 조각이 덮은 부위 전체(합집합 마스크 하나)를, 재생성 v3는 영역 계획(영역마다 자르기·종류별 태그)을 쓴다 — 파이프라인 Stage2와 같은 규칙
         using var wideMask = mode == "ComfyCustom" ? RegenMaskFor(img, mask, new BodyPartDetector(_onnx), regenSettings) : null;
-        var plan = mode == "ComfyRegen" ? RegenPlanFor(img, mask, new BodyPartDetector(_onnx), regenSettings, sexMarks) : null;
+        var plan = mode == "ComfyRegen" ? RegenPlanFor(img, mask, new BodyPartDetector(_onnx), regenSettings, sexMarks, kinds: kinds, liftGrow: maskGrown) : null;
         if (wideMask != null) mask = wideMask;
         switch (mode)
         {
@@ -162,11 +168,18 @@ public partial class PipelineRunner
     /// <paramref name="marks"/>: 사용자가 조각에 고른 성별(그림 좌표) — 근거보다 앞선다. 영역의 모양은 바꾸지 않는다.</summary>
     /// <param name="cumSource">질내사정의 자동 판단이 볼 그림 — 넘기지 않으면 <paramref name="img"/>. 채색된 장의 다시 렌더링은 img가 이미 한 번 다시 그려진 그림이라
     /// (지난번에 사정을 그렸으면 계속 사정, 안 그렸으면 계속 아님) 검열 제거 전 원고(.pre.png)를 넘긴다. 크기가 달라도 된다(상자를 옮긴다).</param>
-    internal List<RegenRegionInfo> RegenPlanFor(Mat img, Mat censorMask, BodyPartDetector? detector, AppSettings? s = null, IReadOnlyList<SexMark>? marks = null, Mat? cumSource = null)
+    /// <param name="kinds">종류 지도 — 비치는 덧칠(값 4)로 적힌 조각은 걷을 자리로, 막대·모자이크로 적힌 자리는 지울 근거로 (없으면 칠한 조각에서 덧칠을 찾음)</param>
+    /// <param name="veilGroup">앞서 잰 덧칠 세기를 나눠 쓰는 묶음 (원고 폴더)</param>
+    /// <param name="liftGrow">마스크를 넓힌 px (결과 창의 여유)</param>
+    internal List<RegenRegionInfo> RegenPlanFor(Mat img, Mat censorMask, BodyPartDetector? detector, AppSettings? s = null, IReadOnlyList<SexMark>? marks = null, Mat? cumSource = null,
+        Mat? kinds = null, string? veilGroup = null, int liftGrow = 0)
     {
         s ??= settings;
+        // 비치는 덧칠: 걷을 자리와 세기를 정해 계획에 실음 (kinds = 종류 지도, liftGrow = 결과 창의 여유로 마스크를 넓힌 px)
+        var (lift, liftK, detected) = s.RegenSeeThrough ? LiftFor(img, censorMask, kinds, veilGroup) : (null, 0, null);
+        using var liftOwner = lift; using var detectedOwner = detected;
         return RegenRegion.BuildRegions(censorMask, RegenPartsFor(img, detector, s), s.RegenRegionPad, s.RegenWholeRegion ? s.RegenRegionGrow : 0, img.Size(), s.RegenCropSize, s.RegenRegionConf, marks, RegenRegion.SplitReachFor(s),
-            cumSource != null ? CumRuleFor(cumSource, s, img.Size()) : CumRuleFor(img, s));
+            cumSource != null ? CumRuleFor(cumSource, s, img.Size()) : CumRuleFor(img, s), lift, liftK, detected, liftGrow);
     }
 
     /// <summary>시험용 이음새 — 질내사정의 자동 판단을 모델 없이 갈아 끼운다(<see cref="DetectorOverride"/>와 같은 쓰임).</summary>
@@ -319,16 +332,35 @@ public partial class PipelineRunner
         var rs = regenSettings ?? settings;
         int reach = RegenRegion.PasteReach(rs);
         var seeds = new List<long>();
+        ct.ThrowIfCancellationRequested();
+        // 비치는 덧칠은 영역을 돌기 전에 전부 걷음 — 앞 영역의 창에 뒤 영역의 덧칠이 덮인 채 비치지 않게. 아직 덮여 있을 때만(이미 걷힌 그림을 두 번 걷지 않게)
+        var lifted = new bool[regions.Count];
+        for (int k = 0; k < regions.Count; k++)
+        {
+            var r = regions[k];
+            if (r.Lift == null || r.LiftK <= 0 || !SeeThrough.StillVeiled(img, r.Lift, r.LiftK)) continue;
+            SeeThrough.Lift(img, r.Lift, r.LiftK);
+            lifted[k] = true;
+        }
         for (int k = 0; k < regions.Count; k++)
         {
             ct.ThrowIfCancellationRequested();
             var region = regions[k];
+            // 비치는 영역(조각이 전부 비치는 조각): 새로 그릴 것이 없음 — 세기 0이면 걷어 내기만 하고 넘어감(시드 칸은 채움: 고정 시드의 차례가 안 밀리게)
+            bool polish = region.SeeThrough;
+            if (polish && rs.RegenSeeThroughDenoise <= 0)
+            {
+                seeds.Add(RegenSeedFor(rs, lockedSeeds, k));
+                status?.Report(lifted[k] ? Loc.F($"비치는 검열을 걷어 냈다냥 ({k + 1}/{regions.Count})") : Loc.F($"이미 걷힌 자리라 그대로 뒀다냥 ({k + 1}/{regions.Count})"));
+                continue;
+            }
             var w = RegenCrop.WindowFor(region.Bounds, img.Size(), rs.RegenCropSize);
             // 자리별 태그(RegenTagsPerPiece): 남녀 조각이 이 그림에 같이 있으면 자리마다 그 성별의 태그만 — 나눌 것이 없으면 null(영역 하나에 한 줄)
             var areas = RegenSexAreas.For(region, w, rs);
             using var areasOwner = new Disposables(areas);
-            status?.Report(Loc.F($"재생성 중이다냥 ({k + 1}/{regions.Count}, {(areas != null ? RegenSexAreas.Note(areas, rs) + (RegenTags.CumUsed(RegenKind.Both, false, rs, region.Cum) ? Loc.T(" + 사정") : "") : RegenTags.Note(region.Sex, region.Sure, rs, region.Cum))})"));   // 어느 태그로 그리는지 보이게 — 남성 부위에 여성 태그가 들어갔는지 사용자가 알 수 있다
-            using var tight = rs.RegenEraseTight ? RegenRegion.TightenErase(img, region.Erase) : null;   // 막대 픽셀만 지우기(기본)
+            if (polish) status?.Report(lifted[k] ? Loc.F($"비치는 검열을 걷어 다듬는 중이다냥 ({k + 1}/{regions.Count})") : Loc.F($"걷힌 자리를 다듬는 중이다냥 ({k + 1}/{regions.Count})"));
+            else status?.Report(Loc.F($"재생성 중이다냥 ({k + 1}/{regions.Count}, {(areas != null ? RegenSexAreas.Note(areas, rs) + (RegenTags.CumUsed(RegenKind.Both, false, rs, region.Cum) ? Loc.T(" + 사정") : "") : RegenTags.Note(region.Sex, region.Sure, rs, region.Cum))})"));   // 어느 태그로 그리는지 보이게 — 남성 부위에 여성 태그가 들어갔는지 사용자가 알 수 있다
+            using var tight = !polish && rs.RegenEraseTight ? RegenRegion.TightenErase(img, region.Erase) : null;   // 막대 픽셀만 지우기(기본)
             var (crop, cropRegion, cropErase) = RegenCrop.CropAndScale(img, region.Region, tight ?? region.Erase, w);
             using (crop) using (cropRegion) using (cropErase)
             {
@@ -339,7 +371,7 @@ public partial class PipelineRunner
                 try
                 {
                     up = await client.UploadImageAsync(MosaicDetector.ToMaskedPng(crop, cropRegion), upName, ct);
-                    eraseUp = await client.UploadImageAsync(MosaicDetector.ToMaskedPng(crop, cropErase), eraseName, ct);
+                    if (!polish) eraseUp = await client.UploadImageAsync(MosaicDetector.ToMaskedPng(crop, cropErase), eraseName, ct);   // 비치는 영역은 지울 것이 없음(1단계 없는 그래프)
                     if (areas != null)
                     {
                         using var packed = RegenSexAreas.Pack(areas);
@@ -350,7 +382,7 @@ public partial class PipelineRunner
                     // 흰 조각 다시 그리기(2026-11-20, RegenWhiteCheck): 결과에 평평한 흰 조각이 남으면 첫 시드에서 끌어낸 시드로 다시 그려 덜 흰 것을 고른다 — 올린 입력은 그대로 쓰고 그래프의 시드만 바뀐다.
                     // 고정한 시드는 사용자가 붙잡은 결과라 다시 그리지 않는다(하네스는 retryLocked로 첫 시도만 적어 둔 시드로 재현하고 흰 조각을 다시 그린다)
                     bool locked = lockedSeeds != null && k < lockedSeeds.Count;
-                    int retries = locked && !retryLocked ? 0 : rs.RegenWhiteRetries;
+                    int retries = polish || (locked && !retryLocked) ? 0 : rs.RegenWhiteRetries;   // 비치는 영역은 새로 그린 조각이 없어 흰 조각을 볼 것도 없음
                     var tags = RegenTags.For(region.Sex, region.Sure, rs, region.Cum);
                     var areaTags = areas?.Select(a => a.Tags).ToList();
                     using var eraseWin = new Mat(region.Erase, w.Window);
@@ -361,7 +393,7 @@ public partial class PipelineRunner
                         long seed = RegenWhiteCheck.RetrySeed(first, attempt);
                         if (attempt > 0) status?.Report(Loc.F($"다시 그리는 중이다냥 ({k + 1}/{regions.Count}, 흰 조각 {RegenWhiteCheck.FlatWhiteCount(bestWhite)}개 → 새 시드 {attempt}/{retries})"));
                         Mat back;
-                        try { back = await RunRegenGraphAsync(client, comfyOutputDir, rs, up, eraseUp, areaUp, areaTags, tags, w, seed, ct); }
+                        try { back = await RunRegenGraphAsync(client, comfyOutputDir, rs, up, eraseUp, areaUp, areaTags, tags, w, seed, ct, stage1: !polish, denoise: polish ? rs.RegenSeeThroughDenoise : null); }
                         catch (Exception ex) when (attempt > 0 && !ct.IsCancellationRequested)
                         {
                             // 다시 그리다 실패(ComfyUI 거절·시간 초과·결과 없음)하면 첫 결과를 버리지 않는다 — 이미 전과 같은 그림이 있다(검수 2026-11-20). 취소는 그대로 올린다
@@ -396,8 +428,8 @@ public partial class PipelineRunner
     internal TimeSpan RegenTimeout { get; set; } = TimeSpan.FromMinutes(20);
 
     /// <summary>재생성 그래프를 한 번 돌려 창 크기의 결과를 돌려준다(없으면 던진다) — 출력 파일은 읽은 뒤 바로 치운다(올린 입력은 호출부가 시도를 다 마친 뒤 치운다).</summary>
-    private async Task<Mat> RunRegenGraphAsync(ComfyClient client, string comfyOutputDir, AppSettings rs, string up, string eraseUp, string? areaUp, List<string>? areaTags,
-        string tags, RegenWindow w, long seed, CancellationToken ct)
+    private async Task<Mat> RunRegenGraphAsync(ComfyClient client, string comfyOutputDir, AppSettings rs, string up, string? eraseUp, string? areaUp, List<string>? areaTags,
+        string tags, RegenWindow w, long seed, CancellationToken ct, bool stage1 = true, double? denoise = null)
     {
         var outPrefix = NextOutputPrefix("regenout");
         ComfyClient.ComfyResult? r = null;
@@ -405,7 +437,7 @@ public partial class PipelineRunner
         Mat outImg;
         try
         {
-            var graph = WorkflowBuilder.BuildRegenCrop(rs, up, eraseUp, outPrefix, tags, w.SendW, w.SendH, seed, areaUp, areaTags);
+            var graph = WorkflowBuilder.BuildRegenCrop(rs, up, eraseUp, outPrefix, tags, w.SendW, w.SendH, seed, areaUp, areaTags, stage1, denoise);
             pid = await client.QueuePromptAsync(graph, ct);
             r = await client.WaitAsync(pid, comfyOutputDir, RegenTimeout, ct);
             if (r.OutputFiles.Count == 0) throw new InvalidOperationException(Loc.T("재생성 결과 파일이 없다냥."));

@@ -68,7 +68,7 @@ public static class Program
             {
                 using var im = NekoManga.Core.ImgIo.Read(p);
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                using var mk = runner0.DetectCensorMask(im, null, out var kind, out var kindsMap);
+                using var mk = runner0.DetectCensorMask(im, null, out var kind, out var kindsMap, veilGroup: Path.GetDirectoryName(Path.GetFullPath(p)));
                 using var kindsDispose = kindsMap;
                 if (mk == null) { Console.WriteLine($"{Path.GetFileName(p)}: 검열 없음 ({kind})"); continue; }
                 int px = OpenCvSharp.Cv2.CountNonZero(mk);
@@ -156,6 +156,45 @@ public static class Program
                     parts.Select(d => string.Join(' ', d.Cls, d.Conf.ToString("F4", ic), d.Box.X, d.Box.Y, d.Box.Width, d.Box.Height)));
                 File.AppendAllLines(Path.Combine(Path.GetDirectoryName(p)!, "bodytest.log"),
                     new[] { $"{Path.GetFileName(p)} [conf≥{confB:F2}]: penis {parts.Count(d => d.Cls == NekoManga.Core.Engine.BodyPartDetector.ClsPenis)} pussy {parts.Count(d => d.Cls == NekoManga.Core.Engine.BodyPartDetector.ClsPussy)} ({swB.ElapsedMilliseconds}ms)" });
+            }
+            return;
+        }
+
+        // 비치는 덧칠 찾기 단독 (2026-12-03): --seethrough [--conf 0.12] <이미지...>
+        //   부위 감지 상자(임계 이상의 penis·pussy)를 씨앗으로 SeeThrough.Find → seethrough.log(쪽마다 덧칠 수·세기·꼭대기, 덧칠마다 잰 값) — 그림은 안 씀
+        //   NEKO_SEETHROUGH_DUMP=1이면 <이미지>.veil.png(마스크)도. 앞쪽들에서 잰 꼭대기의 가운데값을 다음 쪽에 넘김(셋부터 — 러너는 폴더마다, 여기는 넘긴 쪽 전체를 한 묶음으로)
+        var veilIdx = Array.IndexOf(args, "--seethrough");
+        if (veilIdx >= 0)
+        {
+            var settingsS = NekoManga.Core.AppSettings.Load();
+            using var envS = new NekoManga.Core.Engine.OnnxEnv(settingsS);
+            var detS = new NekoManga.Core.Engine.BodyPartDetector(envS);
+            float confS = (float)settingsS.RegenRegionConf;
+            var cfS = Array.IndexOf(args, "--conf");
+            if (cfS >= 0 && cfS + 1 < args.Length) float.TryParse(args[cfS + 1], System.Globalization.CultureInfo.InvariantCulture, out confS);
+            bool dumpS = Environment.GetEnvironmentVariable("NEKO_SEETHROUGH_DUMP") == "1";
+            var icS = System.Globalization.CultureInfo.InvariantCulture;
+            var topsS = new List<int>();
+            foreach (var p in args.Skip(veilIdx + 1).Where(File.Exists))
+            {
+                using var imS = NekoManga.Core.ImgIo.Read(p);
+                if (imS.Empty()) { Console.WriteLine($"FAIL {Path.GetFileName(p)}: 이미지를 읽지 못했어요"); continue; }
+                var seedsS = detS.IsReady
+                    ? detS.Detect(imS, confS).Where(d => d.Cls is NekoManga.Core.Engine.BodyPartDetector.ClsPenis or NekoManga.Core.Engine.BodyPartDetector.ClsPussy).Select(d => d.Box).ToList()
+                    : new List<OpenCvSharp.Rect>();
+                int? priorS = topsS.Count >= 3 ? topsS.OrderBy(t => t).ElementAt(topsS.Count / 2) : null;   // 러너와 같게: 확인된 쪽이 셋부터
+                var swS = System.Diagnostics.Stopwatch.StartNew();
+                using var foundS = NekoManga.Core.Decensor.SeeThrough.Find(imS, seedsS, priorS);
+                long msS = swS.ElapsedMilliseconds;
+                var linesS = new List<string> { string.Create(icS, $"{Path.GetFileName(p)}: seeds {seedsS.Count} veils {foundS?.Items.Count ?? 0} k {foundS?.K ?? 0:F3} top {foundS?.Top ?? 0} area {foundS?.Items.Sum(v => v.Area) ?? 0} prior {priorS?.ToString() ?? "-"} ({msS}ms)") };
+                if (foundS != null)
+                {
+                    topsS.Add(foundS.Top);
+                    foreach (var v in foundS.Items)
+                        linesS.Add(string.Create(icS, $"  box {v.Box.X} {v.Box.Y} {v.Box.Width} {v.Box.Height} area {v.Area} k {v.K:F3} lined {v.Lined:F2} flat {v.Flat:F3} step {v.StepBefore:F0}->{v.StepAfter:F0} cells {v.Cells} whites {v.WhiteCells}"));
+                    if (dumpS) NekoManga.Core.ImgIo.Write(p + ".veil.png", foundS.Mask);
+                }
+                File.AppendAllLines(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(p))!, "seethrough.log"), linesS);
             }
             return;
         }
@@ -262,7 +301,8 @@ public static class Program
                 var swM = System.Diagnostics.Stopwatch.StartNew();
                 // NEKO_MASKTEST_CTD=1 이면 파이프라인처럼 글자 감지 블록으로 말풍선 필터까지 돌린다 (기본은 꺼짐 — 기존 측정치와 비교 가능하게)
                 using var mk = runnerM.DetectCensorMask(im, null, out var kind,
-                    autoBubbles: Environment.GetEnvironmentVariable("NEKO_MASKTEST_CTD") == "1");
+                    autoBubbles: Environment.GetEnvironmentVariable("NEKO_MASKTEST_CTD") == "1",
+                    veilGroup: Path.GetDirectoryName(Path.GetFullPath(p)));   // 비치는 덧칠의 앞서 잰 세기는 폴더마다(앱과 같게)
                 int px = mk == null ? 0 : OpenCvSharp.Cv2.CountNonZero(mk);
                 File.AppendAllLines(Path.Combine(Path.GetDirectoryName(p)!, "masktest.log"),
                     [$"{Path.GetFileName(p)}: {px}px | {kind} ({swM.ElapsedMilliseconds}ms)"]);

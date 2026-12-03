@@ -149,6 +149,8 @@ public partial class SettingsWindow
         SelectComboByTag(CmbRegenInpaintControl, s.RegenInpaintControl);
         TxtRegenInpaintCnStr.Text = s.RegenInpaintCnStrength.ToString(CultureInfo.InvariantCulture);
         ChkRegenEraseTight.IsChecked = s.RegenEraseTight;
+        ChkRegenSeeThrough.IsChecked = s.RegenSeeThrough;
+        TxtRegenSeeThroughDenoise.Text = s.RegenSeeThroughDenoise.ToString(CultureInfo.InvariantCulture);
         TxtRegenWhiteRetries.Text = s.RegenWhiteRetries.ToString();
         ChkRegenWhole.IsChecked = s.RegenWholeRegion;
         TxtRegenRegionConf.Text = s.RegenRegionConf.ToString(CultureInfo.InvariantCulture);

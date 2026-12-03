@@ -86,14 +86,15 @@ public partial class ResultWindow
 
     /// <summary>2차와 같은 영역 계획으로 조각을 센다(백그라운드에서 — 창의 Mat을 만지지 않는다). <paramref name="maskPlain"/>: 저장되는 마스크의 사본,
     /// <paramref name="partsRun"/>·<paramref name="runSize"/>: 2차가 그리는 그림의 좌표로 된 부위 상자와 그 크기. 돌려주는 조각은 마스크 좌표.</summary>
-    private static List<(RegenPiece Piece, bool Mixed)> SexPlan(Mat maskPlain, IReadOnlyList<BodyPart> partsRun, Size runSize, double pad, double grow, int cropSize, double conf, IReadOnlyList<SexMark> marks, int splitReach, CumRule? cum = null)
+    private static List<(RegenPiece Piece, bool Mixed)> SexPlan(Mat maskPlain, IReadOnlyList<BodyPart> partsRun, Size runSize, double pad, double grow, int cropSize, double conf, IReadOnlyList<SexMark> marks, int splitReach, CumRule? cum = null, Mat? kinds = null)
     {
         bool same = runSize.Width <= 0 || runSize == maskPlain.Size();
         using Mat? resized = same ? null : new Mat();
         if (!same) Cv2.Resize(maskPlain, resized!, runSize, 0, 0, InterpolationFlags.Nearest);
         var m = same ? maskPlain : resized!;
         double fx = (double)m.Width / maskPlain.Width, fy = (double)m.Height / maskPlain.Height;
-        var plan = RegenRegion.BuildRegions(m, partsRun, pad, grow, m.Size(), cropSize, conf, SexMarks.Scaled(marks, fx, fy), splitReach, cum);
+        using var lift = RegenRegion.LiftOf(m, kinds);   // 비치는 검열 조각은 2차처럼 넓히지 않고 묶음 (kinds = 종류 지도, 없으면 전과 같음)
+        var plan = RegenRegion.BuildRegions(m, partsRun, pad, grow, m.Size(), cropSize, conf, SexMarks.Scaled(marks, fx, fy), splitReach, cum, lift: lift);
         try
         {
             RegenPiece ToMask(RegenPiece p) => same ? p : p with

@@ -12,6 +12,7 @@ Drag in your images and click one button.
   - A glossary keeps names and other fixed terms consistent. DeepSeek and Grok also support a translation guide (honorifics, tone) and whole-chapter review.
 - 🙈 **Censorship removal** — Finds bars and mosaics and removes them. You can correct the detected areas before removal.
   - Restoration: Basic (fast) · Regeneration (SDXL) · Custom ComfyUI workflow
+  - Regeneration lifts translucent black censors and reuses the drawing beneath.
 - 🎨 **Automatic colorization** — Turns black-and-white pages into color. Add a color cover and the characters' colors follow it.
 
 With censorship removal and translation both on, censorship is removed first, and translation and lettering run on the cleaned page. If translation fails, the censorship removal result is still saved.

@@ -358,7 +358,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         // 번역이 먼저 돌던 때는 글을 지운 그림에서 찾았다 — 흰 글이 든 검은 글 상자가 글이 지워지며 온통 검은 네모가 되어 '막대'로 잡혔고(기본 복원이 그 상자를 뭉갰다), 원고에서 잡히던 자리가 빠지기도 했다
         // (실측: 한 화 90쪽 가운데 16쪽이 달랐다 — 새 자리 14곳·사라진 자리 5곳. 글 블록과 거의 같은 자리의 검출만 걷어 내는 DropTextEraseHits로는 못 막았다 — 이제 부르지 않는다).
         // 검열 추적: Aletheia Lens(막대·모자이크) + 전용 AI·규칙의 보완(AletheiaDecensor.Detect)
-        var mask = DetectCensor(img, [], out var kindUsed, out var kinds, autoBubbles: settings.DecensorBubbleFilter);
+        var mask = DetectCensor(img, [], out var kindUsed, out var kinds, autoBubbles: settings.DecensorBubbleFilter, veilGroup: Path.GetDirectoryName(pg.File));
         pg.Kinds = kinds;
         pg.Summary = kindUsed;
         if (settings.DecensorTarget == "Auto")
@@ -446,7 +446,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                 // 사용자가 조각에 고른 성별(결과 창의 ♂/♀ 표시)은 재생성 직전에 사이드카에서 읽는다 — 차례를 기다리는 사이에 고른 것도 따라간다. 못 읽으면(잠김) 그 장의 실패
                 // 채색 뒤 그림에서 시작한 다시 렌더링: 이 그림은 이미 한 번 다시 그려졌다 — 질내사정의 자동 판단은 검열 제거 전 원고에서 본다(검수 2026-11-16)
                 using var cumPre = pg.Colorized && MaskSidecar.HasPre(pg.OutPath) ? ImgIo.Read(MaskSidecar.PrePathFor(pg.OutPath), ImreadModes.Color) : null;
-                var plan = RegenPlanFor(img, mask, cx.BodyParts, marks: SexMarksFor(pg.OutPath, pg.File, img.Size()), cumSource: cumPre is { } pre0 && !pre0.Empty() ? pre0 : null);
+                var plan = RegenPlanFor(img, mask, cx.BodyParts, marks: SexMarksFor(pg.OutPath, pg.File, img.Size()), cumSource: cumPre is { } pre0 && !pre0.Empty() ? pre0 : null,
+                    kinds: pg.Kinds, veilGroup: Path.GetDirectoryName(pg.File), liftGrow: pg.MaskGrown);
                 try
                 {
                     // 이 장의 시드를 고정해 두었으면 그 시드로 — 재생성 직전에 읽어, 차례를 기다리는 사이의 고정·해제도 따라간다. 쓴 시드는 결과물을 쓴 뒤 사이드카에 적는다(FinishMaskSidecar)

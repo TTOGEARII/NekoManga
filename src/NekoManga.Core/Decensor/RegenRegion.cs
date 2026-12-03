@@ -15,12 +15,104 @@ namespace NekoManga.Core.Decensor;
 public static class RegenRegion
 {
     /// <summary>censorMask: CV_8UC1(255=검열). parts: 부위 상자(그림 좌표). 돌려주는 마스크는 새 Mat(호출자가 해제). (합집합 — 커스텀 워크플로·결과 창 미리보기용)</summary>
-    public static Mat Build(Mat censorMask, IReadOnlyList<Rect> parts, double pad, double growRatio)
+    /// <param name="lift">비치는 덧칠을 걷을 자리 (없으면 null) — 그 자리뿐인 조각은 부위로 안 넓히고 둘레 8px만</param>
+    /// <param name="liftGrow">마스크를 넓힌 px (결과 창의 여유)</param>
+    public static Mat Build(Mat censorMask, IReadOnlyList<Rect> parts, double pad, double growRatio, Mat? lift = null, int liftGrow = 0)
     {
         var region = new Mat(censorMask.Size(), MatType.CV_8UC1, Scalar.Black);
-        foreach (var piece in Pieces(censorMask)) DrawPiece(region, piece, parts.Select(p => (p, RegenKind.Unknown)).ToList(), pad, growRatio);
+        var typed = parts.Select(p => (p, RegenKind.Unknown)).ToList();
+        foreach (var piece in Pieces(censorMask))
+        {
+            // 비치는 조각(걷을 자리가 있고 지울 것이 안 남는 조각)은 부위로 넓히지 않음 — 걷은 자리 둘레만
+            if (lift != null && PieceLift(censorMask, lift, piece) is { } pieceLift)
+            {
+                using (pieceLift)
+                {
+                    using var cut = CutAwayFromLift(censorMask, pieceLift, null, liftGrow, piece);
+                    if (Cv2.CountNonZero(cut) < EraseMin) { OrGrown(region, pieceLift, SeeThroughMargin); continue; }
+                }
+            }
+            DrawPiece(region, piece, typed, pad, growRatio);
+        }
         Cv2.BitwiseOr(region, censorMask, region);
         return region;
+    }
+
+    /// <summary>비치는 조각의 영역 여백 — 걷은 자리 둘레를 이만큼까지 같이 다듬음. 섞인 조각에서는 이 밖이 지울 자리</summary>
+    public const int SeeThroughMargin = 8;
+    /// <summary>이보다 적게 남는 지울 자리는 가장자리 부스러기 — 비치는 조각으로 침</summary>
+    private const int EraseMin = 30;
+
+    /// <summary>종류 지도에 비치는 덧칠로 적힌 자리 가운데 지금 마스크에 남은 것 (사용자가 검토에서 지운 덧칠은 빠짐)</summary>
+    /// <param name="kinds">종류 지도 (크기가 다르면 마스크 크기로 맞춰 봄)</param>
+    /// <returns>걷을 자리(마스크 크기 8U), 없으면 null</returns>
+    public static Mat? LiftOf(Mat mask, Mat? kinds)
+    {
+        if (kinds == null || kinds.Empty()) return null;
+        var lift = new Mat();
+        Cv2.InRange(kinds, new Scalar(CensorKind.SeeThrough), new Scalar(CensorKind.SeeThrough), lift);
+        if (lift.Size() != mask.Size()) Cv2.Resize(lift, lift, mask.Size(), 0, 0, InterpolationFlags.Nearest);
+        Cv2.BitwiseAnd(lift, mask, lift);
+        if (Cv2.CountNonZero(lift) > 0) return lift;
+        lift.Dispose();
+        return null;
+    }
+
+    /// <summary>조각 상자 안의 검열 픽셀 가운데 걷을 자리 (쪽 크기 8U), 없으면 null</summary>
+    private static Mat? PieceLift(Mat censorMask, Mat lift, Rect piece)
+    {
+        var own = new Mat(censorMask.Size(), MatType.CV_8UC1, Scalar.Black);
+        using (var m = new Mat(censorMask, piece)) using (var l = new Mat(lift, piece)) using (var dst = new Mat(own, piece)) Cv2.BitwiseAnd(m, l, dst);
+        if (Cv2.CountNonZero(own) > 0) return own;
+        own.Dispose();
+        return null;
+    }
+
+    /// <summary>손칠의 헐렁함으로 봐주는 폭 — 조각이 덧칠에서 이 안쪽까지만 칠해졌으면 둘레는 멀쩡한 그림으로 보고 안 지움 (붓 반지름쯤, 쪽 너비에 비례)</summary>
+    internal static int SlopMargin(int maskWidth) => Math.Max(32, (int)Math.Round(40 * SeeThrough.ScaleFor(maskWidth)));
+
+    /// <summary>걷을 자리가 있는 조각에서 그래도 지울 자리: 감지기가 막대·모자이크로 적은 곳과, 덧칠에서 멀리(헐렁함의 폭 넘게) 뻗게 칠한 조각의 여백 밖 전부</summary>
+    /// <param name="liftGrow">마스크를 넓힌 px (결과 창의 여유) — 여백·헐렁함의 폭에 더함</param>
+    /// <param name="detected">감지기가 막대·모자이크·보완으로 적은 자리 (종류 지도가 없으면 null)</param>
+    /// <returns>지울 자리 (쪽 크기 8U) — 받은 쪽이 치움</returns>
+    private static Mat CutAwayFromLift(Mat censorMask, Mat pieceLift, Mat? detected, int liftGrow, Rect piece)
+    {
+        var cut = new Mat(censorMask.Size(), MatType.CV_8UC1, Scalar.Black);
+        int grown = Math.Max(0, liftGrow);
+        using var m = new Mat(censorMask, piece); using var l = new Mat(pieceLift, piece); using var dst = new Mat(cut, piece);
+        // 걷을 자리에서 reach보다 먼 조각 픽셀 (걷을 자리는 조각 안에만 있으므로 조각 상자 안에서만 불려도 같음)
+        Mat Beyond(int reach)
+        {
+            var far = new Mat();
+            using (var ell = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(2 * reach + 1, 2 * reach + 1))) Cv2.Dilate(l, far, ell);
+            Cv2.BitwiseNot(far, far);
+            Cv2.BitwiseAnd(m, far, far);
+            return far;
+        }
+        // 헐렁함의 폭보다 멀리 뻗은 데가 있으면 일부러 칠한 자리 — 여백 밖을 전부 지움. 없으면 둘레는 멀쩡한 그림이라 안 지움
+        bool reaching;
+        using (var slop = Beyond(SlopMargin(censorMask.Cols) + grown)) reaching = Cv2.CountNonZero(slop) >= EraseMin;
+        if (reaching)
+        {
+            using var far = Beyond(SeeThroughMargin + grown);
+            far.CopyTo(dst);
+        }
+        if (detected != null)
+        {
+            using var hit = new Mat(); using var notLift = new Mat();
+            using (var d = new Mat(detected, piece)) Cv2.BitwiseAnd(m, d, hit);
+            Cv2.BitwiseNot(l, notLift);
+            Cv2.BitwiseAnd(hit, notLift, hit);
+            Cv2.BitwiseOr(dst, hit, dst);
+        }
+        return cut;
+    }
+
+    private static void OrGrown(Mat region, Mat mask, int px)
+    {
+        using var grown = new Mat();
+        using (var ell = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(2 * px + 1, 2 * px + 1))) Cv2.Dilate(mask, grown, ell);
+        Cv2.BitwiseOr(region, grown, region);
     }
 
     /// <summary>성별의 **근거로만** 쓰는 약한 부위 상자의 하한. 영역의 모양과 종류는 임계(RegenRegionConf, 기본 0.12) 이상의 상자만 정하고,
@@ -47,8 +139,12 @@ public static class RegenRegion
     /// strongConf에는 기본값을 두지 않는다 — 빠뜨리면 약한 상자가 말없이 영역을 넓힌다(복원 결과가 바뀐다).
     /// <paramref name="splitReach"/>: 0 이상이면 떨어진 자리를 따로 둔다 — 붙이는 범위(영역 상자 + 이 px)가 겹칠 때만 합친다(<see cref="SplitReachFor"/>, 설정 RegenSplitRegions). 음수면 옛 규칙(상대 창 안에 보이면 합친다).
     /// <paramref name="cum"/>: 질내사정의 자동 판단(<see cref="CumRule"/>) — 남성이 아닌 조각 가운데 사용자가 표시하지 않은 것만 묻는다. null이면 표시한 조각만 사정으로 친다. 영역의 모양은 바꾸지 않는다.</summary>
+    /// <param name="lift">비치는 덧칠을 걷을 자리 (마스크 크기 8U, 없으면 null) — 그 자리뿐인 조각은 안 지우고 부위로 넓히지도 않음</param>
+    /// <param name="liftK">덧칠의 세기 (영역이 들고 감, 0이면 안 걷음)</param>
+    /// <param name="detected">감지기가 막대·모자이크·보완으로 적은 자리 — 걷을 자리가 있는 조각에서도 지움 (종류 지도가 없으면 null)</param>
+    /// <param name="liftGrow">마스크를 넓힌 px (결과 창의 여유) — 그만큼의 테는 걷을 자리의 둘레로 봄</param>
     public static List<RegenRegionInfo> BuildRegions(Mat censorMask, IReadOnlyList<BodyPart> parts, double pad, double growRatio, Size img, int cropSize, double strongConf,
-        IReadOnlyList<SexMark>? marks = null, int splitReach = -1, CumRule? cum = null)
+        IReadOnlyList<SexMark>? marks = null, int splitReach = -1, CumRule? cum = null, Mat? lift = null, double liftK = 0, Mat? detected = null, int liftGrow = 0)
     {
         // 점수는 float, 설정의 임계는 double — float로 맞춰 견준다((float)0.12 < 0.12라 double로 견주면 감지기가 받던 0.12f짜리 상자가 약한 상자로 떨어진다)
         var typed = parts.Where(p => p.Conf >= (float)strongConf)
@@ -61,12 +157,35 @@ public static class RegenRegion
         {
             var piece = BoxOf(stats, c);
             var region = new Mat(censorMask.Size(), MatType.CV_8UC1, Scalar.Black);
-            var kind = DrawPiece(region, piece, typed, pad, growRatio);
             var erase = new Mat(censorMask.Size(), MatType.CV_8UC1, Scalar.Black);
             using (var roiSrc = new Mat(censorMask, piece)) using (var roiDst = new Mat(erase, piece)) roiSrc.CopyTo(roiDst);   // 조각 상자 안의 검열 픽셀만
-            Cv2.BitwiseOr(region, erase, region);
+            RegenKind kind;
+            var pieceLift = lift != null ? PieceLift(censorMask, lift, piece) : null;
+            bool seeThrough = false;
+            if (pieceLift != null)
+            {
+                // 걷을 자리가 있는 조각: 덧칠에서 떨어져 칠해진 곳·감지기가 막대로 적은 곳만 지움. 그런 것이 없으면 비치는 조각 —
+                // 지울 것 없이, 부위로 넓히지도 않고(밑그림을 아니까) 걷은 자리 둘레만 다듬음
+                var cut = CutAwayFromLift(censorMask, pieceLift, detected, liftGrow, piece);
+                seeThrough = Cv2.CountNonZero(cut) < EraseMin;
+                if (seeThrough)
+                {
+                    cut.SetTo(Scalar.Black);
+                    using var unused = new Mat(censorMask.Size(), MatType.CV_8UC1, Scalar.Black);
+                    kind = DrawPiece(unused, piece, typed, pad, 0);   // 종류(태그)는 전처럼 겹치는 부위 상자로
+                    OrGrown(region, pieceLift, SeeThroughMargin);
+                }
+                else kind = DrawPiece(region, piece, typed, pad, growRatio);
+                Cv2.BitwiseOr(region, erase, region);
+                erase.Dispose(); erase = cut;
+            }
+            else
+            {
+                kind = DrawPiece(region, piece, typed, pad, growRatio);
+                Cv2.BitwiseOr(region, erase, region);
+            }
             var bounds = BoundingBox(region);
-            result.Add(new RegenRegionInfo(bounds, region, erase, kind));
+            result.Add(new RegenRegionInfo(bounds, region, erase, kind, Lift: pieceLift, LiftK: pieceLift != null ? liftK : 0, SeeThrough: seeThrough));
             pieces.Add([c]);
         }
         // 한쪽 영역이 다른 쪽 창 안에 보이면 하나로 — 그 창에 검열 조각이 그대로 비치고, 되돌려 붙이는 범위(영역+reach)도 겹칠 수 있다.
@@ -95,7 +214,15 @@ public static class RegenRegion
                     }
                     Cv2.BitwiseOr(result[i].Region, result[j].Region, result[i].Region);
                     Cv2.BitwiseOr(result[i].Erase, result[j].Erase, result[i].Erase);
-                    result[i] = result[i] with { Bounds = result[i].Bounds | result[j].Bounds, Kind = RegenTags.Combine(result[i].Kind, result[j].Kind) };
+                    // 걷을 자리는 합치고, 비치는 영역은 조각이 전부 비치는 조각일 때만
+                    var mergedLift = result[i].Lift;
+                    if (result[j].Lift != null)
+                    {
+                        if (mergedLift == null) mergedLift = result[j].Lift!.Clone();
+                        else Cv2.BitwiseOr(mergedLift, result[j].Lift!, mergedLift);
+                    }
+                    result[i] = result[i] with { Bounds = result[i].Bounds | result[j].Bounds, Kind = RegenTags.Combine(result[i].Kind, result[j].Kind),
+                        Lift = mergedLift, LiftK = Math.Max(result[i].LiftK, result[j].LiftK), SeeThrough = result[i].SeeThrough && result[j].SeeThrough };
                     result[j].Dispose(); result.RemoveAt(j);
                     pieces[i].AddRange(pieces[j]); pieces.RemoveAt(j);
                     merged = true; break;
@@ -350,7 +477,7 @@ public static class RegenRegion
     /// 영역 계획을 만드는 곳(러너·결과 창의 조각 표시)은 전부 이것을 넘긴다 — 한쪽만 빠뜨리면 창에 보이는 묶음과 실제로 그리는 묶음이 달라진다.</summary>
     public static int SplitReachFor(AppSettings s) => s.RegenSplitRegions ? PasteReach(s) : -1;
 
-    private static IEnumerable<Rect> Pieces(Mat censorMask)
+    internal static IEnumerable<Rect> Pieces(Mat censorMask)
     {
         using var labels = new Mat(); using var stats = new Mat(); using var centroids = new Mat();
         int n = Cv2.ConnectedComponentsWithStats(censorMask, labels, stats, centroids, PixelConnectivity.Connectivity8);
@@ -400,12 +527,15 @@ public static class RegenRegion
 /// Sex: 태그를 고르는 성별 — 티끌 아닌 조각이 전부 같은 한쪽이면 Male·Female(그쪽 태그만), 아니면 Both(남녀 같이). 조각의 성별은 약한 근거와 사용자의 표시까지 본 것이라 Kind와 다를 수 있다.
 /// PieceList: 영역에 든 조각들. SexMap: 조각마다 성별이 다를 때만 — 그림 크기 CV_8UC1, 조각 픽셀에 RegenRegion.MaleCode·FemaleCode·BothCode(자리별 태그의 재료).</summary>
 public sealed record RegenRegionInfo(Rect Bounds, Mat Region, Mat Erase, RegenKind Kind, RegenKind Sex = RegenKind.Both, IReadOnlyList<RegenPiece>? PieceList = null, Mat? SexMap = null,
-    bool Cum = false) : IDisposable   // Cum: 이 영역의 조각 가운데 질내사정인 것이 있다 — 여성 태그가 들어가는 자리에 사정 태그를 더한다(RegenTags.For)
+    bool Cum = false,   // Cum: 이 영역의 조각 가운데 질내사정인 것이 있다 — 여성 태그가 들어가는 자리에 사정 태그를 더한다(RegenTags.For)
+    Mat? Lift = null,   // 비치는 덧칠을 걷을 자리(쪽 크기 8U) — 지우지 않고 걷어 낸 그림을 생성의 입력으로 씀(SeeThrough). 없으면 null
+    double LiftK = 0,   // 그 덧칠의 세기(0이면 못 잼 — 걷지 않음: 이미 걷힌 그림)
+    bool SeeThrough = false) : IDisposable   // 이 영역의 조각이 전부 비치는 조각 — 새로 그리는 1단계 없이 약하게 다듬기만
 {
     /// <summary>한쪽 성별로 정해졌다 — 그쪽 태그만 넣는다(RegenTags.For).</summary>
     public bool Sure => Sex is RegenKind.Male or RegenKind.Female;
     public IReadOnlyList<RegenPiece> Pieces => PieceList ?? [];
-    public void Dispose() { Region.Dispose(); Erase.Dispose(); SexMap?.Dispose(); }
+    public void Dispose() { Region.Dispose(); Erase.Dispose(); SexMap?.Dispose(); Lift?.Dispose(); }
 }
 
 /// <summary>영역 안의 검열 조각 하나(마스크의 8연결 성분) — Box: 상자, Area: 픽셀 수, Sex: 성별(사용자가 고른 것이 있으면 그것, 없으면 부위 감지의 근거 — 근거가 없으면 Unknown),

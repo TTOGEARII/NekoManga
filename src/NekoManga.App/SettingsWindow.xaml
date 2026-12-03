@@ -544,6 +544,14 @@
                                     </DockPanel>
                                     <CheckBox x:Name="ChkRegenEraseTight" Content="조각에서 검은 막대만 지우고 그린다냥 (막대 사이의 윤곽은 남긴다냥)" Foreground="{DynamicResource NekoText}" Margin="0,6,0,0"
                                               ToolTip="끄면 조각을 통째로 지우고 그린다냥. 흰 막대·모자이크는 켜 두어도 통째로 지운다냥"/>
+                                    <!-- 비치는 검열(반투명한 검은 덧칠, 2026-12-03 사용자 요청): 걷어 내고 그 밑그림을 생성의 입력으로 -->
+                                    <CheckBox x:Name="ChkRegenSeeThrough" Content="비치는 검열은 걷어 내고 밑그림을 살려 쓴다냥" Foreground="{DynamicResource NekoText}" Margin="0,6,0,0"
+                                              ToolTip="반투명한 검은 검열 아래에 비치는 그림을 되살려 생성에 넣는다냥. 끄면 전처럼 조각을 지우고 새로 그린다냥"/>
+                                    <DockPanel Style="{StaticResource SetRow}">
+                                        <TextBlock Text="비치는 자리 다듬기" Style="{StaticResource SetLabel}"/>
+                                        <TextBox DockPanel.Dock="Left" x:Name="TxtRegenSeeThroughDenoise" Width="70" HorizontalAlignment="Left" ToolTip="걷어 낸 자리를 얼마나 다시 그릴지다냥. 0이면 걷어 내기만 하고 그리지 않는다냥"/>
+                                        <TextBlock Text="0 ~ 1 (0 = 걷어 내기만)" Style="{StaticResource SetRange}"/>
+                                    </DockPanel>
                                     <TextBlock Style="{StaticResource SetHint}" Text="재생성 v3: 영역마다 잘라 SDXL 두 단계로 그린다냥.&#10;· 범위 밖 값은 저장할 때 잘린다냥."/>
 
                                     <!-- 부위 통째 다시 그리기 (2026-11-12, 사용자 요청): 재생성·커스텀만 — 검열 조각이 덮은 부위 전체를 다시 그린다 -->

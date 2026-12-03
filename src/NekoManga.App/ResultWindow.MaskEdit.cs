@@ -40,6 +40,7 @@ public partial class ResultWindow
     private Mat? _maskMat;        // 원본 크기 CV_8UC1, 255=지울 곳 (창이 소유)
     private Mat? _maskPre;        // 검열 제거 전 원고 (원본 크기)
     private Mat? _maskPreDisp;    // 표시용 축소본
+    private Mat? _maskKinds;      // 종류 지도 (비치는 검열 조각을 2차와 같게 가리는 데만 씀, 없을 수 있음 — 창이 소유)
     private readonly List<Mat> _maskUndo = [];
     private readonly List<CvPoint> _maskPoly = [];
     private bool _maskDirty, _maskEdited, _maskPainting;
@@ -66,12 +67,12 @@ public partial class ResultWindow
 
     private void ResetMaskState(PageData? data)
     {
-        _maskMat?.Dispose(); _maskPre?.Dispose(); _maskPreDisp?.Dispose();
+        _maskMat?.Dispose(); _maskPre?.Dispose(); _maskPreDisp?.Dispose(); _maskKinds?.Dispose();
         foreach (var u in _maskUndo) u.Dispose();
         _maskUndo.Clear(); _maskPoly.Clear();
         _maskDirty = _maskEdited = _maskPainting = false;
         ClearRegionPreview(redraw: false); _regionParts = null; _regionPartsKey = "";
-        _maskSc = data?.MaskSc; _maskMat = data?.Mask; _maskPre = data?.Pre; _maskPreDisp = data?.PreDisp;
+        _maskSc = data?.MaskSc; _maskMat = data?.Mask; _maskPre = data?.Pre; _maskPreDisp = data?.PreDisp; _maskKinds = data?.Kinds;
         ResetSexState(_maskSc);   // 조각의 성별 표시도 이 장의 것으로
         _maskBaseline?.Dispose();
         _maskBaseline = _maskSc != null && _maskMat != null ? _maskMat.Clone() : null;   // 저장 마스크가 있는 장만 — 없는 장은 사이드카에 쓸 것이 없다
@@ -194,8 +195,11 @@ public partial class ResultWindow
         // ② 영역·조각 — 순수 함수, 마스크 사본으로.
         // 점선은 실제로 다시 그려질 범위라 여유(px)까지 넣은 마스크로, 조각의 성별은 **저장되는 마스크 그대로**로 센다: 고른 성별은 그 조각 안의 점으로 기억하는데
         // 묶음·[시작]은 여유 없이 돌아, 여유로 이어 붙은 조각의 가운데(빈 틈)에 찍힌 점은 어느 조각의 것도 아니게 된다(검수)
-        using var maskGrown = PipelineRunner.Grown(_maskMat!, GrowPx);
+        int growPx = GrowPx;
+        using var maskGrown = PipelineRunner.Grown(_maskMat!, growPx);
         using var maskPlain = _maskMat!.Clone();
+        // 비치는 검열 조각(종류 지도)은 2차가 넓히지 않고 따로 묶음 — 점선·조각 묶음도 같게 (재생성 모델일 때만)
+        using var kindsCopy = EngineMode == "ComfyRegen" && settings.RegenSeeThrough ? _maskKinds?.Clone() : null;
         var partsPre = _regionParts; var partsRun = _regionPartsRun ?? []; var runSize = _regionRunSize;
         double pad = settings.RegenRegionPad, grow = settings.RegenRegionGrow, conf = settings.RegenRegionConf;
         int cropSize = settings.RegenCropSize, splitReach = RegenRegion.SplitReachFor(settings);   // 2차와 같은 묶음으로 — 어긋나면 '같은 범위에 다른 성별' 표시가 실제와 달라진다
@@ -222,7 +226,11 @@ public partial class ResultWindow
             try
             {
                 // 점선은 임계 이상의 상자로만(전과 같다 — 점수순 NMS라 낮은 임계로 받아도 임계 이상의 상자는 그대로다)
-                if (wantRegion) rg = RegenRegion.Build(maskGrown, partsPre.Where(p => p.Conf >= (float)conf).Select(p => p.Box).ToList(), pad, grow);
+                if (wantRegion)
+                {
+                    using var lift = RegenRegion.LiftOf(maskGrown, kindsCopy);
+                    rg = RegenRegion.Build(maskGrown, partsPre.Where(p => p.Conf >= (float)conf).Select(p => p.Box).ToList(), pad, grow, lift, growPx);
+                }
             }
             catch { rg = null; }
             try
@@ -230,7 +238,7 @@ public partial class ResultWindow
                 if (wantSex)
                 {
                     count = RegenRegion.PieceAnchors(maskPlain).Count;
-                    if (count <= SexBadgeMaxPieces) ps = SexPlan(maskPlain, partsRun, runSize, pad, whole ? grow : 0, cropSize, conf, marks, splitReach, cumRule);
+                    if (count <= SexBadgeMaxPieces) ps = SexPlan(maskPlain, partsRun, runSize, pad, whole ? grow : 0, cropSize, conf, marks, splitReach, cumRule, kindsCopy);
                 }
             }
             catch { ps = null; count = 0; }
@@ -771,7 +779,7 @@ public partial class ResultWindow
             var regenSettings = engineMode == "ComfyRegen" ? ReadRegenFields().ApplyTo(App.Settings) : null;
             // 이 길은 사이드카가 없다 — 조각에 고른 성별은 창이 들고 있다가 넘긴다(마스크 좌표 → 결과물 좌표)
             var sexMarks = SexMarks.Scaled(_sexMarks.ToList(), (double)_img.Width / _maskMat.Width, (double)_img.Height / _maskMat.Height);
-            await Task.Run(async () => await runner.ManualDecensorAsync(img, mask, engineMode, status, ct, regenSettings, sexMarks: sexMarks), CancellationToken.None);
+            await Task.Run(async () => await runner.ManualDecensorAsync(img, mask, engineMode, status, ct, regenSettings, sexMarks: sexMarks, maskGrown: GrowPx), CancellationToken.None);
             ct.ThrowIfCancellationRequested();   // 기본 모델(Aletheia/LaMa)은 ct를 보지 않고 끝까지 돈다 — 그 사이 [취소]를 눌렀으면 결과를 버린다(아래 catch가 before로 되돌린다)
             _undo.Push(before);
             _dirty = true;

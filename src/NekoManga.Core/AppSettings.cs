@@ -260,6 +260,11 @@ public class AppSettings
     /// 기본 2(2026-11-20 사용자 "또 흰색으로 칠해진다" → 조치): 흰 조각은 어느 CN 강도에서든 3분의 1쯤 나오는 시드 운이라(같은 시드 A/B 5·6·7/22, 새 시드 5/14) 설정으로는 줄지 않는다.
     /// 한 번 더 그릴 때마다 영역 하나에 1~2분이 든다(사용자 GPU 실측 117~161초). 시드를 고정한 장은 다시 그리지 않는다(사용자가 붙잡은 결과). 재시도 시드는 첫 시드에서 끌어낸다(RegenWhiteCheck.RetrySeed — 설정의 시드를 고정해도 같은 결과).</summary>
     public int RegenWhiteRetries { get; set; } = 2;
+    /// <summary>비치는 덧칠(반투명한 검은 검열)을 찾아 걷어 내고 그 밑그림을 재생성의 입력으로 씀(SeeThrough) — 재생성 모드에서만. 끄면 전처럼 조각을 지우고 새로 그림.
+    /// 기본 켬(2026-12-03 사용자 "검열부분의 이미지를 참고"): 덧칠이 없는 원고는 켜도 결과가 같음.</summary>
+    public bool RegenSeeThrough { get; set; } = true;
+    /// <summary>걷어 낸 자리를 다듬는 세기(2단계 디노이즈) — 0이면 생성 없이 걷어 내기만. 기본 0.3은 임시값(사용자가 전/후를 보고 정함).</summary>
+    public double RegenSeeThroughDenoise { get; set; } = 0.3;
     /// <summary>부위 검출 임계 — 영역의 모양은 검열 조각과 겹치는 검출만 넓히므로 낮아도 모양에는 비용이 없다. 다만 조각 성별에서는 '뚜렷한 상자'의 기준이라(RegenRegion.PieceSex, 2026-11-19)
     /// 내리면 다른 성별의 약한 상자가 뚜렷한 상자로 올라와 남녀 태그가 늘어난다(28쪽의 여성 0.07은 0.07 이하로 내리면 다시 남녀 태그).</summary>
     public double RegenRegionConf { get; set; } = 0.12;
@@ -627,6 +632,7 @@ public class AppSettings
         if (SettingsVersion < 1 && RegenInpaintCnStrength is 0.0 or 0.5) RegenInpaintCnStrength = 0.25;
         RegenInpaintCnStrength = Math.Clamp(RegenInpaintCnStrength, 0, 2);
         RegenWhiteRetries = Math.Clamp(RegenWhiteRetries, 0, 5);
+        RegenSeeThroughDenoise = Math.Clamp(RegenSeeThroughDenoise, 0, 1);   // 0 = 걷어 내기만
         // 글자 지운 자리 다시 그리기 (재생성과 같은 범위)
         TextRegenSteps = Math.Clamp(TextRegenSteps, 1, 150); TextRegenCfg = Math.Clamp(TextRegenCfg, 0, 30);
         TextRegenInpaintGrow = Math.Clamp(TextRegenInpaintGrow, 0, 64);

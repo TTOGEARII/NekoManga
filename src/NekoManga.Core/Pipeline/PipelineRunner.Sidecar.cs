@@ -301,12 +301,15 @@ public partial class PipelineRunner
             using var img = ImgIo.Read(pg.WorkPath, ImreadModes.Color);
             if (img.Empty()) continue;
             ImgIo.Write(Path.Combine(dir, stem + ".page.png"), img);
-            ImgIo.Write(Path.Combine(dir, stem + ".mask.png"), pg.Mask);
-            if (pg.AutoMask != null) ImgIo.Write(Path.Combine(dir, stem + ".auto.png"), pg.AutoMask);
-            int autoPx = pg.AutoMask == null ? 0 : Cv2.CountNonZero(pg.AutoMask);
-            int finalPx = Cv2.CountNonZero(pg.Mask);
+            // 비치는 덧칠 자리는 재료에서 뺌 (전용 AI가 배우는 종류가 아님) — 넓이도 뺀 것으로 셈
+            using var learn = WithoutSeeThrough(pg.Mask, pg.Kinds);
+            using var learnAuto = pg.AutoMask != null ? WithoutSeeThrough(pg.AutoMask, pg.Kinds) : null;
+            ImgIo.Write(Path.Combine(dir, stem + ".mask.png"), learn);
+            if (learnAuto != null) ImgIo.Write(Path.Combine(dir, stem + ".auto.png"), learnAuto);
+            int autoPx = learnAuto == null ? 0 : Cv2.CountNonZero(learnAuto);
+            int finalPx = Cv2.CountNonZero(learn);
             int changed = 0;
-            if (pg.AutoMask != null) { using var diff = new Mat(); Cv2.BitwiseXor(pg.AutoMask, pg.Mask, diff); changed = Cv2.CountNonZero(diff); }
+            if (learnAuto != null) { using var diff = new Mat(); Cv2.BitwiseXor(learnAuto, learn, diff); changed = Cv2.CountNonZero(diff); }
             lines.Add($"{{\"stem\":\"{stem}\",\"source\":{System.Text.Json.JsonSerializer.Serialize(pg.File)},\"width\":{img.Width},\"height\":{img.Height}," +
                       $"\"auto_px\":{autoPx},\"final_px\":{finalPx},\"changed_px\":{changed},\"skip\":{(pg.Skip ? "true" : "false")}," +
                       $"\"summary\":{System.Text.Json.JsonSerializer.Serialize(pg.Summary)},\"model\":\"{Engine.CensorNet.ModelFile}\"}}");

@@ -13,6 +13,8 @@ public static class CensorKind
     public const byte Mosaic = 2;
     /// <summary>기존 방식(CensorNet 흰선·규칙 감지기)으로 찾은 자리 → 기존 방식(LaMa)으로 복원.</summary>
     public const byte Legacy = 3;
+    /// <summary>비치는 덧칠(반투명한 검은 검열, <see cref="SeeThrough"/>) → 재생성이 걷어 내고 밑그림을 살려 씀. 기본 복원과 옛 빌드는 막대로 읽음.</summary>
+    public const byte SeeThrough = 4;
 }
 
 /// <summary>검열 감지·제거의 주력 엔진 (2026-11-09, 사용자 지시 "기존 감지·제거를 Aletheia Lens로 대체, 못 잡는 흰 막대선은 기존 방식으로").
@@ -51,7 +53,7 @@ public sealed class AletheiaDecensor(AppSettings settings, OnnxEnv env)
 
     /// <summary>검열 마스크(255=지울 곳, DecensorMaskGrow 적용)와 종류 지도를 만든다. 검출이 없으면 둘 다 null.</summary>
     /// <param name="exclude">글자 블록 — 기존 방식 보완(CensorNet 말풍선 필터·규칙 감지기)에만 쓴다. Aletheia 검출에는 원본처럼 필터를 걸지 않는다.</param>
-    public Mat? Detect(Mat img, IReadOnlyList<Rect>? exclude, out string summary, out Mat? kinds)
+    public Mat? Detect(Mat img, IReadOnlyList<Rect>? exclude, out string summary, out Mat? kinds, List<Rect>? otherTone = null)
     {
         kinds = null;
         if (!_detector.IsReady) throw new FileNotFoundException(DetectorMissing);
@@ -85,7 +87,7 @@ public sealed class AletheiaDecensor(AppSettings settings, OnnxEnv env)
                     if (target != "Auto")
                     {
                         var want = target switch { "WhiteBar" => Tone.Bright, "Color" => Tone.Color, _ => Tone.Dark };
-                        if (ToneOf(img, inst) != want) { nOtherTone++; continue; }
+                        if (ToneOf(img, inst) != want) { nOtherTone++; otherTone?.Add(inst.Box); continue; }   // 색조로 뺀 것의 자리는 내줌 (비치는 덧칠의 씨앗)
                     }
                     dst = bar; nBar++;
                 }

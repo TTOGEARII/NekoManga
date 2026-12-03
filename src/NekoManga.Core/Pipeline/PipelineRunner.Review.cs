@@ -258,6 +258,7 @@ public partial class PipelineRunner
             WorkPath = workPath,
             Mask = mask,
             Kinds = MaskSidecar.LoadKinds(outPath),
+            MaskGrown = mask != null ? Math.Max(0, options.Grow) : 0,
             Skip = sc.Skip,
             StoredConfirmed = sc.Confirmed,   // 끝난 장을 다시 돌리는 것이면 이미 '확인됨'이다 — 끝에서 표시를 다시 찍지 않는다(MarkSidecarConfirmed)
             MaskSavedAt = sc.SavedAt,
@@ -334,6 +335,8 @@ public partial class PipelineRunner
         public Mat? AutoMask { get; set; }
         /// <summary>종류 지도(CensorKind, CV_8UC1) — 자동 감지가 어느 엔진으로 그 자리를 찾았는지. 기본 제거가 성분마다 맞는 모델을 고르는 데 쓴다. 러너가 해제한다.</summary>
         public Mat? Kinds { get; set; }
+        /// <summary>다시 렌더링에서 저장 마스크를 넓힌 px (결과 창의 여유) — 비치는 덧칠 둘레의 넓어진 테를 지울 자리로 보지 않게</summary>
+        public int MaskGrown { get; set; }
         public string Summary { get; set; } = "";
         /// <summary>사용자가 '이 페이지는 검열 없음'으로 표시 — 제거를 건너뛴다.</summary>
         public bool Skip { get; set; }

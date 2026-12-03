@@ -214,6 +214,8 @@ public class AppSettingsTests
     [InlineData(nameof(AppSettings.RegenInpaintGrow), "99", 64.0)]
     [InlineData(nameof(AppSettings.RegenWhiteRetries), "-1", 0.0)]
     [InlineData(nameof(AppSettings.RegenWhiteRetries), "99", 5.0)]
+    [InlineData(nameof(AppSettings.RegenSeeThroughDenoise), "-1", 0.0)]   // 0 = 걷어 내기만
+    [InlineData(nameof(AppSettings.RegenSeeThroughDenoise), "2", 1.0)]
     public void Load_OutOfRangeNumber_ClampedToNearestBound(string property, string json, double expected)
     {
         using var t = new TempDir();

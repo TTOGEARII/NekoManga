@@ -32,10 +32,11 @@ public partial class ResultWindow
 {
     /// <summary>디스크에서 읽은 한 페이지 묶음 (결과물·사이드카·식자 전 원고·마스크)</summary>
     private sealed record PageData(Mat Img, LetterSidecar? Sidecar, Mat? Base,
-        MaskSidecar? MaskSc = null, Mat? Mask = null, Mat? Pre = null, Mat? PreDisp = null, DiskStamp Stamp = default, string ViewPath = "", Mat? Retouch = null, bool RetouchUnreadable = false)
+        MaskSidecar? MaskSc = null, Mat? Mask = null, Mat? Pre = null, Mat? PreDisp = null, DiskStamp Stamp = default, string ViewPath = "", Mat? Retouch = null, bool RetouchUnreadable = false,
+        Mat? Kinds = null)   // Kinds: 마스크의 종류 지도 (비치는 검열 조각을 가리는 데 씀 — 없을 수 있음)
     {
         /// <summary>들고 있는 Mat을 전부 해제함</summary>
-        public void Dispose() { Img.Dispose(); Base?.Dispose(); Mask?.Dispose(); Pre?.Dispose(); PreDisp?.Dispose(); Retouch?.Dispose(); }
+        public void Dispose() { Img.Dispose(); Base?.Dispose(); Mask?.Dispose(); Pre?.Dispose(); PreDisp?.Dispose(); Retouch?.Dispose(); Kinds?.Dispose(); }
     }
 
     /// <summary>원본 원고 경로 (--result 모드면 ViewPath)</summary>
@@ -122,7 +123,7 @@ public partial class ResultWindow
             catch (IOException) { retouchUnreadable = true; }   // 다른 프로그램이 쥠: 없는 셈 치면 빈 레이어로 덮어쓰게 되므로 손질 탭을 막음
 
         // 마스크 사이드카는 검열 제거를 켜고 돌린 페이지에만 있음. 표시용 축소본도 미리 만듦
-        Mat? mask = null, pre = null, preDisp = null;
+        Mat? mask = null, pre = null, preDisp = null, kinds = null;
         if (msc != null)
         {
             mask = MaskSidecar.LoadMask(r.OutPath);
@@ -135,9 +136,10 @@ public partial class ResultWindow
                 double ds = Math.Min(1.0, (double)MaskDispMax / Math.Max(pre.Width, pre.Height));
                 preDisp = new Mat();
                 Cv2.Resize(pre, preDisp, new Size((int)Math.Round(pre.Width * ds), (int)Math.Round(pre.Height * ds)), 0, 0, InterpolationFlags.Area);
+                kinds = MaskSidecar.LoadKinds(r.OutPath);   // 점선·조각 묶음이 비치는 검열 조각을 2차와 같게 보게 (못 읽으면 null — 전처럼 봄)
             }
         }
-        return new PageData(img, sc, b, msc, mask, pre, preDisp, stamp, path, retouch, retouchUnreadable);
+        return new PageData(img, sc, b, msc, mask, pre, preDisp, stamp, path, retouch, retouchUnreadable, kinds);
     }
 
     /// <summary>페이지를 읽는 작업을 받음 (미리 읽어 둔 게 있으면 그것)</summary>

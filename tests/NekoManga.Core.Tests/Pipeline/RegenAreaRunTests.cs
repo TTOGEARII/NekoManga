@@ -17,9 +17,11 @@ public class RegenAreaRunTests
 {
     /// <summary>ComfyUI의 세 요청만 흉내 낸다: /upload/image(input 폴더에 쓴다), /prompt(그래프를 적고 SaveImage의 출력을 만든다), /history/{id}(완료).
     /// 프롬프트마다 번호(p1, p2, …)를 매기고 그래프를 전부 적어 둔다 — 흰 조각 재시도(2026-11-20)는 한 영역에 프롬프트를 여러 번 보낸다. 출력 색은 <see cref="OutputColor"/>(시도 번호 → 색, 기본 회색).</summary>
-    private sealed class FakeComfy(string root) : HttpMessageHandler
+    internal sealed class FakeComfy(string root) : HttpMessageHandler
     {
         public List<string> Uploads { get; } = [];
+        /// <summary>올린 파일의 내용(이름 → 바이트) — 러너가 끝에 input을 치우므로 올린 그림을 보려면 여기서 봄</summary>
+        public Dictionary<string, byte[]> UploadBytes { get; } = [];
         public List<JsonObject> Graphs { get; } = [];
         /// <summary>마지막 그래프.</summary>
         public JsonObject? Graph => Graphs.Count > 0 ? Graphs[^1] : null;
@@ -44,8 +46,9 @@ public class RegenAreaRunTests
                 var file = form.First(p => p.Headers.ContentDisposition?.Name?.Trim('"') == "image");
                 string name = file.Headers.ContentDisposition!.FileName!.Trim('"');
                 Directory.CreateDirectory(Path.Combine(root, "ComfyUI", "input"));
-                await File.WriteAllBytesAsync(Path.Combine(root, "ComfyUI", "input", name), await file.ReadAsByteArrayAsync(ct), ct);
-                lock (Uploads) Uploads.Add(name);
+                var bytes = await file.ReadAsByteArrayAsync(ct);
+                await File.WriteAllBytesAsync(Path.Combine(root, "ComfyUI", "input", name), bytes, ct);
+                lock (Uploads) { Uploads.Add(name); UploadBytes[name] = bytes; }
                 if (ThrowAfterUpload?.Invoke(name) is { } lost) throw lost;
                 json = new JsonObject { ["name"] = name }.ToJsonString();
             }

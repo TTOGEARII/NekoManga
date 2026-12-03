@@ -135,9 +135,11 @@ public static class WorkflowBuilder
     /// areaUpload는 자리 마스크를 R·G·B 채널에 실은 PNG, areaTags는 그 순서의 태그(둘이나 셋). 자리마다 CLIPTextEncode(기본 프롬프트 + 그 태그) → ConditioningSetMask(자리)로 묶어
     /// ConditioningCombine으로 합친 것이 두 단계의 양성 프롬프트가 된다(<paramref name="bodyTags"/>는 쓰지 않는다). 전부 ComfyUI 코어 노드다.
     /// 자리를 안 넘기거나 둘 미만이면 전과 똑같은 그래프 — 한쪽 성별뿐인 영역의 결과는 이 기능과 상관없다.</summary>
-    public static JsonObject BuildRegenCrop(AppSettings s, string imgUpload, string eraseUpload, string filenamePrefix, string bodyTags, int w, int h, long? seed = null,
-        string? areaUpload = null, IReadOnlyList<string>? areaTags = null)
+    public static JsonObject BuildRegenCrop(AppSettings s, string imgUpload, string? eraseUpload, string filenamePrefix, string bodyTags, int w, int h, long? seed = null,
+        string? areaUpload = null, IReadOnlyList<string>? areaTags = null, bool stage1 = true, double? denoise = null)
     {
+        // stage1 = false: 비치는 덧칠을 걷어 낸 영역 — 새로 그릴 것이 없어 1단계(조각 인페인트) 없이 입력 그림에서 바로 다듬음. denoise = 2단계 세기(null이면 설정값)
+        if (stage1 && eraseUpload == null) throw new ArgumentNullException(nameof(eraseUpload));
         long first = seed ?? (s.RegenSeed >= 0 ? s.RegenSeed : Random.Shared.NextInt64(0, uint.MaxValue));
         static string Prompt(string basePrompt, string tags) => string.Join(", ", new[] { basePrompt, tags }
             .Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim().TrimEnd(',')));
@@ -149,13 +151,13 @@ public static class WorkflowBuilder
         {
             ["1"] = Node("LoadImage", new() { ["image"] = imgUpload }),      // 그림 + 알파 = 영역
             ["2"] = Node("CheckpointLoaderSimple", new() { ["ckpt_name"] = s.RegenCheckpoint }),
-            ["21"] = Node("LoadImage", new() { ["image"] = eraseUpload }),   // 알파 = 검열 조각
         };
+        if (stage1) p["21"] = Node("LoadImage", new() { ["image"] = eraseUpload });   // 알파 = 검열 조각
         // 제목(_meta.title): API JSON으로 내보내 커스텀 워크플로로 쓸 때 규약(CustomWorkflow.PickNode)이 그림 노드를 앱 입력으로 고르게
         p["1"]!["_meta"] = new JsonObject { ["title"] = "NekoManga 입력 (알파 = 다시 그릴 영역)" };   // loc:none
-        p["21"]!["_meta"] = new JsonObject { ["title"] = "지우기 마스크 (알파 = 검열 조각)" };   // loc:none
+        if (stage1) p["21"]!["_meta"] = new JsonObject { ["title"] = "지우기 마스크 (알파 = 검열 조각)" };   // loc:none
         // 마스크: 지우기(1단계 노이즈), 영역 부드럽게(2단계 노이즈), 엣지·코어(합성)
-        p["5"] = Node("LayerMask: MaskGrow", new() { ["mask"] = Link("21", 1), ["invert_mask"] = false, ["grow"] = s.RegenInpaintGrow, ["blur"] = 2 });
+        if (stage1) p["5"] = Node("LayerMask: MaskGrow", new() { ["mask"] = Link("21", 1), ["invert_mask"] = false, ["grow"] = s.RegenInpaintGrow, ["blur"] = 2 });
         p["23"] = Node("LayerMask: MaskGrow", new() { ["mask"] = Link("1", 1), ["invert_mask"] = false, ["grow"] = 0, ["blur"] = 4 });
         p["6"] = Node("LayerMask: MaskGrow", new() { ["mask"] = Link("1", 1), ["invert_mask"] = false, ["grow"] = s.RegenEdgeGrow, ["blur"] = s.RegenEdgeBlur });
         p["7"] = Node("LayerMask: MaskGrow", new() { ["mask"] = Link("1", 1), ["invert_mask"] = false, ["grow"] = s.RegenCoreGrow, ["blur"] = s.RegenCoreBlur });
@@ -210,7 +212,7 @@ public static class WorkflowBuilder
         bool repaint = union && s.RegenInpaintControl == "Repaint";
         // 강도 0(기본, 2026-11-19)이면 ControlNetApplyAdvanced는 조건을 그대로 돌려주지만 ComfyUI는 입력 노드(선화 전처리 9·검은 그림 24·합성 25)를 전부 실행한다 —
         // 영역마다 몇 초를 버린다(28~46영역인 장도 있다). 그래서 체인을 만들지 않고 1단계 샘플러에 프롬프트를 바로 잇는다. 결과는 같다(강도 0 = 조건 불변, 검수 2026-11-19)
-        bool stage1Cn = s.RegenInpaintCnStrength > 0;
+        bool stage1Cn = stage1 && s.RegenInpaintCnStrength > 0;
         if (stage1Cn)
         {
             p["24"] = Node("EmptyImage", new() { ["width"] = w, ["height"] = h, ["batch_size"] = 1, ["color"] = 0 });
@@ -227,25 +229,30 @@ public static class WorkflowBuilder
                 p["14"] = CnApply("25", cn, s.RegenInpaintCnStrength);
             }
         }
-        p["15"] = Node("VAEEncode", new() { ["pixels"] = Link("1", 0), ["vae"] = Link("2", 2) });
-        p["26"] = Node("SetLatentNoiseMask", new() { ["samples"] = Link("15", 0), ["mask"] = Link("5", 0) });
-        p["16"] = Sampler("14", "26", first, 1.0);
-        if (!stage1Cn)   // ControlNet 없이 프롬프트를 바로(노드 14가 없다)
+        string src = "1";   // 2단계가 다듬는 그림: 1단계 결과 — 1단계가 없으면(비치는 영역) 입력 그림 그대로
+        if (stage1)
         {
-            var in16 = (JsonObject)p["16"]!["inputs"]!;
-            in16["positive"] = Link(pos, 0); in16["negative"] = Link("11", 0);
+            p["15"] = Node("VAEEncode", new() { ["pixels"] = Link("1", 0), ["vae"] = Link("2", 2) });
+            p["26"] = Node("SetLatentNoiseMask", new() { ["samples"] = Link("15", 0), ["mask"] = Link("5", 0) });
+            p["16"] = Sampler("14", "26", first, 1.0);
+            if (!stage1Cn)   // ControlNet 없이 프롬프트를 바로(노드 14가 없다)
+            {
+                var in16 = (JsonObject)p["16"]!["inputs"]!;
+                in16["positive"] = Link(pos, 0); in16["negative"] = Link("11", 0);
+            }
+            p["17"] = Node("VAEDecode", new() { ["samples"] = Link("16", 0), ["vae"] = Link("2", 2) });
+            p["27"] = Node("ImageCompositeMasked", new() { ["destination"] = Link("1", 0), ["source"] = Link("17", 0), ["mask"] = Link("5", 0), ["x"] = 0, ["y"] = 0, ["resize_source"] = false });
+            src = "27";
         }
-        p["17"] = Node("VAEDecode", new() { ["samples"] = Link("16", 0), ["vae"] = Link("2", 2) });
-        p["27"] = Node("ImageCompositeMasked", new() { ["destination"] = Link("1", 0), ["source"] = Link("17", 0), ["mask"] = Link("5", 0), ["x"] = 0, ["y"] = 0, ["resize_source"] = false });
         // ── 2단계: 영역 다듬기 (디노이즈 설정값) ──
-        p["28"] = Node("AIO_Preprocessor", new() { ["image"] = Link("27", 0), ["preprocessor"] = "Manga2Anime_LineArt_Preprocessor", ["resolution"] = s.RegenPreprocResolution });
+        p["28"] = Node("AIO_Preprocessor", new() { ["image"] = Link(src, 0), ["preprocessor"] = "Manga2Anime_LineArt_Preprocessor", ["resolution"] = s.RegenPreprocResolution });
         p["29"] = CnApply("28", cn, s.RegenCnStrength);
-        p["30"] = Node("VAEEncode", new() { ["pixels"] = Link("27", 0), ["vae"] = Link("2", 2) });
+        p["30"] = Node("VAEEncode", new() { ["pixels"] = Link(src, 0), ["vae"] = Link("2", 2) });
         p["31"] = Node("SetLatentNoiseMask", new() { ["samples"] = Link("30", 0), ["mask"] = Link("23", 0) });
-        p["32"] = Sampler("29", "31", first + 1, s.RegenDenoise);
+        p["32"] = Sampler("29", "31", first + 1, denoise ?? s.RegenDenoise);
         p["33"] = Node("VAEDecode", new() { ["samples"] = Link("32", 0), ["vae"] = Link("2", 2) });
         // 합성: 1단계 결과 위에 2단계 결과를 엣지(부드럽게) → 코어로
-        p["18"] = Node("ImageCompositeMasked", new() { ["destination"] = Link("27", 0), ["source"] = Link("33", 0), ["mask"] = Link("6", 0), ["x"] = 0, ["y"] = 0, ["resize_source"] = false });
+        p["18"] = Node("ImageCompositeMasked", new() { ["destination"] = Link(src, 0), ["source"] = Link("33", 0), ["mask"] = Link("6", 0), ["x"] = 0, ["y"] = 0, ["resize_source"] = false });
         p["19"] = Node("ImageCompositeMasked", new() { ["destination"] = Link("18", 0), ["source"] = Link("33", 0), ["mask"] = Link("7", 0), ["x"] = 0, ["y"] = 0, ["resize_source"] = false });
         p["20"] = Node("SaveImage", new() { ["images"] = Link("19", 0), ["filename_prefix"] = filenamePrefix });
         return p;

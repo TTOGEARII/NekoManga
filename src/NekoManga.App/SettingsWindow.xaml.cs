@@ -230,6 +230,8 @@ public partial class SettingsWindow
         s.RegenInpaintControl = ComboTag(CmbRegenInpaintControl, s.RegenInpaintControl);
         s.RegenInpaintCnStrength = ParseD(TxtRegenInpaintCnStr.Text, s.RegenInpaintCnStrength, 0, 2);
         s.RegenEraseTight = ChkRegenEraseTight.IsChecked == true;
+        s.RegenSeeThrough = ChkRegenSeeThrough.IsChecked == true;
+        s.RegenSeeThroughDenoise = ParseD(TxtRegenSeeThroughDenoise.Text, s.RegenSeeThroughDenoise, 0, 1.0);
         s.RegenWhiteRetries = ParseI(TxtRegenWhiteRetries.Text, s.RegenWhiteRetries, 0, 5);
         s.RegenWholeRegion = ChkRegenWhole.IsChecked == true;
         s.RegenRegionConf = ParseD(TxtRegenRegionConf.Text, s.RegenRegionConf, 0.01, 0.9);
@@ -319,7 +321,7 @@ public partial class SettingsWindow
         R(TxtBarAspect, 1.0, 10.0, false); R(TxtBarMinArea, 50, 500_000, true); R(TxtBlockSize, 2, 64, true); R(TxtThreshold, 1, 80, true);
         R(TxtMaskGrow, 0, 64, true); R(TxtCustomReach, 0, 512, true);
         R(TxtRegenDenoise, 0.05, 1.0, false); R(TxtRegenSteps, 1, 150, true); R(TxtRegenCfg, 0, 30, false);
-        R(TxtRegenCnStr, 0, 2, false); R(TxtRegenCnEnd, 0, 1, false); R(TxtRegenCrop, 512, 2048, true); R(TxtRegenInpaintGrow, 0, 64, true); R(TxtRegenInpaintCnStr, 0, 2, false); R(TxtRegenWhiteRetries, 0, 5, true);
+        R(TxtRegenCnStr, 0, 2, false); R(TxtRegenCnEnd, 0, 1, false); R(TxtRegenCrop, 512, 2048, true); R(TxtRegenInpaintGrow, 0, 64, true); R(TxtRegenInpaintCnStr, 0, 2, false); R(TxtRegenWhiteRetries, 0, 5, true); R(TxtRegenSeeThroughDenoise, 0, 1, false);
         R(TxtRegenRegionConf, 0.01, 0.9, false); R(TxtRegenRegionPad, 0, 1, false); R(TxtRegenRegionGrow, 0, 3, false);
         // 번역: 지운 자리 다시 그리기 (SaveTextRegen의 범위와 같음)
         R(TxtTextRegenSteps, 1, 150, true); R(TxtTextRegenCfg, 0, 30, false); R(TxtTextRegenGrow, 0, 64, true);
