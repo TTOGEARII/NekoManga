@@ -53,3 +53,10 @@ jobs:
           gh release upload ${{ github.ref_name }} $files --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # .github/release-notes/<태그>.md 가 있으면 릴리스 설명으로 넣는다 (없으면 비워 둔다 — 나중에 그 파일을 푸시하면 Release notes 워크플로가 넣는다).
+      - name: Set release notes
+        if: hashFiles(format('.github/release-notes/{0}.md', github.ref_name)) != ''
+        run: gh release edit ${{ github.ref_name }} --notes-file .github/release-notes/${{ github.ref_name }}.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
