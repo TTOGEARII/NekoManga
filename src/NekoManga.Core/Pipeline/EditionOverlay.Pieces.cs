@@ -170,10 +170,10 @@ internal static partial class EditionOverlay
         // 감지기가 못 잡은 글 획의 끝도 글 자리로
         AddTips(a, textMask, blocks, page, text7);
 
-        // 블록 하나의 조각을 봄 (wide = 넓은 창, loose = 띠 허용 큼, oracle 있으면 다시 보기)
-        PieceTry Look(int i, Rect r, BlockInk ink, int reach, bool strict, bool wide, bool loose, Mat? oracle)
+        // 블록 하나의 조각을 봄 (wide = 넓은 창, loose = 띠 허용 큼, oracle 있으면 다시 보기, whole = 쪽 전체가 창)
+        PieceTry Look(int i, Rect r, BlockInk ink, int reach, bool strict, bool wide, bool loose, Mat? oracle, bool whole = false)
         {
-            var t = new PieceTry { Win = WindowFor(r, reach, page, boxOf, area, wide) };
+            var t = new PieceTry { Win = whole ? page : WindowFor(r, reach, page, boxOf, area, wide) };
             using var excluded = new Mat(t.Win.Size, MatType.CV_8UC1, Scalar.All(0));
             t.Piece = PieceAround(diff, labels, area, textMask, blocks, outcome, i, r, t.Win, page, reach, excluded, wide, loose);
             if (t.Piece == null) { t.Check = PieceCheck.NoCleanCut; return t; }
@@ -223,6 +223,12 @@ internal static partial class EditionOverlay
                 {
                     look.Dispose();
                     look = Look(i, r, ink, reach, strict, true, false, oracle!);
+                }
+                // 넓은 창으로도 자를 선이 없으면 쪽 전체를 창으로 한 번 더 (차이가 창 끝까지 이어짐)
+                if (look.Check == PieceCheck.NoCleanCut)
+                {
+                    look.Dispose();
+                    look = Look(i, r, ink, reach, strict, true, true, oracle!, whole: true);
                 }
                 second[i] = true;
             }
