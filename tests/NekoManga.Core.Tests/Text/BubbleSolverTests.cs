@@ -86,6 +86,37 @@ public class BubbleSolverTests
     }
 
     [Fact]
+    public void TrySolidFill_OutlinedTextInAScreentoneBubble_LeavesImage()
+    {
+        // 망점 풍선 안에 흰 테 두른 글: 흰 테를 풍선으로 잡아 그 몇 줌만 재면 '평평한 흰색'이라 획 자리를 흰색으로 칠해 망점 위에 흰 네모가 생김 (실제 원고)
+        using var page = SolidPage(600, 500, 120);
+        using var mask = EmptyMask(page);
+        DrawBubble(page, 300, 250, 150, 100);
+        for (int y = 150; y < 350; y += 3)
+            for (int x = 150; x < 450; x += 3)
+                Cv2.Circle(page, new Point(x, y), 1, new Scalar(90, 90, 90), -1);
+        using var strokes = EmptyMask(page);
+        Rect glyphs;
+        using (var scratch = new Mat(page.Size(), page.Type()))
+            glyphs = DrawGlyphs(scratch, strokes, 250, 210, 4, 3);
+        using (var outline = new Mat())
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(7, 7)))
+        {
+            Cv2.Dilate(strokes, outline, k);
+            page.SetTo(Scalar.White, outline);
+        }
+        page.SetTo(Scalar.Black, strokes);
+        strokes.CopyTo(mask);
+        DilateLikeDetector(mask);
+        using var before = page.Clone();
+
+        Assert.False(BubbleSolver.TrySolidFill(page, mask, RectOf(BlockOf(glyphs, 4))));
+
+        using var changed = ChangedMask(before, page, 0);
+        Assert.Equal(0, Cv2.CountNonZero(changed));
+    }
+
+    [Fact]
     public void TrySolidFill_PaintsOnlyTheTextStrokes_NotTheWholeBubble()
     {
         // 풍선 안쪽 전체를 칠하면 글과 떨어진 가는 선·점(머리카락 끝, 옅은 톤)까지 지워진다(사용자 보고 2026-11-26: 네모난 흰 자리가 테두리·머리카락을 덮음) — 글 획 둘레만 칠한다

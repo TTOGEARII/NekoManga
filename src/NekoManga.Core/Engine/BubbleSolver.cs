@@ -653,6 +653,8 @@ public static class BubbleSolver
     /// <summary>고리에서 한 가지 밝기(가운뎃값 ± <see cref="RegenFlatTol"/>)인 비율이 이 이상이면 평평한 바탕 (LaMa 그대로)</summary>
     /// <remarks>낮추면 빗금 든 풍선(가는 선이 고리의 5~7%뿐)이 LaMa에 남고, 올리면 압축 잡음 한두 픽셀에 흰 풍선이 SDXL로 감 (창 하나에 1분)</remarks>
     internal const double RegenFlatRatio = 0.98;
+    /// <summary>단색 판정: 글 둘레 띠 가운데 잴 수 있는(풍선 안) 자리가 이 몫에 못 미치면 단색 풍선이 아님</summary>
+    internal const double SolidBandMin = 0.05;
 
     /// <summary>TrySolidFill이 블록을 넓히는 배율 (풍선 테두리가 들어오게)</summary>
     public const double SolidRoiRatio = 1.7;
@@ -694,6 +696,12 @@ public static class BubbleSolver
         Cv2.BitwiseAnd(nonText, band, nonText);
         Cv2.BitwiseAnd(nonText, inner, nonText);
         if (Cv2.CountNonZero(nonText) < 32) { ballonMask.Dispose(); return null; }
+        // 잴 자리가 띠의 한 줌뿐이면 풍선을 글의 흰 테로 잘못 잡은 것 (망점 풍선 위 흰 테 글 — 칠하면 흰 네모가 남음)
+        using (var ring = new Mat())
+        {
+            Cv2.Subtract(band, msk, ring);
+            if (Cv2.CountNonZero(nonText) < SolidBandMin * Cv2.CountNonZero(ring)) { ballonMask.Dispose(); return null; }
+        }
 
         // 감지기가 놓친 작은 얼룩(후리가나·점)은 바탕에서 빼고 잰 뒤 글과 같이 칠함
         using var marks = EnclosedMarks(im, nonText, band, inner);
