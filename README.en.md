@@ -10,6 +10,7 @@ Drag in your images and click one button.
 - 💬 **Translation and lettering** — Reads Japanese or Chinese speech bubbles, translates them, erases the original text, and letters the translation in its place.
   - Translators: Google (free) · DeepL · DeepSeek · Grok
   - A glossary keeps names and other fixed terms consistent. DeepSeek and Grok also support a translation guide (honorifics, tone) and whole-chapter review.
+  - If the same manga already has a translated edition, NekoManga can take that edition's speech bubbles instead of translating (for example, the Korean edition's bubbles onto an uncensored edition).
 - 🙈 **Censorship removal** — Finds bars and mosaics and removes them. You can correct the detected areas before removal.
   - Restoration: Basic (fast) · Regeneration (SDXL) · Custom ComfyUI workflow
   - Regeneration lifts translucent black censors and reuses the drawing beneath.
@@ -55,7 +56,10 @@ To fix a result, open **🔍 View & edit**:
 - 🖌 **Retouch** — Clean up leftover text by hand with the brush, clone stamp, or fill. Retouching is saved separately, so it stays after a rerender.
 - To fix translations on many pages, export them with **📑 CSV** in the main window, edit them, and import them back. Sound effects outside bubbles can be left out of the export.
 
-To translate into English, open **⚙ Settings → 💬 Translation** and set **Translation language** to English (the source must be Japanese). Choose the interface language (Korean, English, 日本語) under **⚙ Settings → ℹ About**.
+To take bubbles from a translated edition, add your pages (the uncensored edition) to the list and pick the translated edition's folder with **📚** on the **💬 Translation** card.
+NekoManga finds the same page, lines it up, and moves the lettering inside speech bubbles; text over artwork comes as a piece together with its background, with any censor marks in the piece cut out so the original shows there. Text that a censor mark touches stays as it is.
+
+To translate into English, open **⚙ Settings → 💬 Translation** and set **Translation language** to English. **Source language** can be Japanese or Chinese (Chinese editions of Japanese manga). Choose the interface language (Korean, English, 日本語) under **⚙ Settings → ℹ About**.
 
 ## For ComfyUI users
 
@@ -66,11 +70,11 @@ Workflows saved with **Export (API)** can be plugged into censorship removal or 
 
 - Text recognition: [manga-ocr-nar-small](https://huggingface.co/muscgab/manga-ocr-nar-small). **Its weights are licensed under CC BY-NC-SA 4.0 (non-commercial).** NekoManga is a non-commercial personal project and redistributes them unmodified, with the license and notice, in its model release.
   For commercial use, choose [Hayai OCR](https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova) (Apache-2.0) under **⚙ Settings → 💬 Translation → Text recognition engine**.
+- Chinese text recognition: [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga) (Apache-2.0). Choose Chinese as the source language, then download it under **⚙ Settings → 📦 Components** (22 MB).
 - Censorship detection and basic restoration: a C# port of the [Aletheia Lens](https://github.com/Cec1c/Aletheia-Lens) (GPL-3.0) pipeline, using the models that project publishes.
   Thanks also to [hent-AI](https://github.com/natethegreate/hent-AI), [DeepCreamPy](https://github.com/cookieY/DeepCreamPy), and [Mask R-CNN](https://github.com/matterport/Mask_RCNN).
 - Erasing text on patterns: a C# port of the shift-map inpainting in the xphoto module of [OpenCV](https://github.com/opencv/opencv_contrib) (3-clause BSD).
 
-- Chinese text recognition: [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga) (Apache-2.0). Choose Chinese as the source language, then download it under **⚙ Settings → 📦 Components** (22 MB).
 ## License
 
 [GNU GPL v3](LICENSE). Models and third-party components the app downloads are subject to their own licenses.

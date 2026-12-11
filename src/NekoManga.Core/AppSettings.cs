@@ -561,11 +561,11 @@ public class AppSettings
     private void MigrateLegacy(bool hadCumTags = true, bool hadFemaleTags = true)
     {
         TranslateSource = TranslateSource switch { "日本語" => "ja", "English" => "en", "简体中文" => "zh", _ => TranslateSource };
+        // 중국어는 꼬리표(zh-Hans·zh-TW·zho)가 붙어도 한 코드로 (설정 창의 '중국어' 항목과 같은 값)
+        if (Engine.LangCode.IsChinese(TranslateSource)) TranslateSource = "zh";
         TranslateTarget = TranslateTarget switch { "한국어" => "ko", "English" => "en", _ => TranslateTarget };   // loc:none
         // Papago 등 옛 BT 엔진은 Google로 (DeepSeek·Grok은 유효)
         if (TranslateEngine is not ("Google" or "DeepL" or "DeepSeek" or "Grok")) TranslateEngine = "Google";
-        // 중국어는 꼬리표(zh-Hans·zh-TW·zho)가 붙어도 한 코드로 (설정 창의 '중국어' 항목과 같은 값)
-        if (Engine.LangCode.IsChinese(TranslateSource)) TranslateSource = "zh";
         if (TranslateHonorifics is not ("Keep" or "Natural" or "Drop")) TranslateHonorifics = "Keep";   // 모르는 값은 전의 번역과 같은 쪽으로
         if (TranslateTone is not ("Natural" or "Literal")) TranslateTone = "Natural";
         if (SfxMode is not ("Keep" or "Replace")) SfxMode = "Keep";   // 모르는 값은 끔 (효과음을 그대로 둠)
@@ -717,16 +717,23 @@ public class AppSettings
     /// <summary>글자 자리 다시 그리기가 실제로 쓰는 체크포인트. 글자용 칸이 비었으면 재생성 것</summary>
     [JsonIgnore]
     public string TextRegenCheckpointInUse => string.IsNullOrWhiteSpace(TextRegenCheckpoint) ? RegenCheckpoint : TextRegenCheckpoint.Trim();
-    /// <summary>글자 자리 다시 그리기가 실제로 쓰는 ControlNet. 글자용 칸이 비었으면 재생성 것</summary>
-    [JsonIgnore]
-    public string TextRegenControlNetInUse => string.IsNullOrWhiteSpace(TextRegenControlNet) ? RegenControlNet : TextRegenControlNet.Trim();
     /// <summary>이 작업이 쓰는 글자 읽기 엔진. 원문 언어가 중국어면 "PpOcr", 아니면 고른 엔진(OcrEngine)</summary>
     /// <remarks>고르는 엔진 셋은 일본어 전용이라 중국어를 못 읽음. 번역기·구성요소 받기가 같이 봄 (EmbeddedTranslator, ComponentInstaller.IsWanted)</remarks>
     [JsonIgnore]
     public string OcrEngineInUse => Engine.LangCode.IsChinese(TranslateSource) ? "PpOcr" : OcrEngine;
-    /// <summary>이 작업에서 글자 자리 다시 그리기가 도는지 (번역을 꺼 두면 글자를 지우지도 않음)</summary>
+    /// <summary>글자 자리 다시 그리기가 실제로 쓰는 ControlNet. 글자용 칸이 비었으면 재생성 것</summary>
     [JsonIgnore]
-    public bool UsesTextRegen => EnableTranslate && TextRegen;
+    public string TextRegenControlNetInUse => string.IsNullOrWhiteSpace(TextRegenControlNet) ? RegenControlNet : TextRegenControlNet.Trim();
+    /// <summary>이 작업에서 글자 자리 다시 그리기가 도는지 (번역을 꺼 두거나 번역본에서 가져오면 글자를 지우지 않음)</summary>
+    [JsonIgnore]
+    public bool UsesTextRegen => EnableTranslate && TextRegen && !UsesTranslatedEdition;
+    /// <summary>번역본에서 말풍선을 가져올 폴더 (같은 원고의 번역된 판). 비면 보통의 번역</summary>
+    /// <remarks>이 실행 동안만 씀: 책마다 다른 폴더라 설정 파일에 안 적음 (메인 창이 작업용 사본에 넣어 줌)</remarks>
+    [JsonIgnore]
+    public string TranslatedEditionDir { get; set; } = "";
+    /// <summary>이 작업의 번역이 번역본에서 말풍선을 가져오는 것인지 (글자 읽기·번역·식자 대신: PipelineRunner.OverlayAsync)</summary>
+    [JsonIgnore]
+    public bool UsesTranslatedEdition => EnableTranslate && TranslatedEditionDir.Trim().Length > 0;
     /// <summary>이 설정의 작업이 ComfyUI를 쓰는지 (채색 · 재생성/커스텀 검열 제거 · 글자 자리 다시 그리기)</summary>
     /// <remarks>내장 AI의 GPU 자동 규칙(OnnxEnv)과 시작 전 확인이 같이 봄</remarks>
     [JsonIgnore]

@@ -79,11 +79,23 @@
 
             <Border Grid.Column="2" Style="{DynamicResource NekoFeatureCard}" Margin="0,0,8,0">
                 <DockPanel>
-                    <ui:ToggleSwitch x:Name="SwTranslate" DockPanel.Dock="Right" VerticalAlignment="Center"
-                                     Checked="Feature_Changed" Unchecked="Feature_Changed"/>
+                    <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <ui:ToggleSwitch x:Name="SwTranslate" HorizontalAlignment="Right"
+                                         Checked="Feature_Changed" Unchecked="Feature_Changed"/>
+                        <!-- 번역본에서 말풍선 가져오기 (MainWindow.Edition.cs): 같은 만화의 번역된 판 폴더를 정하면 번역 대신 그 판의 말풍선을 옮김. 왼쪽 클릭에도 메뉴가 열림 -->
+                        <ui:Button x:Name="BtnEdition" Content="📚" Click="BtnEdition_Click" Padding="8,1" Margin="0,6,0,0" HorizontalAlignment="Right" FontSize="12"
+                                   ToolTip="이미 번역된 판이 있으면 그 판의 말풍선을 그림째 가져온다냥.&#10;· 무검열판을 목록에 올리고 번역본 폴더를 고르라냥">
+                            <ui:Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="번역본 폴더 고르기…" Click="EditionPick_Click"/>
+                                    <MenuItem x:Name="MnuEditionOff" Header="가져오기 끄기 (보통 번역으로)" Click="EditionOff_Click"/>
+                                </ContextMenu>
+                            </ui:Button.ContextMenu>
+                        </ui:Button>
+                    </StackPanel>
                     <StackPanel>
                         <TextBlock Style="{StaticResource CardTitle}" Text="💬 번역"/>
-                        <TextBlock Style="{StaticResource HintText}" Margin="0,4,0,0"
+                        <TextBlock x:Name="HintTranslate" Style="{StaticResource HintText}" Margin="0,4,0,0"
                                    Text="말풍선을 읽고 한국어로 식자까지 한다냥 · 내장 AI"/>
                     </StackPanel>
                 </DockPanel>
@@ -228,6 +240,9 @@
                         <ui:Button.ContextMenu>
                             <ContextMenu Opened="ReviewMenu_Opened">
                                 <MenuItem Header="내보내기 (CSV)…" Click="ReviewExport_Click"/>
+                                <!-- 풍선 밖 효과음(ReviewSheet.IsOutsideSound)의 줄을 표에서 뺌. 누르는 즉시 설정에 남음 -->
+                                <MenuItem x:Name="MnuReviewSkipSound" Header="풍선 밖 효과음 빼고 내보내기" IsCheckable="True" StaysOpenOnClick="True" Click="ReviewSkipSound_Click"
+                                          ToolTip="켜 두면 풍선 밖의 효과음·신음은 표에 넣지 않는다냥. 들여올 때는 표에 있는 줄만 고친다냥"/>
                                 <MenuItem Header="들여와 고친 글 적용 (CSV)…" Click="ReviewImport_Click"/>
                                 <Separator/>
                                 <!-- 화 전체 검수 (MainWindow.ReviewSheet.cs → ChapterReview) -->
@@ -240,9 +255,6 @@
                     <ui:Button x:Name="BtnRemoveSel" Content="선택 삭제" Click="BtnRemoveSel_Click" Padding="14,6" Margin="8,0,0,0"
                                ToolTip="목록에서만 뺀다냥 (파일은 그대로) — Delete 키로도 된다냥"/>
                     <ui:Button x:Name="BtnClear" Content="목록 비우기" Click="BtnClear_Click" Padding="14,6" Margin="8,0,0,0"/>
-                                <!-- 풍선 밖 효과음(ReviewSheet.IsOutsideSound)의 줄을 표에서 뺌. 누르는 즉시 설정에 남음 -->
-                                <MenuItem x:Name="MnuReviewSkipSound" Header="풍선 밖 효과음 빼고 내보내기" IsCheckable="True" StaysOpenOnClick="True" Click="ReviewSkipSound_Click"
-                                          ToolTip="켜 두면 풍선 밖의 효과음·신음은 표에 넣지 않는다냥. 들여올 때는 표에 있는 줄만 고친다냥"/>
                     <ui:Button x:Name="BtnUpdate" Content="🎀 새 버전!" Click="BtnUpdate_Click"
                                Appearance="Caution" Padding="14,6" Margin="8,0,0,0" Visibility="Collapsed"/>
                 </StackPanel>

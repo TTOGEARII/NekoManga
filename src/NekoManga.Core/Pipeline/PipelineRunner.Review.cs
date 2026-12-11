@@ -266,6 +266,8 @@ public partial class PipelineRunner
             Blocks = lsc?.Blocks ?? [],
             LetterCommon = lsc?.CommonSize ?? 0,
             Colorized = colorized,
+            // 블록 없는 식자 정보의 식자 전 원고에서 시작한 장 (번역본에서 글을 옮긴 장): 식자 정보를 새 그림으로 다시 남김 (안 남기면 식자 전 원고가 옛 그림으로 남음)
+            Overlaid = colorized && lsc is { Blocks.Count: 0 },
             EraseAgain = eraseAgain,
         };
         // ComfyUI 업로드 이름(nm_cl_<i> 등)은 페이지 번호로 구분된다 — 본 작업이 쓰는 0~N·수동 제거의 900번대와 겹치지 않게 950
@@ -313,6 +315,8 @@ public partial class PipelineRunner
         public bool Provisional { get; set; }
         /// <summary>번역이 실패해 검열을 지운 그림을 번역 없이 저장한다(끝 줄의 <see cref="PageProgress.TranslateFailed"/>).</summary>
         public bool TranslateFailed { get; set; }
+        /// <summary>번역본에서 말풍선을 옮긴 장 (글 블록이 없어도 식자 정보를 남김). 다시 렌더링에서는 블록 없는 식자 정보의 식자 전 원고에서 시작한 장</summary>
+        public bool Overlaid { get; set; }
         /// <summary>결과물 이름(확장자 없이, 01.jpg·01.png가 서로 덮지 않게 원고 확장자 포함).</summary>
         public string Stem { get; set; } = Path.GetFileNameWithoutExtension(file);
         /// <summary>작업 폴더 중간 파일·학습 재료 이름 — 이번 실행에서 장마다 다르다(순번_결과 이름). 결과 이름은 출력 폴더 안에서만 유일해

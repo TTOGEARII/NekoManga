@@ -42,6 +42,10 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="EraseOnly">글만 다시 지우는 부름인지</param>
     /// <param name="Order">그 쪽의 차례 (이번 실행의 장 목록에서, 번역은 차례대로 돌지 않음). 다시 지우기는 -1</param>
     internal sealed record TranslateCall(string Work, string WorkDir, string Key, IReadOnlyList<TextBlockInfo>? Previous, string? Next, bool EraseOnly, int Order = -1);
+    /// <summary>시험용: 번역본에서 말풍선을 가져올 때의 글자 감지를 모델 없이 갈아 끼움 (쪽 그림 → 글 블록과 획 마스크)</summary>
+    internal Func<Mat, (IReadOnlyList<Rect> Blocks, Mat TextMask)>? OverlayDetectOverride { get; set; }
+    /// <summary>시험용: 번역본에서 말풍선을 가져올 때의 검열 감지를 모델 없이 갈아 끼움 (겹쳐 맞춘 번역본 쪽 → 검열 마스크, null이면 못 찾음)</summary>
+    internal Func<Mat, Mat?>? OverlayCensorOverride { get; set; }
     /// <summary>시험용 이음새 — 기본 복원(Aletheia·LaMa)을 모델 없이 갈아 끼운다: (그림, 마스크) → 그림을 제자리에서 고친다. 러너가 복원에 무엇을 넘기는지, 그 뒤 단계가 복원된 그림을 받는지 본다.</summary>
     internal Action<Mat, Mat>? RepairOverride { get; set; }
     private string? _refImageName;   // IPAdapter용으로 업로드한 표지 (서버에 없으면 null)
@@ -98,6 +102,12 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         public EmbeddedTranslator? Translator;
         /// <summary>이번 실행이 번역을 하는지 (번역 엔진이 있거나 시험 대역이 있음)</summary>
         public bool Translate;
+        /// <summary>번역본에서 말풍선을 가져오는 실행이면 그 번역본의 쪽들 (아니면 null)과, 그때 쓰는 글자 감지기 (시험 대역이면 null)</summary>
+        public EditionDonors? Donors;
+        public Engine.TextDetector? OverlayDetector;
+        /// <summary>번역본에서 말풍선을 가져올 때 규칙이 그만두려는 조각을 다시 보는 검열 감지기 (모델이 없으면 null — 그때는 규칙만)와, 쪽끼리 같이 쓰는 잠금</summary>
+        public Engine.AletheiaDetector? OverlayCensor;
+        public readonly object OverlayCensorGate = new();
         public required LamaInpainter Lama;
         public bool ComfyRegen, ComfyCustom;
         /// <summary>재생성·커스텀의 '부위 통째 다시 그리기'용 부위 감지기 — 그 모드이고 설정이 켜져 있을 때만. 모델이 없으면(IsReady false) 확장 경로만.</summary>
@@ -207,7 +217,9 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         bool needComfy = NeedsComfy(settings, needTranslator);
         _onnx.JobUsesComfy = needComfy;
         (_textRegenFailStreak, _textRegenGaveUp) = (0, false);   // 글자 자리 다시 그리기의 '이어진 실패'는 작업마다 다시 셈
-        var translator = needTranslator && TranslatePageOverride == null ? new EmbeddedTranslator(settings, _onnx) : null;
+        // 번역본에서 말풍선을 가져오는 작업은 번역 엔진(글자 읽기·번역·지우기)을 안 씀 — 글자 감지기만
+        bool overlay = needTranslator && settings.UsesTranslatedEdition;
+        var translator = needTranslator && !overlay && TranslatePageOverride == null ? new EmbeddedTranslator(settings, _onnx) : null;
         var lama = new LamaInpainter(_onnx);
 
         bool comfyRegen = settings.EnableDecensor && settings.DecensorMode == "ComfyRegen";
@@ -217,6 +229,24 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
 
         if (translator is { IsReady: false })
             throw new FileNotFoundException(Loc.T("번역 엔진 모델이 아직 없다냥 — 설정 → 구성요소에서 받아 줘냥."));
+        EditionDonors? donors = null;
+        Engine.TextDetector? overlayDetector = null;
+        Engine.AletheiaDetector? overlayCensor = null;
+        if (overlay)
+        {
+            // 옮긴 글이 채색에 뭉개져서 같이 못 씀 (ComfyUI 확인보다 먼저 알림)
+            if (settings.EnableAutoColor) throw new InvalidOperationException(Loc.T("번역본에서 말풍선 가져오기는 채색과 같이 못 쓴다냥 — 채색을 끄고 다시 시작해 줘냥."));
+            donors = EditionDonors.Open(settings.TranslatedEditionDir);
+            donors.Expect(files);
+            if (OverlayDetectOverride == null && !(overlayDetector = new Engine.TextDetector(_onnx)).IsReady)
+                throw new FileNotFoundException(Loc.T("글자 감지 모델이 아직 없다냥 — 설정 → 구성요소에서 받아 줘냥."));
+            // 검열 감지기는 있으면 씀 (규칙이 그만두려는 조각을 다시 봄) — 없어도 시작함
+            if (OverlayCensorOverride == null && new Engine.AletheiaDetector(_onnx) is { IsReady: true } censorDetector) overlayCensor = censorDetector;
+            // 쪽 짝짓기는 여기서 한 번 (두 판의 쪽을 다 읽음). 같은 쪽이 하나도 없으면 다른 책의 폴더 — 쪽마다 '그대로 둠'으로 끝나 '전부 완료'가 되지 않게 시작하지 않음
+            var edition = donors;
+            if (await Task.Run(() => edition.Pair(ct), ct) == 0)
+                throw new InvalidOperationException(Loc.T("번역본 폴더에 이 원고와 같은 쪽이 하나도 없다냥 — 같은 만화의 번역본 폴더인지 확인해 줘냥."));
+        }
         if (settings.EnableDecensor && !comfyRegen && !comfyCustom && !lama.IsReady)
             throw new FileNotFoundException(Loc.T("검열제거(기본) 모델(LaMa)이 아직 없다냥 — 설정 → 구성요소에서 받아 줘냥."));
         if (settings.EnableDecensor && DetectorOverride == null)
@@ -237,6 +267,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             Progress = progress,
             Translator = translator,
             Translate = needTranslator,
+            Donors = donors, OverlayDetector = overlayDetector, OverlayCensor = overlayCensor,
             Lama = lama,
             ComfyRegen = comfyRegen, ComfyCustom = comfyCustom,
             BodyParts = (comfyRegen || comfyCustom) && settings.RegenWholeRegion ? new BodyPartDetector(_onnx) : null,
@@ -545,10 +576,13 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
 
         // ── 식자(번역문 렌더) 및 최종 저장 ──
         var outPath = pg.OutPath;   // 작업 시작 때 정한 경로 (다시 계산 안 함, 1차의 마스크 사이드카와 같은 이름이어야 함)
+        // 번역본에서 글을 옮긴 장은 채색한 장처럼 적음: 옮긴 글은 식자 전 원고에만 있어 다시 렌더링이 거기서 시작해야 함 (검열 제거 전 원고에서 시작하면 잃음)
+        colorized |= pg.Overlaid;
         ForgetStaleRecords(pg, colorized);   // 결과물을 쓰기 전에 — 쓴 뒤의 기록(FinishMaskSidecar)이 실패하거나 그 전에 꺼져도 옛 값(채색 여부·재생성 시드)이 새 결과물을 속이지 않게
-        if (blocks.Count > 0)
+        if (blocks.Count > 0 || pg.Overlaid)
         {
-            progress.Report(new(name, Loc.T("식자 중이다냥"), 92));
+            // 번역본에서 글을 옮긴 장은 글 블록 없이 식자 정보를 남김 (결과 창에서 글을 더 넣거나 손질할 수 있게)
+            if (blocks.Count > 0) progress.Report(new(name, Loc.T("식자 중이다냥"), 92));
             LetterAndSave(work, file, blocks, outPath, settings, pg.LetterCommon, pg.SrcW, pg.SrcH, IsOurWorkPng(cx.WorkDir, work));
         }
         else if (work == file)
@@ -568,7 +602,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             DeleteOther(outPath, asIs, file);   // 지난 실행의 png 결과가 남았으면 치움 (이 이름은 이 원고만 씀)
             SetStaleLetteringAside(cx, pg);
             FinishMaskSidecar(cx, pg, colorized: false);   // 원본 그대로 — 채색도 검열 제거도 돌지 않았다
-            pg.FinalStage = Loc.T("검열 없음 — 원본 그대로다냥");
+            // 번역본에서 가져오기만 켠 작업이면 검열 얘기가 아님
+            pg.FinalStage = cx.Donors != null && !settings.EnableDecensor ? Loc.T("옮길 글 없음 — 원본 그대로다냥") : Loc.T("검열 없음 — 원본 그대로다냥");
             progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true, TranslateFailed: pg.TranslateFailed));
             return;
         }
@@ -611,6 +646,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     private async Task<string> TranslateAsync(RunContext cx, ReviewPage pg, int i, string work, bool censorRemoved)
     {
         var name = pg.File;
+        // 번역본에서 말풍선을 가져오는 작업: 글자 읽기·번역·지우기 대신 그림째 옮김
+        if (cx.Donors != null) return await OverlayAsync(cx, pg, work);
         var status = new Progress<string>(m => cx.Progress.Report(new(name, m, 55)));
         // 전에 돌려 사용자가 번역을 고쳐 두었으면 그 글은 다시 번역한 글로 안 덮음 (TranslateKeepEdited), 못 읽으면 알리고 새 번역으로 감
         IReadOnlyList<TextBlockInfo>? previous = null;

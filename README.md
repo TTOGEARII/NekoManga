@@ -10,6 +10,7 @@
 - 💬 **번역 + 식자** — 일본어·중국어 말풍선을 읽어 번역하고, 원문을 지운 자리에 다시 써넣어요.
   - 번역기: Google(무료) · DeepL · DeepSeek · Grok
   - 용어집으로 이름 같은 고정 표현을 맞춰요. DeepSeek·Grok은 번역 지침(호칭·말투)과 화 전체 검수도 돼요.
+  - 같은 만화의 번역본이 이미 있으면 번역하는 대신 그 말풍선을 그대로 옮겨 와요(예: 무검열판에 한국어판의 말풍선을).
 - 🙈 **검열 제거** — 막대·모자이크를 찾아 지워요. 지우기 전에 찾은 자리를 직접 고칠 수 있어요.
   - 복원 방식: 기본(빠름) · 재생성(SDXL) · 커스텀 ComfyUI 워크플로
   - 재생성은 반투명한 검은 검열을 걷어 내고 그 아래 그림을 살려 써요.
@@ -55,7 +56,10 @@
 - 🖌 **손질** — 남은 글을 브러시·복제 도장·채우기로 직접 지워요. 손질은 따로 저장돼 다시 렌더링해도 남아요.
 - 여러 장의 번역은 메인 창 **📑 번역 표**로 CSV를 내보내 고친 뒤 다시 들여와요. 풍선 밖 효과음은 빼고 내보낼 수 있어요.
 
-번역 언어(한국어·영어)·번역기·글꼴은 **⚙ 설정**에서, 화면 언어(한국어·English·日本語)는 **⚙ 설정 → ℹ 정보**에서 골라요.
+번역본의 말풍선을 옮기려면 원고(무검열판)를 목록에 올리고 **💬 번역** 카드의 **📚**에서 번역본 폴더를 골라요.
+같은 쪽을 찾아 겹쳐 맞춘 뒤 말풍선의 글은 글자만, 그림 위의 글은 바탕째 조각으로 가져와요. 조각 안의 검열 자국(막대 등)은 도려내 원본을 남기고, 자국이 글에 닿은 자리는 그대로 둬요.
+
+원본 언어(일본어·중국어)·번역 언어(한국어·영어)·번역기·글꼴은 **⚙ 설정**에서, 화면 언어(한국어·English·日本語)는 **⚙ 설정 → ℹ 정보**에서 골라요.
 
 ## ComfyUI를 쓰는 분께
 
@@ -66,11 +70,11 @@
 
 - 글자 읽기: [manga-ocr-nar-small](https://huggingface.co/muscgab/manga-ocr-nar-small) — **모델 가중치는 CC BY-NC-SA 4.0(비영리)** 이에요. NekoManga는 비영리 개인 프로젝트라 그 조건대로 바꾸지 않고 모델 릴리스에 다시 올려 두었어요(라이선스·고지 포함).
   상업적으로 쓰려면 **⚙ 설정 → 💬 번역 → 글자 읽기 엔진**에서 [Hayai OCR](https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova)(Apache-2.0)을 고르세요.
+- 중국어 글자 읽기: [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga)(Apache-2.0) — 원본 언어를 중국어로 고른 뒤 **⚙ 설정 → 📦 구성요소**에서 받아요(22MB).
 - 검열 감지·기본 복원: [Aletheia Lens](https://github.com/Cec1c/Aletheia-Lens)(GPL-3.0)의 처리 과정을 C#으로 옮기고 그 모델을 받아 써요.
   바탕이 된 [hent-AI](https://github.com/natethegreate/hent-AI) · [DeepCreamPy](https://github.com/cookieY/DeepCreamPy) · [Mask R-CNN](https://github.com/matterport/Mask_RCNN)에도 감사드려요.
 - 무늬 위 글자 지우기: [OpenCV](https://github.com/opencv/opencv_contrib) xphoto 모듈의 shift-map 인페인팅을 C#으로 옮겨 써요(3-clause BSD).
 
-- 중국어 글자 읽기: [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga)(Apache-2.0) — 원본 언어를 중국어로 고른 뒤 **⚙ 설정 → 📦 구성요소**에서 받아요(22MB).
 ## 라이선스
 
 [GNU GPL v3](LICENSE). 앱이 받아 쓰는 모델과 서드파티 구성요소는 각자의 라이선스를 따라요.
