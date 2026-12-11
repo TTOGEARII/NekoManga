@@ -107,6 +107,7 @@ public static class ChapterReview
           .Append("- A corrected line translates its own source line only: never move words between lines, and never merge, split, add or drop lines.\n")
           .Append($"- Write each corrected line entirely in natural spoken {tgtName}, with no {srcName} characters, and keep its register: never make it cruder, more explicit, more formal or more polite than the source.\n")
           .Append(LlmTranslator.HonorificRule(guide.Honorifics, tgtName))
+          .Append(LlmTranslator.SourceEditionRule(srcName, tgtName))
           .Append("\nOutput ONLY the lines you change, one per line, each as its number in [n] form followed by the corrected translation — no source text, no notes, no explanations. ")
           .Append("If no line needs a change, output exactly: NONE");
         if (guide.Characters.Count > 0)
@@ -339,7 +340,7 @@ public static class ChapterReview
             if (sc.Target.Length > 0 && !string.Equals(sc.Target, s.TranslateTarget, StringComparison.OrdinalIgnoreCase)) { skipped++; continue; }
             pages.Add((outPath, sc));
         }
-        var lines = LinesOf(pages.Select(p => (IReadOnlyList<TextBlockInfo>)p.Sidecar.Blocks).ToList(), LangCode.IsJapanese(s.TranslateSource));
+        var lines = LinesOf(pages.Select(p => (IReadOnlyList<TextBlockInfo>)p.Sidecar.Blocks).ToList(), LangCode.ReadsRightToLeft(s.TranslateSource));
         int open = lines.Count(l => !l.Locked);
         // 고칠 줄이 없으면 묻지 않음
         if (open == 0) return new Report(pages.Count, lines.Count, 0, 0, 0, false, false, skipped, [], Unreadable: unreadable);

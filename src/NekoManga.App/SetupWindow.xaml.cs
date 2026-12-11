@@ -193,7 +193,7 @@ public partial class SetupWindow
         {
             var missing = ComponentCatalog.All.Where(c => _installer.IsWanted(c) && !_installer.IsInstalled(c)).ToList();
             long needed = missing.Sum(c => c.ApproxBytes);
-            double needGb = needed / 1024.0 / 1024 / 1024;
+            double needGb = needed / 1024.0 / 1024 / 1024, needMb = needed / 1024.0 / 1024;
             var runtimeDrive = Path.GetPathRoot(App.Settings.RuntimeRoot)!;
             double freeGb = new DriveInfo(runtimeDrive).AvailableFreeSpace / 1024.0 / 1024 / 1024;
             // 드라이브마다 거기에 받을 몫으로 계산 (연결한 ComfyUI가 다른 드라이브면 큰 모델은 그쪽)
@@ -205,7 +205,8 @@ public partial class SetupWindow
             var shortNames = string.Join(", ", shortDrives);
             TxtSpace.Text = needed == 0
                 ? Loc.F($"이 위치에 모두 설치돼 있다냥 · 드라이브 여유 {freeGb:0}GB")
-                : Loc.F($"필요 공간 약 {needGb:0.#}GB  /  드라이브 여유 {freeGb:0}GB")
+                // 0.05GB 미만은 GB로 적으면 0이 됨 (중국어 원고의 모델만 받을 때 23MB) → MB로
+                : (needGb < 0.05 ? Loc.F($"필요 공간 약 {needMb:0}MB  /  드라이브 여유 {freeGb:0}GB") : Loc.F($"필요 공간 약 {needGb:0.#}GB  /  드라이브 여유 {freeGb:0}GB"))
                   + (ok ? "" : onlyRuntimeShort ? Loc.T("  ⚠ 공간이 부족하다냥 — 다른 드라이브를 골라 줘냥") : Loc.F($"  ⚠ {shortNames} 드라이브의 공간이 부족하다냥"));
             TxtSpace.Foreground = ok
                 ? (System.Windows.Media.Brush)FindResource("NekoText")

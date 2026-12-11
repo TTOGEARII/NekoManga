@@ -146,6 +146,18 @@ public class ChapterReviewTests
         Assert.Equal(plain, mixed.Replace(extra + "\n", ""));
     }
 
+
+    [Fact]
+    public void BuildSystemPrompt_ChineseSource_CarriesTheSameNameRuleAsTheTranslation()
+    {
+        // 중국어 원문(일본 만화의 중국어판)에 더하는 줄은 번역과 검수가 같은 글이어야 함 — 다르면 검수가 번역이 쓴 경칭을 되돌림
+        string zh = ChapterReview.BuildSystemPrompt("Chinese", "Korean", TranslateGuide.Default, []);
+        Assert.Contains(LlmTranslator.SourceEditionRule("Chinese", "Korean"), zh);
+        Assert.Contains("酱", zh);
+        Assert.Equal("", LlmTranslator.SourceEditionRule("Japanese", "Korean"));
+        Assert.DoesNotContain("Chinese edition", ChapterReview.BuildSystemPrompt("Japanese", "Korean", TranslateGuide.Default, []));
+    }
+
     [Fact]
     public async Task RunAsync_TellsTheModelAboutUnknownLines_OnlyWhenThereAreSome()
     {
@@ -480,6 +492,24 @@ public class ChapterReviewTests
         Assert.Equal(before[0], File.ReadAllBytes(one));        // 안 고친 장은 그대로
         Assert.Equal(before[2], File.ReadAllBytes(other));
         Assert.NotEmpty(said);
+    }
+
+    [Theory]
+    [InlineData("ja", true)]
+    [InlineData("zh", true)]     // 일본 만화의 중국어판: 오른쪽 풍선 먼저
+    [InlineData("en", false)]
+    public async Task RunOnResults_ListsTheLinesInTheSourcesReadingOrder(string source, bool rightFirst)
+    {
+        using var t = new TempDir();
+        var s = Settings();
+        s.TranslateSource = source;
+        var page = MakePage(t, "p1", s, "ko", B(100, 100, "左左", "왼쪽"), B(400, 100, "右右", "오른쪽"));
+        var model = new Model("NONE");
+
+        await ChapterReview.RunOnResultsAsync(model, [page], s, null, CancellationToken.None);
+
+        var user = Assert.Single(model.Asked).User;
+        Assert.Equal(rightFirst, user.IndexOf("右右", StringComparison.Ordinal) < user.IndexOf("左左", StringComparison.Ordinal));
     }
 
     [Fact]

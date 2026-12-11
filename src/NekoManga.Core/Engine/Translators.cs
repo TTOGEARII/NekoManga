@@ -429,11 +429,15 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
     internal static string BuildSystemPrompt(string srcName, string tgtName, TranslateOptions o)
     {
         var sb = new System.Text.StringBuilder();
+        // 중국어 원문이면 일본어에만 맞는 대목(가나·장음·っ, 일본어 감탄사 보기)을 중국어의 것으로 바꿈. 다른 원문의 글은 그대로
+        bool chinese = srcName == "Chinese";
         if (o.Sfx)
         {
             sb.Append($"You are a professional manga translator. Each numbered line is a sound effect or onomatopoeia drawn on the artwork, in {srcName}. ")
               .Append($"Translate each into the {tgtName} sound-effect expression a manga letterer would use: short (at most {TranslationCheck.SfxMaxChars} characters), no explanation, no quotation marks. ")
-              .Append($"Write the output entirely in {tgtName}: never leave {srcName} characters such as kana, kanji or the prolonged-sound mark ー in it (render stretched sounds with ~ or {tgtName} letters). ")
+              .Append(chinese
+                  ? $"Write the output entirely in {tgtName}: never leave Chinese characters in it (render stretched sounds with ~ or {tgtName} letters). "
+                  : $"Write the output entirely in {tgtName}: never leave {srcName} characters such as kana, kanji or the prolonged-sound mark ー in it (render stretched sounds with ~ or {tgtName} letters). ")
               .Append("Output ONLY the translations, each prefixed with its number in [n] form, one per line. Do not add notes.");
         }
         else
@@ -448,11 +452,14 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
               .Append("Keep each speaker's tone, politeness level and personality consistent across the page and with the earlier pages. ")
               .Append("Match the register of each line: never make it cruder, more explicit, more formal or more polite than the original — soft or cute wording stays soft or cute.\n")
               .Append($"- Translate every word by its meaning. Never carry a {srcName} word into {tgtName} by its sound — slang, mimetic words and loanwords included; only the names of people and places, and glossary terms, keep their sound.\n")
-              .Append($"- Render interjections, gasps, cries and moans with the expressions a {tgtName} reader would actually use, not a letter-by-letter transliteration.{InterjectionExamples(tgtName)}\n")
-              .Append($"- Write the output entirely in {tgtName}: never leave {srcName} characters such as kana, kanji or the prolonged-sound mark ー in it (render stretched sounds with ~ or {tgtName} letters; drop a cut-off small っ, or show the cut-off with ! or …).\n")
+              .Append($"- Render interjections, gasps, cries and moans with the expressions a {tgtName} reader would actually use, not a letter-by-letter transliteration.{InterjectionExamples(tgtName, chinese)}\n")
+              .Append(chinese
+                  ? $"- Write the output entirely in {tgtName}: never leave Chinese characters in it (render stretched sounds such as 啊—— with ~ or {tgtName} letters).\n"
+                  : $"- Write the output entirely in {tgtName}: never leave {srcName} characters such as kana, kanji or the prolonged-sound mark ー in it (render stretched sounds with ~ or {tgtName} letters; drop a cut-off small っ, or show the cut-off with ! or …).\n")
               .Append("- The source text was read by OCR, so a line may contain a misread character or be only a fragment. When the surrounding bubbles make the intended words clear, translate those; ")
               .Append("otherwise translate what is written as plainly as you can. Never invent new content, and never spell out a line sound by sound: for an unreadable scrap, write the short natural reaction that fits the scene.\n")
-              .Append(HonorificRule(g.Honorifics, tgtName));
+              .Append(HonorificRule(g.Honorifics, tgtName))
+              .Append(SourceEditionRule(srcName, tgtName));
             if (o.MarkSfx) sb.Append(SfxMarkRule);
             if (g.Tone == "Literal") sb.Append("- Stay close to the wording of the original: do not embellish or localize beyond what the grammar needs.\n");
             if (o.Places is { Count: > 0 })
@@ -485,12 +492,22 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
     /// <summary>감탄사·신음을 목표 언어 표현으로 옮기라는 줄에 붙이는 보기 (한국어·영어만, 보기가 없으면 소리를 글자대로 옮김)</summary>
     /// <param name="tgtName">목표 언어 이름 (영어)</param>
     /// <returns>보기 문장. 없으면 ""</returns>
-    private static string InterjectionExamples(string tgtName) => tgtName switch
+    private static string InterjectionExamples(string tgtName, bool chinese = false) => (tgtName, chinese) switch
     {
-        "Korean" => " For example: えっ → 어?, わっ → 앗 or 우왓, うあ → 으앗, はぁはぁ → 하아 하아, んっ → 읏.",   // loc:none
-        "English" => " For example: えっ → Huh?, わっ → Whoa!, はぁはぁ → Hah... hah..., んっ → Nngh.",
+        ("Korean", false) => " For example: えっ → 어?, わっ → 앗 or 우왓, うあ → 으앗, はぁはぁ → 하아 하아, んっ → 읏.",   // loc:none
+        ("English", false) => " For example: えっ → Huh?, わっ → Whoa!, はぁはぁ → Hah... hah..., んっ → Nngh.",
+        // 중국어 원문의 보기 (흔한 감탄사 몇 개만)
+        ("Korean", true) => " For example: 欸 → 어?, 哇 → 우와, 啊啊 → 아아, 哈啊 → 하아, 嗯 → 응 or 읏.",   // loc:none
+        ("English", true) => " For example: 欸 → Huh?, 哇 → Whoa!, 哈啊 → Hah..., 嗯 → Mm or Nngh.",
         _ => "",
     };
+
+    /// <summary>원문이 중국어일 때 더하는 지시 한 줄: 일본 만화의 중국어판이라는 것과, 이름 뒤 꼬리표(酱·桑·君…)가 일본어 경칭이라는 것</summary>
+    /// <remarks>번역과 화 전체 검수가 같은 글을 씀 (다른 기준이면 서로 되돌림). 다른 원문 언어는 빈 글.
+    /// 이름을 일본어 읽기로 적으라고는 시키지 않음: 읽기를 모르는 이름에 없는 이름을 지어내서 (모델이 아는 이름은 시키지 않아도 일본어 읽기로 옮김)</remarks>
+    /// <returns>지시 한 줄 (끝에 줄바꿈), 중국어 원문이 아니면 ""</returns>
+    internal static string SourceEditionRule(string srcName, string tgtName) => srcName != "Chinese" ? ""
+        : "- The source is most likely the Chinese edition of a Japanese manga: the suffixes 酱, 桑, 君, 前辈 and 大人 after a name stand for the Japanese honorifics -chan, -san, -kun, senpai and -sama.\n";
 
     /// <summary>이름 뒤 경칭의 지침 한 줄을 만듦 (Keep·Natural·Drop). 번역과 화 전체 검수(<see cref="Pipeline.ChapterReview"/>)가 같은 글을 씀</summary>
     /// <param name="honorifics">설정 TranslateHonorifics</param>
@@ -589,6 +606,10 @@ internal static class LangCode
 
     /// <summary>중국어인지 (간체·번체·지역 구분 없음, 문장부호와 글자 집합이 같아서)</summary>
     internal static bool IsChinese(string? code) => Primary(code) == "zh";
+
+    /// <summary>쪽의 풍선을 오른쪽에서 왼쪽으로 읽는 원문인지 (일본어, 그리고 중국어)</summary>
+    /// <remarks>중국어도 오른쪽부터인 것은 받는 원고가 일본 만화의 중국어 번역본이라서 (사용자 결정). 중국 만화·웹툰이면 번역 문맥의 차례가 어긋남</remarks>
+    internal static bool ReadsRightToLeft(string? code) => IsJapanese(code) || IsChinese(code);
 
     /// <summary>일본어인지</summary>
     internal static bool IsJapanese(string? code) => Primary(code) == "ja";

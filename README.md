@@ -7,7 +7,7 @@
 
 ## 기능
 
-- 💬 **번역 + 식자** — 일본어 말풍선을 읽어 번역하고, 원문을 지운 자리에 다시 써넣어요.
+- 💬 **번역 + 식자** — 일본어·중국어 말풍선을 읽어 번역하고, 원문을 지운 자리에 다시 써넣어요.
   - 번역기: Google(무료) · DeepL · DeepSeek · Grok
   - 용어집으로 이름 같은 고정 표현을 맞춰요. DeepSeek·Grok은 번역 지침(호칭·말투)과 화 전체 검수도 돼요.
 - 🙈 **검열 제거** — 막대·모자이크를 찾아 지워요. 지우기 전에 찾은 자리를 직접 고칠 수 있어요.
@@ -70,6 +70,7 @@
   바탕이 된 [hent-AI](https://github.com/natethegreate/hent-AI) · [DeepCreamPy](https://github.com/cookieY/DeepCreamPy) · [Mask R-CNN](https://github.com/matterport/Mask_RCNN)에도 감사드려요.
 - 무늬 위 글자 지우기: [OpenCV](https://github.com/opencv/opencv_contrib) xphoto 모듈의 shift-map 인페인팅을 C#으로 옮겨 써요(3-clause BSD).
 
+- 중국어 글자 읽기: [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga)(Apache-2.0) — 원본 언어를 중국어로 고른 뒤 **⚙ 설정 → 📦 구성요소**에서 받아요(22MB).
 ## 라이선스
 
 [GNU GPL v3](LICENSE). 앱이 받아 쓰는 모델과 서드파티 구성요소는 각자의 라이선스를 따라요.

@@ -448,6 +448,16 @@ public partial class SettingsWindow
     private void CmbTranslator_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         => UpdateTranslatorPanels();
 
+
+    /// <summary>원본 언어를 바꾸면 글자 읽기 엔진 칸을 맞춤 (중국어는 전용 엔진으로 읽어 고르는 칸을 막고 알림)</summary>
+    private void CmbSource_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (CmbOcrEngine == null || TxtOcrEngineNote == null) return;   // InitializeComponent 전 호출 방지
+        bool chinese = ComboTag(CmbSource, "ja") == "zh";
+        CmbOcrEngine.IsEnabled = !chinese;
+        TxtOcrEngineNote.Visibility = chinese ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     /// <summary>선택한 엔진의 키 입력란만 보임</summary>
     private void UpdateTranslatorPanels()
     {

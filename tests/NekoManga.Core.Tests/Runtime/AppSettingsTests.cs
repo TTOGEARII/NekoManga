@@ -97,6 +97,23 @@ public class AppSettingsTests
         Assert.Equal(code, Value(s, property));
     }
 
+
+    [Theory]
+    [InlineData("zh-Hans", "zh")]
+    [InlineData("zh-TW", "zh")]
+    [InlineData("ZHO", "zh")]
+    [InlineData("zh", "zh")]
+    [InlineData("ja", "ja")]
+    [InlineData("en", "en")]       // 모르는 원문 언어는 손대지 않음 (손으로 적은 값)
+    public void Load_ChineseSourceVariants_BecomeTheOneCodeTheSettingsWindowOffers(string written, string expected)
+    {
+        // 원문 언어가 중국어면 글자 읽기 엔진이 바뀜 (OcrEngineInUse) — 지역·문자 꼬리표가 붙은 값도 설정 창의 '중국어'로 보이게 한 코드로 맞춤.
+        // 안 맞추면 창이 '일본어'를 골라 놓고 저장 때 일본어로 덮음
+        using var t = new TempDir();
+        var s = LoadJson(t, $"{{\"TranslateSource\": \"{written}\"}}");
+        Assert.Equal(expected, s.TranslateSource);
+    }
+
     [Theory]
     [InlineData(nameof(AppSettings.TranslateEngine), "\"Papago\"")]       // 옛 BallonsTranslator 엔진
     [InlineData(nameof(AppSettings.TranslateEngine), "null")]

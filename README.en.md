@@ -7,7 +7,7 @@ Drag in your images and click one button.
 
 ## Features
 
-- 💬 **Translation and lettering** — Reads Japanese speech bubbles, translates them, erases the original text, and letters the translation in its place.
+- 💬 **Translation and lettering** — Reads Japanese or Chinese speech bubbles, translates them, erases the original text, and letters the translation in its place.
   - Translators: Google (free) · DeepL · DeepSeek · Grok
   - A glossary keeps names and other fixed terms consistent. DeepSeek and Grok also support a translation guide (honorifics, tone) and whole-chapter review.
 - 🙈 **Censorship removal** — Finds bars and mosaics and removes them. You can correct the detected areas before removal.
@@ -53,7 +53,7 @@ To fix a result, open **🔍 View & edit**:
 - 🙈 **Decensor** — Edit the mask with the brush or eraser, then click **Erase** to redo censorship removal and lettering for that page only (the translation is not redone).
 - 💬 **Lettering** — Select a bubble to change its text, position, size, or font.
 - 🖌 **Retouch** — Clean up leftover text by hand with the brush, clone stamp, or fill. Retouching is saved separately, so it stays after a rerender.
-- To fix translations on many pages, export them with **📑 CSV** in the main window, edit them, and import them back.
+- To fix translations on many pages, export them with **📑 CSV** in the main window, edit them, and import them back. Sound effects outside bubbles can be left out of the export.
 
 To translate into English, open **⚙ Settings → 💬 Translation** and set **Translation language** to English (the source must be Japanese). Choose the interface language (Korean, English, 日本語) under **⚙ Settings → ℹ About**.
 
@@ -70,6 +70,7 @@ Workflows saved with **Export (API)** can be plugged into censorship removal or 
   Thanks also to [hent-AI](https://github.com/natethegreate/hent-AI), [DeepCreamPy](https://github.com/cookieY/DeepCreamPy), and [Mask R-CNN](https://github.com/matterport/Mask_RCNN).
 - Erasing text on patterns: a C# port of the shift-map inpainting in the xphoto module of [OpenCV](https://github.com/opencv/opencv_contrib) (3-clause BSD).
 
+- Chinese text recognition: [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga) (Apache-2.0). Choose Chinese as the source language, then download it under **⚙ Settings → 📦 Components** (22 MB).
 ## License
 
 [GNU GPL v3](LICENSE). Models and third-party components the app downloads are subject to their own licenses.

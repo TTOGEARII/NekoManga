@@ -39,7 +39,7 @@ public record Component(
     /// <summary>채색에만 쓰는 구성요소(태거·문자열 노드·IPAdapter) — 준비 창에서 채색을 빼면 받지 않는다(AppSettings.InstallColor).
     /// 재생성 검열 제거가 쓰는 것(ComfyUI·체크포인트·ControlNet·LayerStyle·전처리기 노드)은 여기 넣지 않는다 — 그것은 늘 받는다.</summary>
     bool ColorOnly = false,
-    /// <summary>글자 읽기 엔진 모델이면 그 이름("NarSmall"·"Hayai"·"MangaOcr"). 그 엔진을 골랐을 때만 받음 (AppSettings.OcrEngine). 아니면 null</summary>
+    /// <summary>글자 읽기 엔진 모델이면 그 이름("NarSmall"·"Hayai"·"MangaOcr"·"PpOcr"). 그 엔진을 쓸 때만 받음 (AppSettings.OcrEngineInUse). 아니면 null</summary>
     string? Ocr = null
 )
 {
@@ -126,6 +126,29 @@ public static class ComponentCatalog
         HayaiRepo + "/tokenizer.json",
         "models/hayai_tokenizer.json", "models/hayai_tokenizer.json", 1_247_253,
         Sha256: "f8a0a909c628a684fe463094614e236a8b1d3609e7770f77e7beafaf1056bf13", Ocr: "Hayai");
+
+    // ── 글자 읽기: PP-OCRv6_manga (원문 언어가 중국어일 때 받음) ──
+    // Kellenok/PP-OCRv6_manga v0.3 (Apache-2.0): 일본어·중국어 만화용 줄 감지 + 줄 인식, 합쳐 22MB
+    // fp32 파일: fp16은 입력까지 반정밀이라 안 씀. 저장소의 main이 바뀌어도 같은 파일을 받게 판(커밋)을 박아 둠
+    private const string PpOcrRepo = "https://huggingface.co/Kellenok/PP-OCRv6_manga/resolve/d65838996a00ef6b1c73ca3a700d7a8c5fbbef8a";
+
+    public static readonly Component ModelPpOcrDet = new(
+        "model-ppocr-det", Loc.Key("글줄 감지 모델 (중국어 원고)"), ComponentKind.File,
+        PpOcrRepo + "/det/manga_det.onnx",
+        "models/ppocr_det.onnx", "models/ppocr_det.onnx", 1_816_958,
+        Sha256: "97c434ae8deaad83513fb132b605d5085a3af8ffac2cb15e2aa096815c206172", Ocr: "PpOcr");
+
+    public static readonly Component ModelPpOcrRec = new(
+        "model-ppocr-rec", Loc.Key("글줄 인식 모델 (중국어 원고)"), ComponentKind.File,
+        PpOcrRepo + "/rec/manga_rec.onnx",
+        "models/ppocr_rec.onnx", "models/ppocr_rec.onnx", 21_334_702,
+        Sha256: "5288bd221a9a047c6b7d1ff56bb98de8c875fb613df98ebe8754946448bda540", Ocr: "PpOcr");
+
+    public static readonly Component ModelPpOcrDict = new(
+        "model-ppocr-dict", Loc.Key("글줄 인식 사전 (중국어 원고)"), ComponentKind.File,
+        PpOcrRepo + "/ppocrv6_dict.txt",
+        "models/ppocr_dict.txt", "models/ppocr_dict.txt", 76_327,
+        Sha256: "4f0f8971ecb95e3a4d278985d6eaac154413e81fda0b4c941db17389580e9e9b", Ocr: "PpOcr");
 
     // ── 글자 읽기: manga-ocr (설정에서 고르면 받음) ──
     public static readonly Component ModelOcrEncoder = new(
@@ -328,6 +351,7 @@ public static class ComponentCatalog
     public static IReadOnlyList<Component> All { get; } = new[]
     {
         ModelCtd, ModelLama, ModelNarOcr, ModelNarVocab, ModelHayaiPrefill, ModelHayaiDecode, ModelHayaiPos, ModelHayaiTokenizer,
+        ModelPpOcrDet, ModelPpOcrRec, ModelPpOcrDict,
         ModelOcrEncoder, ModelOcrDecoder, ModelOcrVocab, ModelCensor,
         ModelAletheiaDetector, ModelAletheiaBar, ModelAletheiaMosaic,
         SevenZip, ComfyPortable,

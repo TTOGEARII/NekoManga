@@ -354,7 +354,7 @@ public class AppSettings
     /// Hayai를 고를 수 있게 한 것은 사용자 결정
     /// </remarks>
     public string OcrEngine { get; set; } = "NarSmall";
-    /// <summary>언어 코드. OCR이 일본어 특화라 원본은 ja 고정 권장</summary>
+    /// <summary>원문 언어 코드. "ja"(기본) 또는 "zh"(중국어 원고 — 글자 읽기가 전용 엔진으로 바뀜, OcrEngineInUse)</summary>
     public string TranslateSource { get; set; } = "ja";
     public string TranslateTarget { get; set; } = "ko";
     public string DeepLApiKey { get; set; } = "";
@@ -561,6 +561,8 @@ public class AppSettings
         TranslateTarget = TranslateTarget switch { "한국어" => "ko", "English" => "en", _ => TranslateTarget };   // loc:none
         // Papago 등 옛 BT 엔진은 Google로 (DeepSeek·Grok은 유효)
         if (TranslateEngine is not ("Google" or "DeepL" or "DeepSeek" or "Grok")) TranslateEngine = "Google";
+        // 중국어는 꼬리표(zh-Hans·zh-TW·zho)가 붙어도 한 코드로 (설정 창의 '중국어' 항목과 같은 값)
+        if (Engine.LangCode.IsChinese(TranslateSource)) TranslateSource = "zh";
         if (TranslateHonorifics is not ("Keep" or "Natural" or "Drop")) TranslateHonorifics = "Keep";   // 모르는 값은 전의 번역과 같은 쪽으로
         if (TranslateTone is not ("Natural" or "Literal")) TranslateTone = "Natural";
         if (SfxMode is not ("Keep" or "Replace")) SfxMode = "Keep";   // 모르는 값은 끔 (효과음을 그대로 둠)
@@ -715,6 +717,10 @@ public class AppSettings
     /// <summary>글자 자리 다시 그리기가 실제로 쓰는 ControlNet. 글자용 칸이 비었으면 재생성 것</summary>
     [JsonIgnore]
     public string TextRegenControlNetInUse => string.IsNullOrWhiteSpace(TextRegenControlNet) ? RegenControlNet : TextRegenControlNet.Trim();
+    /// <summary>이 작업이 쓰는 글자 읽기 엔진. 원문 언어가 중국어면 "PpOcr", 아니면 고른 엔진(OcrEngine)</summary>
+    /// <remarks>고르는 엔진 셋은 일본어 전용이라 중국어를 못 읽음. 번역기·구성요소 받기가 같이 봄 (EmbeddedTranslator, ComponentInstaller.IsWanted)</remarks>
+    [JsonIgnore]
+    public string OcrEngineInUse => Engine.LangCode.IsChinese(TranslateSource) ? "PpOcr" : OcrEngine;
     /// <summary>이 작업에서 글자 자리 다시 그리기가 도는지 (번역을 꺼 두면 글자를 지우지도 않음)</summary>
     [JsonIgnore]
     public bool UsesTextRegen => EnableTranslate && TextRegen;

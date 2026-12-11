@@ -195,8 +195,11 @@ internal enum EraseKind { Solid, Texture, Lama }
 public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
 {
     private readonly TextDetector _detector = new(env);
-    // 설정에서 고른 엔진 하나만 씀 (모델이 없어도 다른 엔진으로 안 넘어가고 IsReady가 false → 러너가 멈춤)
-    private readonly ITextRecognizer _ocr = settings.OcrEngine switch { "MangaOcr" => new MangaOcr(env), "Hayai" => new HayaiOcr(env), _ => new NarOcr(env) };
+    // 쓰는 엔진 하나만 씀: 중국어 원고면 PpOcr, 아니면 설정에서 고른 것 (모델이 없어도 다른 엔진으로 안 넘어가고 IsReady가 false → 러너가 멈춤)
+    private readonly ITextRecognizer _ocr = settings.OcrEngineInUse switch
+    {
+        "PpOcr" => new PpOcr(env), "MangaOcr" => new MangaOcr(env), "Hayai" => new HayaiOcr(env), _ => new NarOcr(env),
+    };
     private readonly LamaInpainter _lama = new(env, unfusedOnGpu: true);   // 글자 지우기용 LaMa (GPU는 그래프 융합을 끔, 융합하면 GPU가 멈춤)
 
     /// <summary>감지기·글자 읽기·LaMa 모델이 다 있는지</summary>
@@ -285,7 +288,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                     if (crops.Count > 0)
                     {
                         status?.Report(Loc.F($"글자 읽는 중이다냥 ({crops.Count}개 말풍선)"));
-                        var texts = await Task.Run(() => _ocr.RecognizeBatch(crops), ct);
+                        var texts = await Task.Run(() => ReadTexts(_ocr, crops, settings.TranslateSource), ct);
                         for (int i = 0; i < texts.Length; i++)
                         {
                             if (string.IsNullOrWhiteSpace(texts[i])) continue;
@@ -925,7 +928,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 ct.ThrowIfCancellationRequested();
                 if (crops.Count > 0)
                 {
-                    var texts = await Task.Run(() => _ocr.RecognizeBatch(crops), ct);
+                    var texts = await Task.Run(() => ReadTexts(_ocr, crops, settings.TranslateSource), ct);
                     for (int i = 0; i < texts.Length; i++)
                     {
                         var b = readable[i];
@@ -1207,7 +1210,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         string sourceLang, string targetLang, CancellationToken ct, ITranslator? fallback = null, string[]? marks = null, bool[]? sfxTags = null)
     {
         if (boxes.Count != texts.Count) return await TranslateCheckedAsync(translator, texts, opts, sourceLang, targetLang, ct, fallback, marks, sfxTags);   // 상자 수가 안 맞으면 읽는 차례를 못 정함
-        var order = ReadingOrder(boxes, rightToLeft: LangCode.IsJapanese(sourceLang));
+        var order = ReadingOrder(boxes, rightToLeft: LangCode.ReadsRightToLeft(sourceLang));
         var places = opts.Places is { } p && p.Count == texts.Count ? order.Select(i => p[i]).ToList() : null;
         var sentMarks = marks != null ? new string[texts.Count] : null;
         var sentTags = sfxTags != null ? new bool[texts.Count] : null;
@@ -1784,6 +1787,19 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <remarks>일본어는 가나·한자, 중국어는 한자, 한국어는 한글·한자, 그 외는 Letter로 셈. manga-ocr이 잡음·영문 손글씨("END")에도 'Ekゅ' 같은 환각을 내서 한 글자 포함으로는 못 거름</remarks>
     /// <param name="text">OCR 글</param>
     /// <returns>원문 언어의 글이면 true</returns>
+    /// <summary>블록 조각들을 읽음. 중국어 원고면 한자를 닮은 가나로 읽힌 글자를 한자로 되돌림 (HanLookalikes)</summary>
+    /// <param name="ocr">글자 읽기 엔진</param>
+    /// <param name="crops">블록 조각들</param>
+    /// <param name="sourceLang">원문 언어 코드</param>
+    /// <returns>조각마다 읽은 글</returns>
+    internal static string[] ReadTexts(ITextRecognizer ocr, IReadOnlyList<Mat> crops, string sourceLang)
+    {
+        var texts = ocr.RecognizeBatch(crops);
+        if (LangCode.IsChinese(sourceLang))
+            for (int i = 0; i < texts.Length; i++) texts[i] = HanLookalikes.Fix(texts[i]);
+        return texts;
+    }
+
     internal static bool LooksLikeSource(string text, string sourceLang)
     {
         // 언어 판정은 뒷손질(PolishTranslation)과 같은 LangCode를 씀

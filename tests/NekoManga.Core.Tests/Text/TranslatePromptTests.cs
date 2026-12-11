@@ -212,6 +212,89 @@ public class TranslatePromptTests
         Assert.Contains("small っ", Prompt(TranslateOptions.None));
     }
 
+
+    // ── 중국어 원문 (2026-12-09 사용자 "중국어 번역 기능도 같이 넣어주고" — 원문 언어에 중국어. 받는 원고는 일본 만화의 중국어 번역본) ──
+
+    private static string ChinesePrompt(TranslateOptions o, string target = "Korean") => LlmTranslator.BuildSystemPrompt("Chinese", target, o);
+
+    /// <summary>글 여럿의 지문 (지시문이 글자 하나라도 달라졌는지 보는 데 씀)</summary>
+    private static string Fingerprint(params string[] texts) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\u0001", texts))))[..16];
+
+    [Fact]
+    public void JapaneseSource_PromptsAreTheOnesTheReleasedBuildSent()
+    {
+        // 중국어 원문을 더하며 일본어 원문의 지시문은 글자 하나 달라지면 안 됨 — v1.24.0의 글을 지문으로 붙듦 (대사 기본 · 효과음 표시 + 자리 + 직역 + 그림 · 효과음 · 영어 목표)
+        var busy = TranslateOptions.None with { MarkSfx = true, Places = [(10, 20)], PageImage = [1], Guide = TranslateGuide.Default with { Tone = "Literal", Honorifics = "Natural" } };
+        Assert.Equal("56164D1877AA9643", Fingerprint(
+            Prompt(TranslateOptions.None), Prompt(busy), Prompt(new TranslateOptions([], [], Sfx: true)), Prompt(TranslateOptions.None, "English")));
+    }
+
+    [Fact]
+    public void ChineseSource_ForbidsLeftoverChineseCharacters_WithoutTheJapaneseOnlyWording()
+    {
+        var p = ChinesePrompt(TranslateOptions.None);
+        Assert.Contains("never leave Chinese characters", p);
+        Assert.DoesNotContain("kana", p);
+        Assert.DoesNotContain("っ", p);
+        Assert.DoesNotContain("ー", p);
+    }
+
+    [Fact]
+    public void ChineseSource_GivesChineseInterjectionExamples_ForTheTargetLanguage()
+    {
+        var ko = ChinesePrompt(TranslateOptions.None, "Korean");
+        Assert.Contains("欸 → 어?", ko);
+        Assert.DoesNotContain("えっ", ko);
+        var en = ChinesePrompt(TranslateOptions.None, "English");
+        Assert.Contains("欸 → Huh?", en);
+        Assert.DoesNotContain("어?", en);
+    }
+
+    [Fact]
+    public void ChineseSource_SaysItIsAChineseEdition_AndWhatTheHonorificSuffixesStandFor()
+    {
+        // 일본 만화의 중국어판은 경칭을 酱·桑·君…으로 적는다 — 경칭 규칙(-chan·-san…)이 그 꼬리표에도 먹게 짝을 알려 줌
+        var p = ChinesePrompt(TranslateOptions.None);
+        Assert.Contains("Chinese edition of a Japanese manga", p);
+        Assert.Contains("酱", p);
+        Assert.Contains("-chan", p);
+        Assert.DoesNotContain("Chinese edition", Prompt(TranslateOptions.None));
+        // 이름을 일본어 읽기로 적으라고는 시키지 않음: 실제 다섯 쪽에서 읽기를 모르는 이름에 판마다 다른 이름을 지어냈다(세 가지 글귀로 여섯 판). 아는 이름은 시키지 않아도 일본어 읽기로 옮김
+        Assert.DoesNotContain("Japanese reading", p);
+    }
+
+    [Fact]
+    public void ChineseSource_SfxPrompt_AlsoDropsTheJapaneseOnlyWording()
+    {
+        var p = ChinesePrompt(new TranslateOptions([], [], Sfx: true));
+        Assert.Contains("never leave Chinese characters", p);
+        Assert.DoesNotContain("kana", p);
+        Assert.DoesNotContain("Chinese edition", p);   // 효과음 요청에는 대사용 지침을 안 섞음
+    }
+
+    [Theory]
+    [InlineData("ja", true)]
+    [InlineData("zh", true)]        // 받는 중국어 원고는 일본 만화의 중국어판 — 쪽은 오른쪽에서 왼쪽으로
+    [InlineData("zh-Hant", true)]
+    [InlineData("en", false)]
+    [InlineData("ko", false)]
+    public void ReadsRightToLeft_JapaneseAndChineseSources(string source, bool expected)
+    {
+        Assert.Equal(expected, LangCode.ReadsRightToLeft(source));
+    }
+
+    [Fact]
+    public async Task TranslateInReadingOrder_ChineseSource_SendsTheRightBubbleFirst()
+    {
+        Rect[] boxes = [new(150, 100, 120, 300), new(440, 100, 120, 300)];
+        var llm = new VaryingTranslator(ts => ts.Select(s => "번역:" + s).ToList());
+
+        await EmbeddedTranslator.TranslateInReadingOrderAsync(llm, ["왼쪽", "오른쪽"], boxes, TranslateOptions.None, "zh", "ko", CancellationToken.None, new SilentTranslator());
+
+        Assert.Equal(["오른쪽", "왼쪽"], llm.Asked[0]);
+    }
+
     [Theory]
     [InlineData("귀여워っ♡", "ko", "귀여워♡")]
     [InlineData("할 거야ッ", "ko", "할 거야")]

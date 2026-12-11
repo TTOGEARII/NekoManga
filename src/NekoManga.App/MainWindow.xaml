@@ -243,7 +243,9 @@
                     <ui:Button x:Name="BtnUpdate" Content="🎀 새 버전!" Click="BtnUpdate_Click"
                                Appearance="Caution" Padding="14,6" Margin="8,0,0,0" Visibility="Collapsed"/>
                 </StackPanel>
-                <TextBlock x:Name="TxtStatus" DockPanel.Dock="Right" VerticalAlignment="Center"
+                <!-- 상태 글: 자리가 좁으면 …으로 줄이고 전체는 툴팁으로 (긴 오류·안내가 창 밖으로 잘리지 않게) -->
+                <TextBlock x:Name="TxtStatus" DockPanel.Dock="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                            Foreground="{DynamicResource NekoHint}" Text="준비 완료다냥 ♪"/>
                 <Border/>
             </DockPanel>
