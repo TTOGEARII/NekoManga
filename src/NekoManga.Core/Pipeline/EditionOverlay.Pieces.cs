@@ -5,21 +5,21 @@ namespace NekoManga.Core.Pipeline;
 /// <summary>글 자리를 그림 조각째 가져올지 본 결과</summary>
 internal enum PieceCheck
 {
-    /// <summary>가져옴 (검열 자국으로 보이는 것은 도려내고 받는 쪽 그대로 둠)</summary>
+    /// <summary>가져옴 (검열 자국은 도려냄)</summary>
     Taken,
-    /// <summary>두 판이 같은 선을 따라 자를 수 없음 (조각이 너무 넓어짐)</summary>
+    /// <summary>두 판이 같은 선을 따라 자를 수 없음</summary>
     NoCleanCut,
     /// <summary>주는 쪽 그림이 없는 자리에 걸침</summary>
     OutsideDonor,
-    /// <summary>받는 쪽 글이 주는 쪽에도 그대로 있음 (글이 바뀌는 자리가 아님)</summary>
+    /// <summary>두 판에 같은 글 (글이 바뀌는 자리가 아님)</summary>
     SameText,
-    /// <summary>주는 쪽에 새 글이 없음 (번역본이 글을 안 넣은 자리 — 받는 쪽 글을 지우기만 하지 않음)</summary>
+    /// <summary>주는 쪽에 새 글이 없음</summary>
     NoNewText,
-    /// <summary>검열 자국을 가를 수 없음: 자국이 받는 쪽 글 자리에 닿거나(도려내면 받는 쪽 글이 남고, 안 도려내면 자국이 따라옴) 넓게 뭉갠 그림(모자이크)이 있음</summary>
+    /// <summary>검열 자국이 글 자리에 닿거나 넓게 뭉갠 그림이 있음</summary>
     MarkOverText,
 }
 
-/// <summary>조각 안에서 검열 자국으로 본 것의 갈래 (받는 쪽 글 자리에 닿아 조각을 그만둔 까닭)</summary>
+/// <summary>조각을 그만둔 검열 자국의 갈래</summary>
 internal enum PieceMark
 {
     /// <summary>없음</summary>
@@ -28,112 +28,107 @@ internal enum PieceMark
     Bar,
     /// <summary>톤이 바뀐 면 (비치는 덧칠 등)</summary>
     Tone,
-    /// <summary>흰 막대 (새 글이 없는 흰 면·새 글에서 먼 흰 자리)</summary>
+    /// <summary>흰 막대</summary>
     White,
     /// <summary>지워진 그림 선</summary>
     Erased,
     /// <summary>회색으로 뭉갠 그림 (모자이크·흐림)</summary>
     Greyed,
-    /// <summary>조각에 안 삼킨 덩어리 (받는 쪽 글에서 멀거나 볼 창 밖으로 이어짐)</summary>
+    /// <summary>조각에 안 삼킨 덩어리</summary>
     Far,
 }
 
-// 번역본의 말풍선 옮기기 — 둘째 걸음: 획으로 못 옮긴 글 자리를 그림 조각째 가져옴 (퍼즐 조각처럼, 글과 그 바탕을 같이)
+// 번역본 말풍선 옮기기의 둘째 걸음: 획으로 못 옮긴 글 자리를 바탕째 조각으로 가져옴
 internal static partial class EditionOverlay
 {
     // ── 조각 자르기 ──
-    /// <summary>조각의 끝에서 이만큼(px) 떨어진 띠에 두 판의 차이가 없어야 함 (그 띠를 따라 자르면 이음매가 없음)</summary>
+    /// <summary>조각 끝에서 이만큼(px) 떨어진 띠에 차이가 없어야 이음매 없이 자름</summary>
     private const int BandIn = 6, BandOut = 16;
-    /// <summary>띠에 있어도 되는 차이 픽셀: 띠 넓이의 이 몫 (바닥 BandFew)</summary>
+    /// <summary>띠에 있어도 되는 차이의 몫 (바닥 BandFew px)</summary>
     private const double BandShare = 0.004;
     private const int BandFew = 12;
-    /// <summary>조각을 띠 안쪽으로 이만큼(px) 넓혀 자름</summary>
+    /// <summary>조각을 띠 안쪽으로 넓히는 px</summary>
     private const int PieceGrow = 8;
-    /// <summary>블록 상자 둘레로 볼 창(px)과 넓히는 횟수 한도</summary>
+    /// <summary>블록 둘레 볼 창(px)과 넓히는 횟수 한도</summary>
     private const int PieceWindow = 260, PieceSteps = 40;
-    /// <summary>조각의 넓이 한도: 블록 상자 × PieceBoxes (바닥 PieceAreaMin), 쪽의 PiecePage 몫. 상자가 큰 블록(표지 제목·후기)은 상자 × BigBoxes까지</summary>
+    /// <summary>조각 넓이 한도 (<see cref="AreaLimit"/>)</summary>
     private const int PieceBoxes = 10, PieceAreaMin = 60000;
     private const double PiecePage = 0.06, BigBoxes = 2;
-    /// <summary>받는 쪽 글에서 글자 조각 크기 × ReachGlyphs(ReachMin~ReachMax px)보다 먼 차이 덩어리는 조각에 안 넣음 (도려냄)</summary>
+    /// <summary>받는 쪽 글에서 글자 크기 × 이 배보다 먼 덩어리는 안 삼킴</summary>
     private const double ReachGlyphs = 2.5;
     private const int ReachMin = 80, ReachMax = 200;
 
     // ── 글이 바뀌는 자리인지 ──
-    /// <summary>받는 쪽 글의 먹과 둘레의 밝기 차가 주는 쪽에서 이 몫 아래로 줄어야 글이 사라진 것</summary>
+    /// <summary>글과 둘레의 밝기 차가 이 몫 아래로 줄면 글이 사라진 것</summary>
     private const double VanishShare = 0.5;
 
     // ── 도려낼 검열 자국 (조각 안, 받는 쪽 글 자리 밖) ──
-    /// <summary>주는 쪽에서 흰 것(종이)·먹·검정으로 보는 밝기</summary>
+    /// <summary>주는 쪽에서 종이·먹·검정으로 보는 밝기</summary>
     private const int White = 215, InkDark = 100, Black = 60;
-    /// <summary>막대: 둘레(1.5~5.5px)의 흰 몫이 BareEdge 미만이고 검정 몫이 BarBlack 이상인 덩어리(반 굵기 ≥ FragmentHalf) 가운데
-    /// 곧은 띠(긴 변 ≥ 짧은 변 × BarRatio, 기울어진 네모 채움 ≥ BarFill, 긴 변 ≥ BarLong px — 반 굵기 BarShortHalf 이상이면 BarShortLong px)이거나
-    /// 통으로 굵은 덩어리(반 굵기 ≥ BlobHalf, 속 몫 ≥ BlobDeep, 긴 변 ≥ BlobLong px)</summary>
+    /// <summary>막대 꼴 잣대: 흰 테 없는 새까만 곧은 띠나 통으로 굵은 덩어리</summary>
     private const double BareEdge = 0.4, BarBlack = 0.8, BarRatio = 2.5, BarFill = 0.55, BarShortHalf = 7, BlobHalf = 9, BlobDeep = 0.35, BarDeep = 4;
     private const int BarLong = 60, BarShortLong = 45, BlobLong = 120;
-    /// <summary>흰 바탕 위의 막대는 이만큼 꽉 차고(기울어진 네모 채움) 긴(px) 띠만 (흰 테를 두른 굵은 글자 획 — 4권 z011 '개'의 ㅐ — 은 채움 0.64)</summary>
+    /// <summary>흰 바탕 위 막대는 이만큼 꽉 차고 긴 띠만 (흰 테 두른 굵은 획과 가름)</summary>
     private const double WhiteBarFill = 0.8;
     private const int WhiteBarLong = 100;
-    /// <summary>막대 곁 FragmentReach px 안의 흰 테 없는 검은 덩어리(반 굵기 ≥ FragmentHalf)는 막대의 조각으로 봄. 막대에서 FragmentTouch px 안으로 붙은 것은 더 가는 것(반 굵기 ≥ CrumbHalf)도 (그림 선에 끊긴 막대 꼬리).
-    /// 막대에서 주는 쪽의 검은 픽셀만 따라 FragmentTouch px 안에 닿는 덩어리도 막대 (그림 선에 갈린 막대 끝)</summary>
+    /// <summary>막대 곁의 흰 테 없는 검은 조각을 막대로 보는 거리·굵기</summary>
     private const int FragmentReach = 24, FragmentTouch = 6;
     private const double FragmentHalf = 5, CrumbHalf = 2.5;
-    /// <summary>톤이 바뀐 면(비치는 덧칠·흐린 덧칠 등): 검정·흰 몫이 ToneShare 미만이고 반 굵기 ≥ ToneHalf인 덩어리</summary>
+    /// <summary>톤이 바뀐 면: 검정·흰 몫이 적은 굵은 덩어리</summary>
     private const double ToneShare = 0.5, ToneHalf = 6;
-    /// <summary>굵은 흰 자리: 밝아진 종이색을 PatchOpen으로 열어 남는 PatchArea 이상의 덩어리. 그 흰 면에 새 글이 PatchInk 몫(바닥 MinInk px)은 있어야 하고,
-    /// 새 글에서 글자 조각 크기 × BedGlyphs(BedMin~BedMax px) 넘게 떨어진 것이 PatchFar 이상이면 그 먼 자리는 도려냄</summary>
+    /// <summary>굵은 흰 자리 잣대: 새 글이 없거나 새 글에서 먼 흰 면은 도려냄</summary>
     private const int PatchOpen = 13, PatchArea = 600, PatchFar = 200, BedMin = 40, BedMax = 120;
     private const double PatchInk = 0.005, BedGlyphs = 1.5;
-    /// <summary>지워진 먹(받는 쪽 PaperInk 이하이던 픽셀이 밝아짐): 새 글의 획에서 NearNewInk px 안은 새 글의 테라 뺌.
-    /// 밝은 바탕(둘레 평균 PaperMean 이상)의 것은 그림 선을 지운 자국, 종이색이 아닌 데로 바뀐 것은 주는 쪽 흰 자리에서 NearWhite px 넘게 떨어졌을 때 뭉갠 자국(모자이크·흐림 — 둘레 GreyClose/2 px까지)</summary>
+    /// <summary>지워진 먹·뭉갠 먹 잣대 (새 글 곁·흰 자리 곁은 뺌)</summary>
     private const int PaperInk = 127, PaperMean = 190, NearNewInk = 6, NearWhite = 24, GreyClose = 15;
-    /// <summary>새 글의 근거로 치는 획: 이 크기(px)로 열면 사라지는 새 먹 (그림자를 두른 획·굵은 획까지 — 넓은 바탕은 안 셈)</summary>
+    /// <summary>이 크기(px)로 열면 사라지는 새 먹만 새 글의 근거로 셈</summary>
     private const int ThinStroke = 15;
-    /// <summary>블록 상자 안에서 이 크기(px)로 열면 사라지는 지워진·뭉갠 먹은 감지기가 못 잡은 받는 쪽 글의 획 (굵은 줄표까지)</summary>
+    /// <summary>상자 안에서 이 크기로 열면 사라지는 지운 먹은 받는 쪽 글 획</summary>
     private const int BoxStroke = 15;
-    /// <summary>블록 상자 안에서 이어진 글 색 먹 덩어리의 이 몫 넘게 글 마스크 안이면 마스크 밖의 끝도 감지기가 못 잡은 글 획 (자국으로 안 봄)</summary>
+    /// <summary>먹 덩어리의 이 몫 넘게 마스크 안이면 밖의 끝도 글 획</summary>
     private const double TipShare = 0.6;
     /// <summary>도려낼 때 둘레로 더 넓히는 px</summary>
     private const int CutMargin = 3;
-    /// <summary>막대가 아닌 자국은 넓이 BigMark px 이상·반 굵기 BigHalf 이상인 덩어리만 글 자리에 닿았는지 봄 (잔 부스러기·가는 선은 도려내기만 함).
-    /// 뭉갠 그림은 넓힌 면의 반 굵기가 MosaicHalf 이상이면 모자이크 (가는 선이 뭉개진 것은 아님)</summary>
+    /// <summary>막대 아닌 자국은 큰 덩어리만 닿음을 봄, 굵게 뭉갠 면은 모자이크</summary>
     private const int BigMark = 2000;
     private const double BigHalf = 4, MosaicHalf = 12;
 
-    // ── 검열 감지기로 다시 보기 (5판 — 규칙이 그만두려는 조각만) ──
-    /// <summary>감지기 마스크를 이만큼(px) 넓혀 씀 (검출의 가장자리가 막대보다 조금 안쪽)</summary>
+    // ── 검열 감지기로 다시 보기 ──
+    /// <summary>감지기 마스크를 넓히는 px (검출 가장자리가 막대보다 안쪽임)</summary>
     internal const int OracleGrow = 6;
-    /// <summary>규칙이 막대로 본 덩어리가 감지기 검출(넓힌 것)에서 이만큼(px) 안이면 같은 검열 (나란히 그은 막대 가운데 감지기가 놓친 것 — 실제 4권 77쪽 40px. 글 획은 172px 넘게 떨어짐)</summary>
+    /// <summary>감지 검출에서 이만큼(px) 안의 막대 꼴은 같은 검열</summary>
     private const int OracleNear = 48;
-    /// <summary>감지기 곁의 막대 꼴은 긴 변이 이만큼(px)이면 됨 (실제 4권 77쪽의 놓친 막대 44.9px — 곁의 글자 조각은 띠 꼴이 아님)</summary>
+    /// <summary>감지기 곁 막대 꼴의 긴 변 바닥(px)</summary>
     private const int NearBarLong = 36;
-    /// <summary>남긴 막대 곁(OracleNear px)의 곧은 띠가 그 막대와 이 각도(도) 안으로 나란하면 같은 빗금 묶음 (실제 4권 65쪽 — 감지기가 묶음의 한 줄만 찾음). 띠는 긴 변 ≥ 짧은 변 × ChainRatio·반 굵기 ≥ ChainHalf (결이 진 넷째 줄 40×18px·반 굵기 4.8)</summary>
+    /// <summary>남긴 막대와 이 각도 안으로 나란한 띠는 같은 빗금 묶음</summary>
     private const double ParallelDeg = 15, ChainRatio = 2, ChainHalf = 4;
-    /// <summary>막대를 길이 방향으로 이어 갈 길이(px)와, 이어 갈 가로줄(막대 폭)에서 주는 쪽 검정이어야 하는 몫 (막대 끝이 곁의 글 획과 붙어 글로 남던 것 — 실제 4권 65쪽)</summary>
+    /// <summary>막대를 길이 방향으로 이어 갈 길이(px)와 줄의 검정 몫</summary>
     private const int AxisReach = 32;
     private const double AxisSolid = 0.8;
-    /// <summary>규칙이 옮기려는 조각이 감지 검출 안의 새 먹을 이만큼(px) 옮기면 감지기로 다시 봄 (글 획에 붙어 글로 본 막대 — 실제 1권 61쪽 4,500px, 막대 곁 글 획 끝은 수십 px)</summary>
+    /// <summary>조각이 감지 검출 안의 새 먹을 이만큼(px) 옮기면 다시 봄</summary>
     private const int CensorCopied = 200;
-    /// <summary>감지기가 못 본 막대도 자국으로 보는 꼴: 흰 테 없이 꽉 차고(GeoFill) 굵고(반 굵기 GeoHalf) 긴(GeoLong px) 곧은 띠 (실제 4권 77쪽 — 채움 0.80·0.83, 긴 변 116·90)</summary>
+    /// <summary>감지기가 못 봐도 막대로 보는 꽉 찬 굵고 긴 띠 잣대</summary>
     private const double GeoFill = 0.78, GeoHalf = 7;
     private const int GeoLong = 80;
-    /// <summary>다시 볼 때 자국을 받는 쪽 글 둘레 띠 안으로 이만큼(px) 이어 도려냄 (띠 안으로 들어온 자국의 끝)</summary>
+    /// <summary>자국을 글 둘레 띠 안으로 이어 도려내는 px</summary>
     private const int RingGrow = 8;
-    /// <summary>도려낸 자리 밑에 남는 받는 쪽 글 획이 이보다(px) 많으면 그 자리는 그대로 둠 (메우기엔 넓음)</summary>
+    /// <summary>도려낸 자리 밑 받는 쪽 획이 이보다(px) 많으면 메우기엔 넓음</summary>
     internal const int RemnantMax = 1500;
-    /// <summary>받는 쪽 글 자리 안의 굵은 검은 덩어리 가운데 받는 쪽도 검던 몫이 SolidOld 아래면 번역본이 새로 칠한 것. 넓이 SolidArea px 이상·볼록한 몫(볼록 껍질 대비) SolidConvex 이상인 것만 (굵은 획이 겹친 자리는 작거나 오목함)</summary>
+    /// <summary>글 자리 안에 번역본이 새로 칠한 크고 볼록한 검은 덩어리 잣대</summary>
     private const double SolidOld = 0.5, SolidConvex = 0.9;
     private const int SolidArea = 1000;
-    /// <summary>다시 볼 때 자를 선을 찾는 넓은 볼 창(px)·조각 넓이 한도(쪽의 몫)·띠에 있어도 되는 차이의 몫 (망점이 조금 어긋난 띠)</summary>
+    /// <summary>다시 볼 때 넓은 볼 창·넓이 한도·띠 허용 몫</summary>
     private const int PieceWindowWide = 640;
     private const double PiecePageWide = 0.15, BandShareWide = 0.012;
 
-    /// <summary>진단용: 조각을 본 자리마다 (블록 번호, 갈래 그림)을 받음. 갈래 그림은 볼 창 크기 CV_8UC3, 차이만 그림 (원고 그림 없음 — <see cref="DrawTrace"/>)</summary>
+    /// <summary>진단용: 블록마다 갈래 그림을 받음 (차이만 그림, <see cref="DrawTrace"/>)</summary>
     [ThreadStatic] internal static Action<int, Mat>? PieceTrace;
 
-    /// <summary>블록의 받는 쪽 글: 어두운 글인지, 글자 조각 크기</summary>
+    /// <summary>블록의 받는 쪽 글: 어두운 글인지, 글자 크기</summary>
     private readonly record struct BlockInk(bool Dark, double Glyph);
 
-    /// <summary>블록 상자 안의 받는 쪽 글의 색·크기를 잼</summary>
+    /// <summary>블록 상자 안 받는 쪽 글의 색·크기를 잼</summary>
+    /// <returns>글 색과 글자 크기</returns>
     private static BlockInk InkOf(Mat a, Mat textMask, Rect r)
     {
         using var ar = new Mat(a, r);
@@ -145,35 +140,37 @@ internal static partial class EditionOverlay
         return new BlockInk(dark, InkSize(ink).Piece);
     }
 
-    /// <summary>획으로 못 옮긴 글 자리를 그림 조각째 가져옴 (글과 그 바탕을 같이, 검열 자국은 도려냄)</summary>
-    /// <remarks>조각 = 블록 상자에서 시작해 둘레 띠에 두 판의 차이가 없을 때까지 닿은 차이 덩어리를 삼키며 넓힌 것 (받는 쪽 글에서 먼 덩어리는 안 삼킴).
-    /// 두 판이 같은 선을 따라 잘라 주는 쪽 그림을 통째로 얹으니 톤·그림 위의 글, 흰 바탕(테·구름·글 상자)을 깐 글도 옮겨짐.
-    /// 조각 안의 검열 자국(막대·흰 막대·지워진 선·뭉갠 자국·톤이 바뀐 면)은 도려내 받는 쪽 그대로 둠(<see cref="CheckPiece"/>).
-    /// 자국이 받는 쪽 글 자리에 닿아 가를 수 없으면 그 자리는 통째로 그대로 둠</remarks>
+    /// <summary>획으로 못 옮긴 글 자리를 바탕째 조각으로 가져옴 (검열 자국은 도려냄)</summary>
+    /// <remarks>두 판이 같은 선을 따라 잘라야 이음매가 없음. 자국을 가를 수 없으면 그 자리는 그대로 둠</remarks>
+    /// <param name="a">받는 쪽 그림</param>
+    /// <param name="b">주는 쪽 그림 (겹쳐 맞춘 것)</param>
     /// <param name="area">차이 덩어리마다의 넓이</param>
     /// <param name="boxOf">차이 덩어리마다의 상자</param>
-    /// <param name="outcome">블록마다의 결과 (가져온 자리는 MovedAsPiece로 고침)</param>
-    /// <param name="given">감지기가 준 블록 수 (그 뒤는 마스크에만 있는 글에 더한 블록 — 엄하게 봄)</param>
+    /// <param name="outcome">블록마다의 결과 (가져오면 MovedAsPiece)</param>
+    /// <param name="given">감지기가 준 블록 수 (그 뒤는 엄하게 봄)</param>
     /// <param name="hadInk">블록마다 글자 색 먹이 있었는지</param>
-    /// <param name="checks">블록마다 조각을 본 결과 (안 본 자리는 null)</param>
-    /// <param name="cut">블록마다 조각에서 도려낸 픽셀 수</param>
-    /// <param name="why">블록마다 조각을 그만둔 자국의 갈래 (그만두지 않았으면 None)</param>
-    /// <param name="pieces">가져올 조각의 픽셀 (CV_8UC1, 여기에 더함)</param>
-    /// <param name="bars">막대로 본 자리 (CV_8UC1, 여기에 더함 — 어느 조각에서도·획으로도 안 옮김)</param>
+    /// <param name="checks">블록마다 본 결과 (안 봤으면 null)</param>
+    /// <param name="cut">블록마다 도려낸 픽셀 수</param>
+    /// <param name="why">블록마다 그만둔 자국의 갈래</param>
+    /// <param name="second">블록마다 감지기로 다시 봤는지</param>
+    /// <param name="pieces">가져올 조각 (여기에 더함)</param>
+    /// <param name="bars">막대로 본 자리 (여기에 더함, 어디로도 안 옮김)</param>
+    /// <param name="fill">얹은 뒤 메울 자리 (여기에 더함)</param>
+    /// <param name="oracleOf">그 쪽 번역본의 검열 마스크를 구함 (없으면 null)</param>
     private static void TakePieces(Mat a, Mat b, Mat diff, Mat labels, int[] area, Rect[] boxOf, Mat textMask, Mat? valid, IReadOnlyList<Rect> blocks, int given, Rect page,
         OverlayOutcome?[] outcome, bool[] hadInk, PieceCheck?[] checks, int[] cut, PieceMark[] why, bool[] second, Mat pieces, Mat bars, Mat fill, Func<Mat?>? oracleOf)
     {
-        // 획으로 못 옮긴 자리 전부: 옮긴 자리·두 판이 같은 자리가 아닌 것 (결과가 안 정해진 것은 종이 위가 아닌 글 — 먹이 있으면 봄)
+        // 획으로 못 옮긴 자리 (결과 없는 것은 먹이 있을 때만)
         bool Left(int i) => outcome[i] == null ? hadInk[i] : outcome[i] is not (OverlayOutcome.Moved or OverlayOutcome.SameInBoth);
         if (!Enumerable.Range(0, blocks.Count).Any(Left)) return;
         using var mean = new Mat();
         Cv2.Blur(a, mean, new Size(15, 15));
         using var text7 = new Mat();
         using (var k15 = Ellipse(15)) Cv2.Dilate(textMask, text7, k15);
-        // 받는 쪽 글 자리에 감지기가 못 잡은 글 획의 끝(블록 상자 안)도 넣음
+        // 감지기가 못 잡은 글 획의 끝도 글 자리로
         AddTips(a, textMask, blocks, page, text7);
 
-        // 블록 하나의 조각을 한 번 봄 (wide = 넓은 창·한도, loose = 띠에 차이를 조금 더 허용, oracle = 그 쪽 번역본의 검열 마스크 — 있으면 감지기로 다시 보는 것)
+        // 블록 하나의 조각을 봄 (wide = 넓은 창, loose = 띠 허용 큼, oracle 있으면 다시 보기)
         PieceTry Look(int i, Rect r, BlockInk ink, int reach, bool strict, bool wide, bool loose, Mat? oracle)
         {
             var t = new PieceTry { Win = WindowFor(r, reach, page, boxOf, area, wide) };
@@ -204,25 +201,24 @@ internal static partial class EditionOverlay
             var r = blocks[i] & page;
             if (r.Width < 2 || r.Height < 2) continue;
             var ink = InkOf(a, textMask, r);
-            // 마스크에만 있는 글(더한 블록)은 엄하게 봄: 글이 바뀌는 자리가 아니면 조각을 볼 것 없고(먼저 봄 — 그런 자리가 많음), 조각에 자국이 하나라도 있으면 그만둠
+            // 마스크에만 있는 글(더한 블록)은 엄하게 봄: 글이 안 바뀌면 바로 건너뜀
             bool strict = i >= given;
             if (strict && !BaseTextGoes(a, b, textMask, r, ink.Dark, out _)) { checks[i] = PieceCheck.SameText; continue; }
             int reach = (int)Math.Clamp(Math.Round(ReachGlyphs * ink.Glyph), ReachMin, ReachMax);
             var look = Look(i, r, ink, reach, strict, false, false, null);
-            // 규칙만으로 그만두려는 조각(규칙이 막대로 본 글 획·새 글 없는 자리·창 밖으로 이어진 차이)과 규칙이 옮기려는 조각에 감지기가 찾은 검열의 먹이 든 것(글 획에 붙어 글로 본 막대)은
-            // 그 쪽 번역본의 검열 감지기로 다시 봄. 감지기가 없으면 그대로
+            // 규칙이 그만두려는 조각과 검열 먹을 옮기려는 조각은 감지기로 다시 봄
             Mat? oracle = null;
             bool again = look.Check is PieceCheck.NoCleanCut or PieceCheck.NoNewText or PieceCheck.MarkOverText
                 ? (oracle = oracleOf?.Invoke()) != null
                 : look.Check == PieceCheck.Taken && (oracle = oracleOf?.Invoke()) != null && CopiesCensor(a, b, look, oracle);
             if (again)
             {
-                // 자를 선이 없으면 넓은 창·한도로, 띠에 잔 차이(조금 어긋난 망점)를 조금 더 허용해 다시 자름
+                // 자를 선이 없었으면 넓은 창·느슨한 띠로 다시 자름
                 bool noCut = look.Check == PieceCheck.NoCleanCut;
                 bool far = look.Mark == PieceMark.Far;
                 look.Dispose();
                 look = Look(i, r, ink, reach, strict, noCut || far, noCut, oracle!);
-                // 창 밖으로 이어진 차이(번역본의 큰 효과음 등)가 남는 받는 쪽 획을 덮으면 넓은 창으로 한 번 더
+                // 창 밖으로 이어진 차이가 글을 덮으면 넓은 창으로 한 번 더
                 if (look.Check == PieceCheck.MarkOverText && look.Mark == PieceMark.Far && !(noCut || far))
                 {
                     look.Dispose();
@@ -235,7 +231,7 @@ internal static partial class EditionOverlay
                 checks[i] = look.Check;
                 why[i] = look.Mark;
                 if (look.Trace != null) PieceTrace?.Invoke(i, look.Trace);
-                // 막대로 본 자리는 조각을 그만둬도 적어 둠 (다른 조각·획 걸음으로도 안 옮김)
+                // 막대 자리는 그만둬도 적어 둠 (어디로도 안 옮기게)
                 if (look.Bars != null)
                     using (var slot = new Mat(bars, look.Win)) Cv2.BitwiseOr(slot, look.Bars, slot);
                 if (look.Check != PieceCheck.Taken) continue;
@@ -250,13 +246,13 @@ internal static partial class EditionOverlay
                     Cv2.BitwiseAnd(piece, keep, piece);
                 }
                 using (var slot = new Mat(pieces, look.Win)) Cv2.BitwiseOr(slot, piece, slot);
-                // 도려낸 자리 밑에 남는 받는 쪽 획은 얹은 뒤 메움
+                // 도려낸 자리 밑 받는 쪽 획은 얹은 뒤 메움
                 if (look.Remnant != null)
                     using (var slot = new Mat(fill, look.Win)) Cv2.BitwiseOr(slot, look.Remnant, slot);
                 outcome[i] = OverlayOutcome.MovedAsPiece;
             }
         }
-        // 제 조각은 그만뒀어도 다른 블록의 조각에 든 블록은 가져온 자리 (그 조각의 잣대로는 괜찮았던 것)
+        // 다른 블록의 조각에 거의 든 블록은 가져온 자리로 적음
         for (int i = 0; i < blocks.Count; i++)
         {
             if (!Left(i)) continue;
@@ -270,7 +266,7 @@ internal static partial class EditionOverlay
     }
 
 
-    /// <summary>블록 하나의 조각을 한 번 본 결과 (창 좌표의 조각·도려낼 자리·막대·남는 받는 쪽 획·갈래 그림)</summary>
+    /// <summary>블록 하나의 조각을 본 결과 (마스크는 창 좌표)</summary>
     private sealed class PieceTry : IDisposable
     {
         public PieceCheck Check;
@@ -288,25 +284,25 @@ internal static partial class EditionOverlay
         }
     }
 
-    /// <summary>블록 둘레의 조각을 구함: 둘레 띠에 차이가 없을 때까지, 띠에 닿은 차이 덩어리를 통째로 삼키며 넓힘</summary>
-    /// <remarks>띠가 깨끗함 = 띠에 닿은 것이 잔 부스러기(MinBlob 미만의 덩어리) 몇 픽셀뿐. 획만 한 덩어리는 한 픽셀만 닿아도 삼킴 (조각 밖에 획 끝이 남지 않게).
-    /// 받는 쪽 글에서 reach px보다 먼 덩어리와 창의 안쪽 끝에 닿는 덩어리(끝을 못 봄)는 안 삼키고 excluded에 적음 — 조각에서 도려냄
-    /// (그런 잔 부스러기는 띠의 차이로 셈 — 온통 다른 쪽은 자를 선이 없음).
-    /// 띠가 깨끗해도 남는 옆 블록의 글을 일부만 덮으면 그 블록을 통째로 넣고 더 넓힘 (반쯤 바뀐 블록을 안 남김)</remarks>
+    /// <summary>블록 둘레의 조각을 구함: 띠가 깨끗할 때까지 띠에 닿은 덩어리를 삼키며 넓힘</summary>
+    /// <remarks>획만 한 덩어리는 한 픽셀만 닿아도 삼킴 (획 끝이 안 남게).
+    /// 먼 덩어리·창 끝에 닿은 덩어리는 안 삼키고 도려냄</remarks>
     /// <param name="area">차이 덩어리마다의 넓이</param>
     /// <param name="self">이 블록의 번호</param>
     /// <param name="r">블록 상자</param>
     /// <param name="win">볼 창 (쪽 좌표)</param>
-    /// <param name="reach">이보다 받는 쪽 글에서 먼 덩어리는 안 삼킴 (px)</param>
-    /// <param name="excluded">안 삼킨 덩어리의 픽셀 (창 크기 CV_8UC1, 여기에 적음)</param>
-    /// <returns>조각 (창 크기 CV_8UC1, 받는 쪽이 치움). 너무 커지면 null</returns>
+    /// <param name="reach">이보다 글에서 먼 덩어리는 안 삼킴 (px)</param>
+    /// <param name="excluded">안 삼킨 덩어리 (창 크기, 여기에 적음)</param>
+    /// <param name="wide">넓은 넓이 한도를 씀</param>
+    /// <param name="loose">띠에 차이를 더 허용함</param>
+    /// <returns>조각 (창 크기, 호출자가 해제). 못 자르면 null</returns>
     private static Mat? PieceAround(Mat diff, Mat labels, int[] area, Mat textMask, IReadOnlyList<Rect> blocks, OverlayOutcome?[] outcome, int self, Rect r, Rect win, Rect page,
         int reach, Mat excluded, bool wide = false, bool loose = false)
     {
         using var diffWin = new Mat(diff, win);
         using var labelsWin = new Mat(labels, win);
         using var maskWin = new Mat(textMask, win);
-        // 덩어리마다 받는 쪽 글까지 가장 가까운 거리와, 창의 안쪽 끝(쪽의 끝이 아닌 곳)에 닿는지
+        // 덩어리마다 글까지 최단 거리와 창 안쪽 끝에 닿는지
         var nearest = new Dictionary<int, float>();
         var atEdge = new HashSet<int>();
         using (var noText = new Mat())
@@ -343,9 +339,9 @@ internal static partial class EditionOverlay
         using var away = new Mat();
         for (int step = 0; step < PieceSteps; step++)
         {
-            // 창 끝에 닿았는데 거기가 쪽의 끝이 아니면 그 너머를 못 봄. 너무 커진 것도 그만둠
+            // 창 안쪽 끝에 닿으면 너머를 못 봄, 너무 커져도 그만둠
             if (TouchesInnerEdge(region, win, page) || Cv2.CountNonZero(region) > limit) return null;
-            // 모은 자리까지의 거리로 띠(BandIn~BandOut)와 조각(PieceGrow 안)을 가림
+            // 모은 자리까지의 거리로 띠와 조각을 가림
             Cv2.BitwiseNot(region, outside);
             Cv2.DistanceTransform(outside, away, DistanceTypes.L2, DistanceTransformMasks.Mask3);
             var ids = new HashSet<int>();
@@ -365,7 +361,7 @@ internal static partial class EditionOverlay
                         bandPx++;
                         if (df[x] == 0) continue;
                         int k = l[x];
-                        // 안 삼킬 덩어리(획만 한 것)는 띠의 차이로 안 셈 (도려냄). 안 삼킬 잔 부스러기는 띠의 차이로 셈
+                        // 안 삼킬 큰 덩어리는 도려내니 안 셈, 잔 부스러기는 셈
                         if (shut.Contains(k)) continue;
                         if (!Takeable(k))
                         {
@@ -380,7 +376,7 @@ internal static partial class EditionOverlay
             }
             if (hit > Math.Max(BandFew, bandShare * bandPx) || stroke)
             {
-                // 띠가 지저분한데 삼킬 덩어리가 없음 (먼 잔 부스러기뿐): 깨끗이 자를 선이 없음
+                // 띠가 지저분한데 삼킬 덩어리가 없으면 자를 선 없음
                 if (ids.Count == 0) return null;
                 // 띠에 닿은 덩어리를 통째로 삼킴
                 unsafe
@@ -421,13 +417,21 @@ internal static partial class EditionOverlay
         return null;
     }
 
-    /// <summary>조각의 넓이 한도: 블록 상자 × PieceBoxes (바닥 PieceAreaMin), 쪽의 PiecePage 몫을 안 넘음 — 상자가 큰 블록은 상자 × BigBoxes까지 (조각은 상자에서 시작함)</summary>
+    /// <summary>조각의 넓이 한도 (상자 배수·쪽 몫, 큰 상자는 상자 배수까지)</summary>
+    /// <param name="r">블록 상자</param>
+    /// <param name="page">쪽</param>
+    /// <param name="wide">넓은 한도를 씀</param>
+    /// <returns>넓이 한도 (px)</returns>
     private static double AreaLimit(Rect r, Rect page, bool wide = false) => wide
         ? Math.Max(PiecePageWide * page.Width * page.Height, BigBoxes * r.Width * r.Height)
         : Math.Max(Math.Min(Math.Max((double)PieceBoxes * r.Width * r.Height, PieceAreaMin), PiecePage * page.Width * page.Height), BigBoxes * r.Width * r.Height);
 
-    /// <summary>조각을 볼 창: 블록 상자 둘레 PieceWindow px에, 블록에서 reach px 안에 걸친 차이 덩어리(조각 한도 안의 것)의 상자를 더함</summary>
-    /// <remarks>글에 이어진 덩어리가 창 밖으로 조금 넘쳐 못 자르는 일이 없게 (창 밖으로 이어진 덩어리는 안 삼킴)</remarks>
+    /// <summary>조각을 볼 창: 블록 둘레에 글 곁 덩어리의 상자를 더함</summary>
+    /// <remarks>글에 이어진 덩어리가 창 밖으로 넘쳐 못 자르지 않게</remarks>
+    /// <param name="r">블록 상자</param>
+    /// <param name="reach">덩어리를 볼 블록 둘레 거리 (px)</param>
+    /// <param name="wide">넓은 창을 씀</param>
+    /// <returns>볼 창 (쪽 좌표)</returns>
     private static Rect WindowFor(Rect r, int reach, Rect page, Rect[] boxOf, int[] area, bool wide = false)
     {
         int margin = wide ? PieceWindowWide : PieceWindow;
@@ -444,8 +448,8 @@ internal static partial class EditionOverlay
         return win & page;
     }
 
-    /// <summary>조각이 남는 옆 블록의 글(글 마스크 아래의 차이)을 일부만 덮으면 그 블록의 상자를 모은 자리에 더함</summary>
-    /// <returns>더한 블록이 있으면 true (더 넓혀 봐야 함)</returns>
+    /// <summary>조각이 옆 블록의 글을 일부만 덮으면 그 블록 상자를 모은 자리에 더함</summary>
+    /// <returns>더했으면 true (더 넓혀 봐야 함)</returns>
     private static bool TakeHalfCoveredBlocks(Mat region, Mat piece, Mat diffWin, Mat maskWin, IReadOnlyList<Rect> blocks, OverlayOutcome?[] outcome, int self, Rect win)
     {
         bool added = false;
@@ -483,7 +487,7 @@ internal static partial class EditionOverlay
         return added;
     }
 
-    /// <summary>모은 자리가 창의 끝에 닿았는지 (쪽의 끝과 겹친 창 끝은 뺌)</summary>
+    /// <summary>모은 자리가 창의 안쪽 끝에 닿았는지 (쪽 끝은 뺌)</summary>
     private static bool TouchesInnerEdge(Mat region, Rect win, Rect page)
     {
         bool Any(Rect edge)
@@ -497,23 +501,24 @@ internal static partial class EditionOverlay
             || (win.Right < page.Right && Any(new Rect(win.Width - 1, 0, 1, win.Height)));
     }
 
-    /// <summary>조각을 가져와도 되는지 보고, 조각 안의 검열 자국을 도려낼 자리로 적음</summary>
-    /// <remarks>받는 쪽 글이 주는 쪽에서 사라져야(<see cref="TextVanishes"/>) 글이 바뀌는 자리. 글 자리(받는 쪽 글 마스크 7px 불림) 밖에서 달라진 것 가운데
-    /// 검열 자국으로 보이는 것은 도려냄: 막대(<see cref="MarkDarkShapes"/>), 톤이 바뀐 면, 새 글이 없는 흰 덩어리·새 글에서 멀리 뻗은 흰 자리(<see cref="MarkWhitePatches"/>),
-    /// 지워지거나 뭉개진 그림의 먹, 안 삼킨 덩어리. 나머지(새 글과 그 바탕 — 검은 글을 품은 흰 면·흰 글을 품은 검은 면)는 가져옴.
-    /// 주는 쪽에 새 글이 없거나 막대·큰 자국이 글 자리에 닿으면 그만둠 (도려내면 받는 쪽 글이 남음)</remarks>
-    /// <param name="text7">받는 쪽 글 마스크를 7px 불린 것 (그 안의 차이는 글 바꿈)</param>
-    /// <param name="mean">받는 쪽의 둘레 평균 (15×15)</param>
+    /// <summary>조각을 가져와도 되는지 보고 검열 자국을 도려낼 자리로 적음</summary>
+    /// <remarks>글 자리 밖의 막대·톤·흰 막대·지운 먹·뭉갠 먹은 도려내고, 새 글과 그 바탕은 가져옴.
+    /// 자국이 글 자리에 닿으면 도려내도 받는 쪽 글이 남아 그만둠</remarks>
+    /// <param name="text7">받는 쪽 글 마스크를 7px 불린 것</param>
+    /// <param name="mean">받는 쪽 둘레 평균 (15×15)</param>
     /// <param name="piece">조각 (창 크기)</param>
-    /// <param name="excluded">조각에 안 삼킨 덩어리 (창 크기)</param>
+    /// <param name="excluded">안 삼킨 덩어리 (창 크기)</param>
     /// <param name="ink">블록의 받는 쪽 글</param>
     /// <param name="r">블록 상자 (쪽 좌표)</param>
-    /// <param name="strict">자국이 하나라도 있으면 그만둠 (마스크에만 있는 글)</param>
-    /// <param name="carve">도려낼 자리 (창 크기, 여기에 적음)</param>
-    /// <param name="bars">막대로 본 자리 (창 크기, 둘레 3px까지 — 여기에 적음)</param>
-    /// <param name="trace">진단용 갈래 그림 (창 크기 CV_8UC3, 여기에 그림 — 없으면 null)</param>
-    /// <param name="touched">글 자리에 닿은 자국의 갈래 (그만뒀을 때만)</param>
-    /// <returns>가져와도 되면 Taken, 아니면 그만두는 까닭</returns>
+    /// <param name="win">볼 창 (쪽 좌표)</param>
+    /// <param name="strict">자국이 하나라도 있으면 그만둠</param>
+    /// <param name="carve">도려낼 자리 (여기에 적음)</param>
+    /// <param name="bars">막대로 본 자리 (여기에 적음)</param>
+    /// <param name="trace">진단용 갈래 그림 (없으면 null)</param>
+    /// <param name="touched">그만둔 자국의 갈래</param>
+    /// <param name="oracle">감지 검출 (창, 있으면 다시 보기)</param>
+    /// <param name="remnant">얹은 뒤 메울 받는 쪽 획 (여기에 적음)</param>
+    /// <returns>가져와도 되면 Taken, 아니면 그만둔 까닭</returns>
     private static PieceCheck CheckPiece(Mat a, Mat b, Mat diff, Mat textMask, Mat text7, Mat mean, Mat piece, Mat excluded, BlockInk ink, Rect r, Rect win,
         bool strict, Mat carve, Mat bars, Mat? trace, out PieceMark touched, Mat? oracle = null, Mat? remnant = null)
     {
@@ -526,8 +531,7 @@ internal static partial class EditionOverlay
         using var t7w = new Mat(text7, win);
         using var tw = new Mat(textMask, win);
         var box = new Rect(r.X - win.X, r.Y - win.Y, r.Width, r.Height);
-        // 조각 안의 차이를 갈래로 나눔: 어두워진 것(먹만큼 어두운 것 = 새 글의 획), 밝아진 것(밝은 새 먹 = 흰 글), 받는 쪽 글 자리 밖에서 어두워진·밝아진 것,
-        // 밝아진 그림의 먹(밝은 바탕의 것 = 지워진 선, 모두 = 뭉갠 먹 후보 — 흰 자리 곁은 나중에 뺌), 주는 쪽의 검은 픽셀. 흰(종이) 픽셀은 창 전체에서 봄
+        // 조각 안의 차이를 갈래로 나눔 (새 먹·흰 글·글 밖 변화·지운 먹·뭉갠 먹)
         using var darker = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
         using var newInk = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
         using var newLight = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
@@ -582,8 +586,8 @@ internal static partial class EditionOverlay
                 }
             }
         }
-        // 주는 쪽에 새 글(가는 어두운·밝은 획)이 없으면 받는 쪽 글을 지우기만 하게 됨.
-        // 받는 쪽 글이 사라진 자리는 그 글 색의 반대로 바뀌니 그 색의 새 먹은 글 마스크 밖, 받는 쪽에서 그 글 색으로 둘레와 Tau 넘게 다르던 획(과 그 곁 2px)이 아닌 것만 셈 (감지기가 못 잡은 받는 쪽 글자가 지워진 것은 근거가 아님)
+        // 새 글이 없으면 받는 쪽 글을 지우기만 하게 됨
+        // 받는 쪽 글자가 지워진 자리는 새 글의 근거로 안 셈
         using (var vanish = new Mat())
         {
             using (var stroke = new Mat())
@@ -595,25 +599,25 @@ internal static partial class EditionOverlay
             }
             Cv2.BitwiseNot(vanish, vanish);
             Cv2.BitwiseAnd(ink.Dark ? newLight : newInk, vanish, vanish);
-            // 감지기로 다시 볼 때는 새 글이 없어도 가져옴 — 받는 쪽에만 있는 글(역자 주석 등)은 번역본 그대로 지움 (사용자 2026-12-11 "전부 번역본에서 가져와서")
+            // 다시 볼 때는 새 글이 없어도 번역본 그대로 가져옴 (사용자 결정)
             if (oracle == null && ThinInk(ink.Dark ? newInk : newLight) + ThinInk(vanish) < Evidence * baseInk) return PieceCheck.NoNewText;
         }
         using var barMarks = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
         using var tones = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
         using var beds = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
-        // 막대·흰 바탕 위의 막대·톤이 바뀐 면 (어두워진 것). 흰 글을 품은 검은 면은 새 글의 바탕
+        // 어두워진 자국: 막대·톤이 바뀐 면
         MarkDarkShapes(darkOut, darker, white, bw, newInk, newLight, blackOut, tones, barMarks, beds);
-        // 톤이 밝아진 면 (종이색이 아닌 데로 밝아짐)
+        // 밝아진 톤
         MarkTones(lightOut, bw, tones);
-        // 새 글이 없는 흰 덩어리, 새 글에서 멀리 뻗은 흰 자리 → 흰 바탕(새 글이 든 흰 면)은 남김
+        // 흰 막대 (새 글이 든 흰 바탕은 남김)
         using var whiteIn = new Mat();
         Cv2.BitwiseAnd(white, piece, whiteIn);
         using var whites = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
         MarkWhitePatches(lightOut, whiteIn, newInk, ink.Glyph, whites, beds);
-        // 받는 쪽 글 자리 안에 번역본이 새로 칠한 굵은 검은 덩어리: 글 자리 밖만 보는 판정이 못 봄 (받는 쪽 획과 겹친 곳이 빠지면 가는 획처럼 보여 새 글로 셀 수 있음)
-        // 받는 쪽 글이 흰 글이면 안 봄 (흰 글을 지운 자리에 드러난 검은 그림과 가를 수 없음)
+        // 글 자리 안에 새로 칠한 굵은 검정 (글 밖만 보는 판정이 못 봄)
+        // 흰 글이면 안 봄 (드러난 검은 그림과 가를 수 없음)
         using var solid = ink.Dark ? SolidDarkInText(aw, bw, t7w, piece) : new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
-        // 그 덩어리 말고 새 먹이 따로 있는지 (있으면 덩어리는 그 글의 일부 — 꽉 찬 하트·굵은 붓 획 등)
+        // 그 덩어리 말고 새 먹이 있으면 덩어리는 글의 일부임
         bool alone = false;
         if (Cv2.CountNonZero(solid) > 0)
             using (var others = new Mat())
@@ -625,19 +629,19 @@ internal static partial class EditionOverlay
             }
         if (oracle != null)
         {
-            // 다시 볼 때: 규칙이 막대·흰 막대로 본 덩어리는 감지기 검출 곁이거나 틀림없는 막대 꼴일 때만 자국 (나머지는 번역본의 글 — 흰 테 없는 붓 획·테 없는 흰 글자)
+            // 감지 곁이거나 틀림없는 막대 꼴만 자국, 나머지는 번역본 글
             using var near = new Mat();
             using (var kNear = Ellipse(2 * OracleNear + 1)) Cv2.Dilate(oracle, near, kNear);
             KeepCensor(barMarks, near);
             KeepCensor(whites, near);
-            // 감지 검열 곁의 막대 꼴 덩어리는 흰 테를 둘러도 같은 검열 (규칙이 글로 본 짧은 막대 — 나란히 그은 막대 가운데 감지기가 놓친 것)
+            // 감지 곁의 막대 꼴은 흰 테를 둘러도 같은 검열
             using var blackInText = new Mat();
             Cv2.Threshold(bw, blackInText, Black, 255, ThresholdTypes.BinaryInv);
             Cv2.BitwiseAnd(blackInText, t7w, blackInText);
             AddBarsNear(darkOut, bw, blackInText, near, barMarks);
-            // 나란히 그은 빗금 묶음은 남긴 막대에서 한 줄씩 이어 감, 막대는 길이 방향으로 늘인 띠 안의 검정까지
+            // 나란히 그은 빗금 묶음을 한 줄씩 이어 감
             ChainParallelBars(darkOut, bw, oracle, barMarks);
-            // 막대는 RingGrow px 안으로 이어진 주는 쪽 검정까지 막대: 받는 쪽 글 둘레 띠 안의 끝(새 글 먹으로 남아 옮겨지지 않게)과 받는 쪽도 어두워 차이로 덜 잡힌 끝
+            // 막대에 이어진 주는 쪽 검정까지 막대 (끝이 새 글로 남지 않게)
             using (var ext = new Mat())
             {
                 using (var kRing = Ellipse(2 * RingGrow + 1)) Cv2.Dilate(barMarks, ext, kRing);
@@ -649,22 +653,22 @@ internal static partial class EditionOverlay
                 Cv2.BitwiseAnd(ext, piece, ext);
                 Cv2.BitwiseOr(barMarks, ext, barMarks);
             }
-            // 글 자리 안의 굵은 검은 덩어리: 그것 말고 새 글이 없으면 감지기가 못 봐도 자국 (새 글의 근거가 그 덩어리뿐), 새 글이 따로 있으면 그 글의 일부(꽉 찬 하트 등)로 봄
+            // 굵은 검정이 새 글의 전부면 감지기가 못 봐도 자국
             if (!alone) KeepCensor(solid, near);
             Cv2.BitwiseOr(barMarks, solid, barMarks);
-            // 감지기가 찾은 자리는 조각 안에서 통째로 막대
+            // 감지기가 찾은 자리는 통째로 막대
             using var found = new Mat();
             Cv2.BitwiseAnd(oracle, piece, found);
             Cv2.BitwiseOr(barMarks, found, barMarks);
         }
-        // 감지기 없이 볼 때 새 글이 그 덩어리뿐이면 가를 수 없음 (번역본이 받는 쪽 글 자리에 칠한 것 — 도려내면 받는 쪽 글이 남고 안 도려내면 덩어리가 따라옴)
+        // 감지기 없이 새 글이 그 덩어리뿐이면 가를 수 없음
         else if (alone)
         {
             touched = PieceMark.Bar;
             if (trace != null) DrawTrace(trace, piece, t7w, beds, newInk, [(PieceMark.Bar, solid)], solid);
             return PieceCheck.MarkOverText;
         }
-        // 막대는 길이 방향으로 늘인 띠 안의 주는 쪽 검정까지 막대 (막대 끝이 곁의 글 획과 붙어 글로 남던 것 — 받는 쪽 글 마스크 안은 안 늘임)
+        // 막대를 길이 방향으로 이어 감 (글 획에 붙은 끝이 안 남게)
         using (var blackAll = new Mat())
         using (var none = oracle == null ? new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0)) : null)
         {
@@ -672,17 +676,17 @@ internal static partial class EditionOverlay
             Cv2.BitwiseAnd(blackAll, piece, blackAll);
             ExtendAlongAxis(barMarks, oracle ?? none!, blackAll, tw);
         }
-        // 블록 상자 안의 가는 지워진·뭉갠 먹은 감지기가 못 잡은 받는 쪽 글의 획 — 자국으로 안 봄 (굵은 것만 자국)
+        // 상자 안의 가는 지운 먹은 받는 쪽 글 획이라 자국 아님
         using (var kBox = Ellipse(BoxStroke))
             foreach (var m in new[] { erased, greyed })
                 using (var slot = new Mat(m, box))
                     Cv2.MorphologyEx(slot, slot, MorphTypes.Open, kBox);
-        // 새 글의 먹 = 막대·톤으로 본 것을 뺀 새 먹
+        // 새 글의 먹 = 자국을 뺀 새 먹
         using var textInk = new Mat();
         Cv2.BitwiseOr(barMarks, tones, textInk);
         Cv2.BitwiseNot(textInk, textInk);
         Cv2.BitwiseAnd(textInk, newInk, textInk);
-        // 새 글의 곁(새 글의 먹 둘레 NearNewInk px·새 글의 바탕)은 지워진 먹·뭉갠 먹·톤에서 뺌 (새 글의 테)
+        // 새 글의 곁·바탕은 지운 먹·톤에서 뺌 (새 글의 테임)
         using (var keep = new Mat())
         {
             using (var kNew = Ellipse(2 * NearNewInk + 1)) Cv2.Dilate(textInk, keep, kNew);
@@ -692,7 +696,7 @@ internal static partial class EditionOverlay
             Cv2.BitwiseAnd(greyed, keep, greyed);
             Cv2.BitwiseAnd(tones, keep, tones);
         }
-        // 주는 쪽 흰 자리 곁 NearWhite px는 흰 바탕의 번진 가장자리라 뭉갠 먹·톤에서 뺌
+        // 흰 자리 곁은 번진 가장자리라 뭉갠 먹·톤에서 뺌
         using (var keep = new Mat())
         {
             using (var noWhite = new Mat())
@@ -705,7 +709,7 @@ internal static partial class EditionOverlay
             Cv2.BitwiseAnd(greyed, keep, greyed);
             Cv2.BitwiseAnd(tones, keep, tones);
         }
-        // 종이색이 아닌 데로 뭉개진 먹: 둘레 GreyClose/2 px까지 넓혀 뭉갠 면째 도려냄 (모자이크의 어두워진 칸·흐림)
+        // 뭉갠 먹은 넓혀 뭉갠 면째 도려냄
         if (Cv2.CountNonZero(greyed) > 0)
         {
             using var kClose = Ellipse(GreyClose);
@@ -720,7 +724,7 @@ internal static partial class EditionOverlay
         Cv2.BitwiseOr(marks, whites, marks);
         Cv2.BitwiseOr(marks, erased, marks);
         Cv2.BitwiseOr(marks, greyed, marks);
-        // 남길 새 글의 획 (자국이 아닌 새 글의 먹을 1px 넓힘): 도려낼 자리에서 뺌 (막대 곁의 글자를 갉지 않게)
+        // 남길 새 글 획은 도려낼 자리에서 뺌 (막대 곁 글자를 안 갉게)
         using var notKept = new Mat();
         using (var notMarks = new Mat())
         {
@@ -730,10 +734,10 @@ internal static partial class EditionOverlay
             Cv2.BitwiseNot(notKept, notKept);
         }
         using var kCut = Ellipse(2 * CutMargin + 1);
-        // 막대는 둘레까지 적음 (번진 가장자리도 안 옮기게)
+        // 막대는 번진 둘레까지 적음
         Cv2.Dilate(barMarks, bars, kCut);
         Cv2.BitwiseAnd(bars, notKept, bars);
-        // 자국이 받는 쪽 글 자리에 닿으면 가를 수 없음 (자국이 글 밑으로 이어짐): 갈래마다 봄, 안 삼킨 덩어리도 같이
+        // 자국이 글 자리에 닿으면 가를 수 없음: 갈래마다 봄
         using var spread = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
         using var one = new Mat();
         using var touch = new Mat();
@@ -742,7 +746,7 @@ internal static partial class EditionOverlay
         {
             Cv2.Dilate(mask, one, kCut);
             Cv2.BitwiseOr(spread, one, spread);
-            // 새 글 없는 흰 면이 블록 상자 안에 넓으면 번역본이 받는 쪽 글(감지기가 못 잡은 글자의 몸 — 굵은 획·칠한 속)을 지우기만 한 자리 — 도려내면 받는 쪽 글자가 조각나 남음
+            // 상자 안에 넓은 흰 막대는 받는 쪽 글자를 지운 것이라 그만둠
             if (kind == PieceMark.White)
                 using (var inBox = new Mat(mask, box))
                     if (Cv2.CountNonZero(inBox) >= PatchArea)
@@ -751,10 +755,10 @@ internal static partial class EditionOverlay
                         if (trace != null) DrawTrace(trace, piece, t7w, beds, newInk, kinds, null);
                         return PieceCheck.MarkOverText;
                     }
-            // 다시 볼 때는 넓게 뭉갠 그림·글 자리에 닿은 자국으로 그만두지 않음 (도려내고 그 밑에 남는 받는 쪽 획만 봄 — 감지기가 모자이크·막대를 통째로 찾음).
-            // 톤이 바뀐 면은 그대로 봄: 도려내면 글 둘레에만 번역본 톤이 남아 이음매가 생기고, 비치는 덧칠은 감지기가 못 봄
+            // 다시 볼 때는 톤만 봄 (나머지는 밑에 남는 획으로 판정)
+            // 톤은 도려내면 이음매가 생기고 감지기도 못 봄
             if (oracle != null && kind != PieceMark.Tone) continue;
-            // 넓게 뭉갠 그림(모자이크·흐림)은 칸 사이로 새어 나오니 깨끗이 도려낼 수 없음 — 글 자리에 안 닿아도 그만둠
+            // 넓게 뭉갠 그림은 깨끗이 못 도려내니 안 닿아도 그만둠
             if (kind == PieceMark.Greyed)
                 using (var big = BigOnly(mask, MosaicHalf))
                     if (Cv2.CountNonZero(big) > 0)
@@ -763,7 +767,7 @@ internal static partial class EditionOverlay
                         if (trace != null) DrawTrace(trace, piece, t7w, beds, newInk, kinds, big);
                         return PieceCheck.MarkOverText;
                     }
-            // 막대는 조금만 닿아도 봄. 다른 자국은 큰 덩어리만 (글 둘레의 잔 부스러기·어긋난 선은 도려내기만 함)
+            // 막대는 조금만 닿아도, 다른 자국은 큰 덩어리만 봄
             if (kind != PieceMark.Bar)
                 using (var big = BigOnly(mask, BigHalf)) Cv2.Dilate(big, one, kCut);
             Cv2.BitwiseAnd(one, t7w, touch);
@@ -774,7 +778,7 @@ internal static partial class EditionOverlay
                 return PieceCheck.MarkOverText;
             }
         }
-        // 마스크에만 있는 글은 조각 안에 자국이 하나라도 보이면 그만둠 (가를 근거가 약함). 지운 그림 선은 도려내면 받는 쪽 선이 남을 뿐이라 뺌
+        // 엄한 블록은 자국이 하나라도 있으면 그만둠 (지운 선은 뺌)
         if (strict && oracle == null)
             foreach (var (kind, mask) in kinds)
             {
@@ -789,7 +793,7 @@ internal static partial class EditionOverlay
         Cv2.BitwiseAnd(spread, notKept, carve);
         if (oracle != null)
         {
-            // 다시 볼 때: 자국을 받는 쪽 글 둘레 띠 안으로 이어 도려냄 (띠 안으로 들어온 자국의 끝), 감지기가 찾은 자리는 새 글 획이 있어도 통째로
+            // 자국 끝을 글 둘레 띠 안까지, 감지 자리는 통째로 도려냄
             using (var ring = new Mat())
             {
                 Cv2.BitwiseOr(marks, excluded, ring);
@@ -809,7 +813,7 @@ internal static partial class EditionOverlay
                 Cv2.Dilate(found, found, kCut);
                 Cv2.BitwiseOr(carve, found, carve);
             }
-            // 막대 둘레 CutMargin px 안의 주는 쪽 검정은 새 글 곁이어도 도려냄 (막대 끝이 곁의 점·획 때문에 남지 않게)
+            // 막대 둘레 검정은 새 글 곁이어도 도려냄 (끝이 안 남게)
             using (var core = new Mat())
             using (var blackAll = new Mat())
             {
@@ -819,13 +823,13 @@ internal static partial class EditionOverlay
                 Cv2.BitwiseAnd(core, piece, core);
                 Cv2.BitwiseOr(carve, core, carve);
             }
-            // 도려낸 자리 밑에 남는 받는 쪽 글의 획: 넓으면 그 자리는 그대로 둠 (메우기엔 넓음 — 감지기가 글을 덮은 자리를 검열로 본 것 등), 좁으면 얹은 뒤 메움
+            // 도려낸 자리 밑 받는 쪽 획: 좁으면 얹은 뒤 메움
             using var left = new Mat();
             Cv2.BitwiseAnd(carve, tw, left);
             Cv2.BitwiseAnd(left, piece, left);
             if (Cv2.CountNonZero(left) > RemnantMax)
             {
-                // 감지 자리 밖(규칙이 본 자국) 밑으로도 넓게 남으면 그 자리는 그대로 둠
+                // 규칙이 본 자국 밑에 넓게 남으면 그대로 둠
                 using (var byRule = new Mat())
                 using (var found = new Mat())
                 {
@@ -840,7 +844,7 @@ internal static partial class EditionOverlay
                         return PieceCheck.MarkOverText;
                     }
                 }
-                // 감지 자리 밑으로 넓게 남으면 도려내지 않고 번역본 조각을 그대로 씀 (사용자 2026-12-11 "번역본 그대로 가져오기" — 감지 자리가 진짜 막대면 같이 옴)
+                // 감지 자리 밑에 넓게 남으면 안 도려내고 번역본 그대로 씀 (사용자 결정)
                 carve.SetTo(Scalar.All(0));
                 bars.SetTo(Scalar.All(0));
                 if (trace != null) DrawTrace(trace, piece, t7w, beds, newInk, kinds, left);
@@ -852,8 +856,11 @@ internal static partial class EditionOverlay
         return PieceCheck.Taken;
     }
 
-    /// <summary>블록의 받는 쪽 글이 주는 쪽에서 사라지는지 (<see cref="TextVanishes"/>)</summary>
-    /// <param name="baseInk">블록 상자 안 글 마스크 아래의 받는 쪽 글자 색 픽셀 수</param>
+    /// <summary>블록의 받는 쪽 글이 주는 쪽에서 사라지는지</summary>
+    /// <param name="r">블록 상자</param>
+    /// <param name="dark">어두운 글인지</param>
+    /// <param name="baseInk">마스크 아래 받는 쪽 글자 색 픽셀 수</param>
+    /// <returns>사라지면 true</returns>
     private static bool BaseTextGoes(Mat a, Mat b, Mat textMask, Rect r, bool dark, out int baseInk)
     {
         using var ar = new Mat(a, r);
@@ -867,9 +874,8 @@ internal static partial class EditionOverlay
     }
 
 
-    /// <summary>받는 쪽 글 자리(글 마스크 7px 불림)에 감지기가 못 잡은 글 획의 끝을 더함</summary>
-    /// <remarks>블록 상자마다, 그 블록 글 색 먹의 이어진 덩어리가 TipShare 넘게 글 마스크 안이면 상자 안의 마스크 밖 끝도 글
-    /// (번역본이 그 끝을 지우고 메운 자리를 자국으로 안 봄). 큰 그림 면에 이어진 획(덩어리의 대부분이 마스크 밖)은 안 넣음</remarks>
+    /// <summary>글 자리에 감지기가 못 잡은 글 획의 끝을 더함</summary>
+    /// <remarks>먹 덩어리가 거의 마스크 안일 때만 (그림에 이어진 획은 뺌)</remarks>
     /// <param name="text7">글 자리 (쪽 크기, 여기에 더함)</param>
     private static void AddTips(Mat a, Mat textMask, IReadOnlyList<Rect> blocks, Rect page, Mat text7)
     {
@@ -909,7 +915,7 @@ internal static partial class EditionOverlay
                     for (int x = 0; x < r.Width; x++)
                     {
                         int k = l[x];
-                        // 마스크 밖이고, 덩어리의 거의 다가 마스크 안인 먹 (글 획의 끝)
+                        // 거의 마스크 안인 덩어리의 마스크 밖 끝
                         if (k == 0 || t[x] != 0 || inMask[k] <= TipShare * all[k]) continue;
                         tp[x] = 255;
                         any = true;
@@ -922,7 +928,7 @@ internal static partial class EditionOverlay
         Cv2.BitwiseOr(text7, tips, text7);
     }
 
-    /// <summary>새 먹 가운데 가는 획의 픽셀 수 (ThinStroke px로 열면 사라지는 것 — 넓은 바탕·덩어리는 안 셈)</summary>
+    /// <summary>새 먹 가운데 가는 획의 픽셀 수 (넓은 바탕은 안 셈)</summary>
     private static int ThinInk(Mat ink)
     {
         using var wide = new Mat();
@@ -930,8 +936,8 @@ internal static partial class EditionOverlay
         return Cv2.CountNonZero(ink) - Cv2.CountNonZero(wide);
     }
 
-    /// <summary>진단용 갈래 그림: 조각 = 흰색, 받는 쪽 글 자리 = 연회색, 새 글의 흰 바탕 = 연노랑, 새 먹 = 검정,
-    /// 자국 = 갈래마다의 색(막대 빨강·톤 주황·흰 막대 하늘색·지워진 선 자주·뭉갠 그림 갈색·안 삼킨 덩어리 초록), 글 자리에 닿은 곳 = 파랑</summary>
+    /// <summary>진단용 갈래 그림을 그림 (자국은 갈래마다 색, 닿은 곳은 파랑)</summary>
+    /// <param name="touch">글 자리에 닿은 곳 (없으면 null)</param>
     private static void DrawTrace(Mat trace, Mat piece, Mat t7w, Mat beds, Mat newInk, (PieceMark Kind, Mat Mask)[] kinds, Mat? touch)
     {
         trace.SetTo(Scalar.All(255), piece);
@@ -956,8 +962,8 @@ internal static partial class EditionOverlay
     }
 
 
-    /// <summary>받는 쪽 글 자리(글 마스크 7px 불림) 안에서 번역본이 새로 칠한 굵은 검은 덩어리</summary>
-    /// <remarks>주는 쪽의 검정을 반 굵기 BlobHalf로 열어 남는 덩어리 가운데 받는 쪽도 검던 몫이 SolidOld 아래인 것 (흰 글 밑의 검은 그림은 원래 있던 것)</remarks>
+    /// <summary>글 자리 안에 번역본이 새로 칠한 굵은 검은 덩어리를 찾음</summary>
+    /// <remarks>받는 쪽도 검던 덩어리는 원래 있던 그림이라 뺌</remarks>
     /// <returns>덩어리 마스크 (창 크기, 호출자가 해제)</returns>
     private static Mat SolidDarkInText(Mat aw, Mat bw, Mat t7w, Mat piece)
     {
@@ -1004,7 +1010,9 @@ internal static partial class EditionOverlay
         return solid;
     }
 
-    /// <summary>자국 마스크에서 검열로 볼 덩어리만 남김: 감지기 검출 곁(near)에 닿거나 틀림없는 막대 꼴(<see cref="IsGeometricBar"/>)인 것. 나머지는 번역본의 글로 보고 지움</summary>
+    /// <summary>자국 마스크에서 감지 곁이거나 틀림없는 막대 꼴인 덩어리만 남김</summary>
+    /// <param name="mask">자국 마스크 (고침)</param>
+    /// <param name="near">넓힌 감지 검출</param>
     private static void KeepCensor(Mat mask, Mat near)
     {
         if (Cv2.CountNonZero(mask) == 0) return;
@@ -1041,11 +1049,13 @@ internal static partial class EditionOverlay
     }
 
 
-    /// <summary>감지기 검출 곁(near)에 닿은 막대 꼴 어두운 덩어리를 막대(bars)에 더함: 거의 새까맣고(BarBlack) 반 굵기 FragmentHalf 이상인 곧은 띠 (긴 변 ≥ NearBarLong px, ≥ 짧은 변 × BarRatio, 채움 ≥ BarFill)</summary>
-    /// <remarks>꼴은 받는 쪽 글 둘레 띠 안으로 이어진 검정(RingGrow px까지)을 붙여 잼 (띠에 걸려 잘린 막대가 짧아 보이지 않게)</remarks>
-    /// <param name="darkOut">받는 쪽 글 자리 밖에서 어두워진 픽셀</param>
+    /// <summary>감지 곁의 새까만 곧은 띠를 막대에 더함</summary>
+    /// <remarks>글 둘레 띠에 잘린 막대가 짧아 보이지 않게 띠 안 검정을 붙여 잼</remarks>
+    /// <param name="darkOut">글 자리 밖에서 어두워진 픽셀</param>
     /// <param name="bw">주는 쪽 그림 (창)</param>
-    /// <param name="blackInText">받는 쪽 글 둘레 띠 안의 주는 쪽 검정</param>
+    /// <param name="blackInText">글 둘레 띠 안의 주는 쪽 검정</param>
+    /// <param name="near">넓힌 감지 검출</param>
+    /// <param name="bars">막대 (여기에 더함)</param>
     private static void AddBarsNear(Mat darkOut, Mat bw, Mat blackInText, Mat near, Mat bars)
     {
         using var lab = new Mat();
@@ -1110,9 +1120,9 @@ internal static partial class EditionOverlay
     }
 
 
-    /// <summary>덩어리 하나의 띠 꼴: 긴 변·짧은 변·채움·반 굵기와 긴 변의 방향(도, 0~180)</summary>
-    /// <param name="comp">덩어리 하나의 마스크 (CV_8UC1)</param>
-    /// <returns>띠 꼴 수치 (점이 없으면 긴 변 0)</returns>
+    /// <summary>덩어리 하나의 띠 꼴을 잼</summary>
+    /// <param name="comp">덩어리 하나의 마스크</param>
+    /// <returns>긴 변·짧은 변·채움·반 굵기·방향(도) (점이 없으면 0)</returns>
     private static (double Long, double Short, double Fill, double Half, double Angle) BandOf(Mat comp)
     {
         using var points = new Mat();
@@ -1137,9 +1147,8 @@ internal static partial class EditionOverlay
         return Math.Min(d, 180 - d);
     }
 
-    /// <summary>다시 볼 때 나란히 그은 빗금 묶음을 막대로 이어 감: 남긴 막대(감지 검출 포함)에서 OracleNear px 안의 막대 꼴(거의 새까만 곧은 띠) 덩어리가
-    /// 가장 가까운 남긴 막대와 ParallelDeg 안으로 나란하면 막대 — 더한 것에서 다시 이어 감 (감지기가 묶음의 한 줄만 찾은 실제 4권 65쪽)</summary>
-    /// <param name="darkOut">받는 쪽 글 자리 밖에서 어두워진 픽셀</param>
+    /// <summary>나란히 그은 빗금 묶음을 막대로 이어 감 (감지기가 한 줄만 찾을 때)</summary>
+    /// <param name="darkOut">글 자리 밖에서 어두워진 픽셀</param>
     /// <param name="bw">주는 쪽 그림 (창)</param>
     /// <param name="oracle">감지 검출 (창, 넓힌 것)</param>
     /// <param name="bars">남긴 막대 (더함)</param>
@@ -1174,7 +1183,7 @@ internal static partial class EditionOverlay
             using var comp = new Mat();
             Cv2.InRange(labHere, new Scalar(k), new Scalar(k), comp);
             var band = BandOf(comp);
-            // 곧은 띠가 아니면 후보 아님 (나란한 막대 곁에서만 보니 막대 꼴 잣대보다 조금 느슨함 — 결이 진 짧은 막대)
+            // 곧은 띠가 아니면 후보 아님 (막대 곁만 보니 조금 느슨함)
             if (band.Long < NearBarLong || band.Long < ChainRatio * band.Short || band.Fill < BarFill || band.Half < ChainHalf) continue;
             candidate[k] = true;
             angle[k] = band.Angle;
@@ -1249,10 +1258,10 @@ internal static partial class EditionOverlay
         }
     }
 
-    /// <summary>막대를 길이 방향으로 이어 감: 띠 꼴 막대(감지 검출 포함)의 양 끝에서 AxisReach px까지, 막대 폭의 가로줄이 거의(AxisSolid) 주는 쪽 검정인 동안 그 줄의 검정을 막대에 더함
-    /// (막대 끝이 곁의 글 획과 붙어 글로 남던 것 — 듬성한 톤·가는 글 획에서는 멈춤). 받는 쪽 글 마스크 안은 재지도 더하지도 않음</summary>
+    /// <summary>막대 양 끝에서 폭의 줄이 거의 검정인 동안 길이 방향으로 이어 감</summary>
+    /// <remarks>받는 쪽 글 마스크 안은 재지도 더하지도 않음</remarks>
     /// <param name="bars">남긴 막대 (더함)</param>
-    /// <param name="oracle">감지 검출 (창, 넓힌 것 — 감지기 없이 볼 때는 빈 마스크)</param>
+    /// <param name="oracle">넓힌 감지 검출 (감지기 없으면 빈 마스크)</param>
     /// <param name="black">조각 안의 주는 쪽 검정</param>
     /// <param name="text">받는 쪽 글 마스크 (창)</param>
     private static void ExtendAlongAxis(Mat bars, Mat oracle, Mat black, Mat text)
@@ -1290,7 +1299,7 @@ internal static partial class EditionOverlay
             double ux = axis.X / longSide, uy = axis.Y / longSide, vx = -uy, vy = ux;
             double cx = (corners[0].X + corners[2].X) / 2 + box.X, cy = (corners[0].Y + corners[2].Y) / 2 + box.Y;
             int half = (int)(shortSide / 2);
-            // 양 끝에서 바깥으로 한 줄씩: 막대 폭의 가로줄이 거의 검정이면 그 줄의 검정을 더하고, 아니면 멈춤
+            // 양 끝에서 한 줄씩: 줄이 거의 검정이면 더하고 아니면 멈춤
             foreach (int dir in new[] { -1, 1 })
                 for (int t = 1; t <= AxisReach; t++)
                 {
@@ -1312,12 +1321,12 @@ internal static partial class EditionOverlay
     }
 
 
-    /// <summary>규칙이 옮기려는 조각이 감지기가 찾은 검열의 먹을 옮기는지: 조각에서 도려낼 자리를 뺀 곳 ∩ 주는 쪽이 Tau 넘게 어두워진 픽셀 ∩ 감지 검출(넓히기 전)이 CensorCopied px 이상</summary>
-    /// <param name="a">받는 쪽 쪽 그림</param>
-    /// <param name="b">주는 쪽 쪽 그림 (겹쳐 맞춘 것)</param>
-    /// <param name="look">규칙으로 본 조각 (옮김으로 본 것)</param>
-    /// <param name="oracle">감지 검출 (쪽, OracleGrow px 넓힌 것)</param>
-    /// <returns>옮기면 검열의 먹이 따라오면 true</returns>
+    /// <summary>옮기려는 조각이 감지 검출 안의 새 먹을 옮기는지</summary>
+    /// <param name="a">받는 쪽 그림</param>
+    /// <param name="b">주는 쪽 그림 (겹쳐 맞춘 것)</param>
+    /// <param name="look">규칙이 옮기려는 조각</param>
+    /// <param name="oracle">넓힌 감지 검출 (쪽)</param>
+    /// <returns>검열 먹이 따라오면 true</returns>
     private static bool CopiesCensor(Mat a, Mat b, PieceTry look, Mat oracle)
     {
         using var aw = new Mat(a, look.Win);
@@ -1339,8 +1348,9 @@ internal static partial class EditionOverlay
         return Cv2.CountNonZero(copied) >= CensorCopied;
     }
 
-    /// <summary>덩어리 하나가 틀림없는 막대 꼴인지: 꽉 차고(GeoFill) 굵고(반 굵기 GeoHalf) 긴(GeoLong px) 곧은 띠 (긴 변 ≥ 짧은 변 × BarRatio)</summary>
-    /// <param name="comp">덩어리 하나의 마스크 (CV_8UC1)</param>
+    /// <summary>덩어리가 꽉 차고 굵고 긴 곧은 띠(틀림없는 막대)인지</summary>
+    /// <param name="comp">덩어리 하나의 마스크</param>
+    /// <returns>막대 꼴이면 true</returns>
     private static bool IsGeometricBar(Mat comp)
     {
         using var points = new Mat();
@@ -1359,7 +1369,7 @@ internal static partial class EditionOverlay
         return half >= GeoHalf;
     }
 
-    /// <summary>남는 받는 쪽 획을 가장 많이 덮은 자국의 갈래 (그만둔 까닭으로 적음)</summary>
+    /// <summary>남는 받는 쪽 획을 가장 많이 덮은 자국의 갈래</summary>
     private static PieceMark KindOver(Mat left, (PieceMark Kind, Mat Mask)[] kinds, Mat kCut)
     {
         var best = (Kind: PieceMark.Bar, Px: 0);
@@ -1374,10 +1384,11 @@ internal static partial class EditionOverlay
         return best.Kind;
     }
 
-    /// <summary>받는 쪽 글이 주는 쪽에서 사라지는지: 글의 먹과 그 둘레의 밝기 차가 주는 쪽에서 절반 아래로 줄어야 글이 바뀌는 자리</summary>
-    /// <remarks>두 판에 같은 글(안 옮긴 효과음 등)은 옆의 다른 차이(검열 자국)를 조각으로 끌어오면 안 됨. 밝기 차로 봄: 흰 글이 흰 상자에 묻힌 것도 사라진 것</remarks>
-    /// <param name="ink">받는 쪽 글의 먹 (블록 상자 크기)</param>
-    /// <param name="mask">받는 쪽 글 마스크 (블록 상자 크기)</param>
+    /// <summary>글과 둘레의 밝기 차가 주는 쪽에서 크게 줄었는지 (글이 사라짐)</summary>
+    /// <remarks>두 판에 같은 글은 곁의 검열 자국을 끌어오므로 걸러야 함</remarks>
+    /// <param name="ink">받는 쪽 글의 먹 (상자 크기)</param>
+    /// <param name="mask">받는 쪽 글 마스크 (상자 크기)</param>
+    /// <returns>사라졌으면 true</returns>
     private static bool TextVanishes(Mat baseHere, Mat donorHere, Mat ink, Mat mask)
     {
         if (Cv2.CountNonZero(ink) < MinInk) return false;
@@ -1392,17 +1403,18 @@ internal static partial class EditionOverlay
         return after <= VanishShare * before;
     }
 
-    /// <summary>받는 쪽 글 밖에서 어두워진 덩어리 가운데 검열 자국을 적음 (막대는 bars에, 톤이 바뀐 면은 tones에, 흰 글을 품은 검은 면은 새 글의 바탕이라 beds에)</summary>
-    /// <remarks>① 막대: 흰 테 없이 거의 새까만 곧은 띠나 통으로 굵은 덩어리, 그 곁의 흰 테 없는 검은 조각(다른 새 글의 획보다 막대에 가까운 것) — 실제 막대 18개·그대로 둔 자리의 글 덩어리 538개·옮겨진 어두운 덩어리 6,264개로 맞춤(글을 막대로 본 것 0)
-    /// ② 흰 바탕 위의 막대: 새 글의 획보다 훨씬 굵고 꽉 찬(WhiteBarFill) 긴(WhiteBarLong) 곧은 띠 ③ 톤이 바뀐 면: 검지도 희지도 않은 굵은 면의 검지 않은 픽셀(비치는 덧칠 등).
-    /// 흰 테를 두르거나 짧거나 구불한 굵은 획(손글씨 효과음)·가는 줄(줄표)·흰 글을 품은 검은 면(검은 상자의 흰 글)은 글로 봄</remarks>
-    /// <param name="darkOut">받는 쪽 글 자리 밖에서 어두워진 픽셀</param>
-    /// <param name="darker">어두워진 픽셀 전부 (새 글의 획 굵기를 잼)</param>
+    /// <summary>글 밖에서 어두워진 덩어리 가운데 막대·톤이 바뀐 면을 적음</summary>
+    /// <remarks>흰 테 두른 획·구불한 획·가는 줄은 글로 봄. 흰 글을 품은 검은 면은 새 글의 바탕</remarks>
+    /// <param name="darkOut">글 자리 밖에서 어두워진 픽셀</param>
+    /// <param name="darker">어두워진 픽셀 전부 (새 글 획 굵기를 잼)</param>
     /// <param name="white">주는 쪽의 흰 픽셀</param>
     /// <param name="bw">주는 쪽 (창)</param>
     /// <param name="newInk">어두운 새 먹</param>
     /// <param name="newLight">밝은 새 먹 (흰 글)</param>
-    /// <param name="blackOut">받는 쪽 글 자리 밖 조각 안의 주는 쪽 검은 픽셀 (두 판에 같은 것도)</param>
+    /// <param name="blackOut">글 자리 밖 조각 안의 주는 쪽 검정</param>
+    /// <param name="tones">톤이 바뀐 면 (여기에 더함)</param>
+    /// <param name="bars">막대 (여기에 더함)</param>
+    /// <param name="beds">새 글의 바탕 (여기에 더함)</param>
     private static void MarkDarkShapes(Mat darkOut, Mat darker, Mat white, Mat bw, Mat newInk, Mat newLight, Mat blackOut, Mat tones, Mat bars, Mat beds)
     {
         using var lab = new Mat();
@@ -1410,7 +1422,7 @@ internal static partial class EditionOverlay
         using var ce = new Mat();
         int n = Cv2.ConnectedComponentsWithStats(darkOut, lab, st, ce, PixelConnectivity.Connectivity8, MatType.CV_32S);
         if (n <= 1) return;
-        // 덩어리마다 가장 굵은 곳의 반 굵기, 속(가장자리에서 BarDeep 넘게 안쪽)·검정·흰 픽셀 수
+        // 덩어리마다 반 굵기와 속·검정·흰 픽셀 수
         var half = new float[n];
         var deep = new int[n];
         var black = new int[n];
@@ -1438,7 +1450,7 @@ internal static partial class EditionOverlay
                 }
             }
         }
-        // 새 글의 획 굵기: 어두워진 덩어리 전부(받는 쪽 글 아래에 놓인 획도)의 반 굵기 가운뎃값 (잴 덩어리가 없으면 — 새 먹이 잔 점뿐 — 바닥값)
+        // 새 글의 획 굵기: 어두워진 덩어리 반 굵기의 가운뎃값
         double newLimit;
         using (var lab2 = new Mat())
         using (var st2 = new Mat())
@@ -1452,7 +1464,7 @@ internal static partial class EditionOverlay
             newLimit = own.Count == 0 ? BarThickMin : Math.Max(BarThickMin, BarThick * Quantile(own, 0.5));
         }
         var bounds = new Rect(0, 0, darkOut.Width, darkOut.Height);
-        var kind = new int[n];   // 0 = 글, 1 = 막대, 2 = 톤이 바뀐 면, 3 = 막대 곁의 조각 후보 (흰 테 없는 검은 것), 4 = 막대에 바짝 붙어야 조각인 가는 것·아주 작은 것
+        var kind = new int[n];   // 0 글, 1 막대, 2 톤, 3 막대 곁 조각 후보, 4 바짝 붙어야 조각
         using var k11 = Ellipse(11);
         using var k3 = Ellipse(3);
         for (int k = 1; k < n; k++)
@@ -1519,18 +1531,18 @@ internal static partial class EditionOverlay
             bool straight = longSide >= BarRatio * shortSide && fill >= BarFill && (longSide >= BarLong || (longSide >= BarShortLong && half[k] >= BarShortHalf));
             if (edge < BareEdge)
             {
-                // 흰 테 없는 검은 덩어리: 곧은 띠나 통으로 굵은 덩어리는 막대, 나머지는 막대 곁에 있을 때만 막대의 조각
+                // 흰 테 없음: 곧은 띠·굵은 덩어리는 막대, 나머지는 조각 후보
                 if (straight || (half[k] >= BlobHalf && deepShare >= BlobDeep && longSide >= BlobLong)) kind[k] = 1;
                 else kind[k] = 3;
             }
-            // 흰 바탕 위의 막대: 새 글의 획보다 훨씬 굵고 꽉 찬 긴 띠 (흰 테를 두른 굵은 글자의 획 묶음은 덜 차거나 짧음)
+            // 흰 바탕 위 막대: 새 글 획보다 훨씬 굵고 꽉 찬 긴 띠
             else if (straight && half[k] > newLimit && fill >= WhiteBarFill && longSide >= WhiteBarLong) kind[k] = 1;
         }
         using var barMask = new Mat(darkOut.Size(), MatType.CV_8UC1, Scalar.All(0));
         PaintKinds(lab, kind, 1, barMask);
         if (Cv2.CountNonZero(barMask) > 0 && (kind.Contains(3) || kind.Contains(4)))
         {
-            // 막대에 FragmentTouch px 안으로 붙은 조각 후보(가는 것도)는 막대의 조각. FragmentReach px 안의 굵은 후보는 다른 새 글의 획보다 막대에 가까울 때만 (막대 곁의 글자는 글). 막대가 된 조각 곁도 다시 봄
+            // 막대에 붙은 후보, 새 글보다 막대에 가까운 굵은 후보는 막대 (되풀이)
             using var toText = new Mat();
             using (var away = new Mat())
             {
@@ -1583,7 +1595,7 @@ internal static partial class EditionOverlay
         }
         if (Cv2.CountNonZero(barMask) > 0)
         {
-            // 막대에서 주는 쪽의 검은 픽셀(과 어두워진 픽셀)만 따라 FragmentTouch px 안에 닿는 덩어리는 막대의 끝 (두 판에 같은 검은 그림 선에 갈린 막대)
+            // 검은 픽셀만 따라 막대에 닿는 덩어리는 그림 선에 갈린 막대 끝
             using var grow = barMask.Clone();
             using var path = new Mat();
             Cv2.BitwiseOr(blackOut, darkOut, path);
@@ -1620,8 +1632,9 @@ internal static partial class EditionOverlay
         Cv2.BitwiseOr(tones, toneMask, tones);
     }
 
-    /// <summary>자국 가운데 큰 덩어리(넓이 BigMark 이상·반 굵기 minHalf 이상)만 남긴 것</summary>
-    /// <returns>새 마스크 (받는 쪽이 치움)</returns>
+    /// <summary>자국 가운데 넓고 굵은 덩어리만 남김</summary>
+    /// <param name="minHalf">반 굵기 바닥</param>
+    /// <returns>새 마스크 (호출자가 해제)</returns>
     private static Mat BigOnly(Mat mask, double minHalf)
     {
         var big = new Mat(mask.Size(), MatType.CV_8UC1, Scalar.All(0));
@@ -1653,9 +1666,10 @@ internal static partial class EditionOverlay
         }
     }
 
-    /// <summary>받는 쪽 글 밖에서 밝아진 굵은 면 가운데 검지도 희지도 않은 것(톤이 바뀐 면)을 tones에 적음</summary>
-    /// <param name="changed">받는 쪽 글 밖에서 밝아진 픽셀</param>
-    /// <param name="bw">주는 쪽 (창, 밝기를 맞춘 것)</param>
+    /// <summary>글 밖에서 밝아진 굵은 면 가운데 톤이 바뀐 면을 적음</summary>
+    /// <param name="changed">글 밖에서 밝아진 픽셀</param>
+    /// <param name="bw">주는 쪽 (창)</param>
+    /// <param name="tones">톤이 바뀐 면 (여기에 더함)</param>
     private static void MarkTones(Mat changed, Mat bw, Mat tones)
     {
         using var lab = new Mat();
@@ -1696,13 +1710,13 @@ internal static partial class EditionOverlay
         PaintKinds(lab, kind, 1, tones);
     }
 
-    /// <summary>받는 쪽 글 밖에서 밝아진 자리의 굵은 속(흰 막대일 수 있는 것) 가운데 새 글의 흰 바탕이 아닌 것을 marks에 적음</summary>
-    /// <remarks>그 자리가 든 주는 쪽의 흰 면(구멍 — 그 안의 글 획 — 을 메움) 안에 새 글이 있으면 흰 바탕(테·구름·글 상자)이라 남기고 beds에 적음.
-    /// 새 글이 없는 흰 면은 흰 막대라 도려냄. 새 글이 있어도 거기서 멀리(글자 조각 크기 넘게) 뻗은 흰 자리가 넓으면 그 먼 자리는 도려냄</remarks>
-    /// <param name="lightOut">받는 쪽 글 밖에서 밝아진 픽셀</param>
+    /// <summary>글 밖에서 밝아진 굵은 자리 가운데 흰 막대를 적음</summary>
+    /// <remarks>새 글이 든 흰 면은 바탕이라 남김. 새 글에서 멀리 뻗은 넓은 흰 자리는 도려냄</remarks>
+    /// <param name="lightOut">글 밖에서 밝아진 픽셀</param>
     /// <param name="whiteIn">조각 안의 주는 쪽 흰 픽셀</param>
     /// <param name="newInk">새 글의 획</param>
-    /// <param name="glyph">받는 쪽 글자 조각 크기</param>
+    /// <param name="glyph">받는 쪽 글자 크기</param>
+    /// <param name="marks">흰 막대 (여기에 적음)</param>
     /// <param name="beds">새 글의 흰 바탕 (여기에 적음)</param>
     private static void MarkWhitePatches(Mat lightOut, Mat whiteIn, Mat newInk, double glyph, Mat marks, Mat beds)
     {

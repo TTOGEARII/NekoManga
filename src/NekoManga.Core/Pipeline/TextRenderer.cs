@@ -32,7 +32,7 @@ public static class TextRenderer
         IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings? settings = null, double commonSize = 0)
     {
         using var mat = ImgIo.Read(imagePath, ImreadModes.Color);
-        // 식자 전 원고 옆에 이 원고의 손질 레이어가 있으면 얹고 식자함 (결과 창 손질 탭, 없으면 전과 같음)
+        // 이 원고의 손질 레이어가 있으면 얹고 식자함
         RetouchSidecar.ApplyBeside(imagePath, sourceSizeRefPath, mat);
         RenderBlocks(mat, Path.GetFileName(imagePath), sourceSizeRefPath, srcW, srcH, blocks, outPath, settings, commonSize);
     }
@@ -311,8 +311,7 @@ public static class TextRenderer
     }
 
     /// <summary>블록마다 글 자리와 글자 크기를 정함 (식자와 결과 창이 같이 쓰는 계산)</summary>
-    /// <remarks>늦게 넣은 블록(<see cref="TextBlockInfo.Late"/>)이 섞여 있으면 두 번 계산함. 기존 블록끼리 먼저 (늦은 블록은 없는 셈),
-    /// 그다음 늦은 블록 (기존 블록의 글 자리가 벽, 쪽 공통 크기는 기존 블록의 것). 기존 블록의 자리·크기는 그림과 기존 블록만으로 정해짐</remarks>
+    /// <remarks>늦은 블록이 섞이면 기존 블록끼리 먼저, 그다음 기존 글 자리를 벽으로 늦은 블록</remarks>
     /// <param name="g">글 측정용 Graphics (null이면 임시로 만들고 끝에 해제)</param>
     /// <param name="commonSize">붙든 쪽 공통 글자 크기, 0이면 블록들에서 구함</param>
     /// <param name="commonBase">구한 쪽 공통 글자 크기 (배율 곱하기 전)</param>
@@ -323,7 +322,7 @@ public static class TextRenderer
         var keep = new List<int>();
         for (int i = 0; i < blocks.Count; i++)
             if (blocks[i].Late == 0) keep.Add(i);
-        // 늦은 블록이 없거나 늦은 블록뿐이면 한 번에 계산 (지킬 기존 블록이 없음)
+        // 늦은 블록이 없거나 늦은 블록뿐이면 한 번에 계산
         if (keep.Count == blocks.Count || keep.Count == 0) return PlanOnce(img, blocks, scaleX, scaleY, settings, g, commonSize, out commonBase, null);
         var first = PlanOnce(img, keep.Select(i => blocks[i]).ToList(), scaleX, scaleY, settings, g, commonSize, out commonBase, null);
         var textAreas = first.Where(l => l.Size > 0).Select(l => l.Rect).ToList();
@@ -332,8 +331,8 @@ public static class TextRenderer
         return all;
     }
 
-    /// <summary>블록 목록 하나의 자리·크기를 계산함 (<see cref="PlanCore"/>가 한 번 또는 두 번 부름)</summary>
-    /// <param name="extraWalls">풍선을 재고 넓힐 때 다른 블록 상자와 함께 벽으로 볼 자리 (없으면 null)</param>
+    /// <summary>블록 목록 하나의 자리·크기를 계산함</summary>
+    /// <param name="extraWalls">풍선을 잴 때 더할 벽 (없으면 null)</param>
     /// <returns>블록마다의 자리·크기 (Size 0이면 안 그림)</returns>
     private static List<BlockLayout> PlanOnce(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY,
         AppSettings settings, Graphics? g, double commonSize, out float commonBase, IReadOnlyList<RectangleF>? extraWalls)
@@ -828,7 +827,7 @@ public static class TextRenderer
         bool? majority = null;
         if (s.LetterAutoWeight)
         {
-            // 늦게 넣은 블록은 다수에 안 낌 (기존 블록의 굵기가 안 바뀌게)
+            // 늦은 블록은 다수에 안 낌 (기존 굵기가 안 바뀌게)
             int bold = blocks.Count(b => b.Late == 0 && ClearWeight(b) == true), regular = blocks.Count(b => b.Late == 0 && ClearWeight(b) == false);
             majority = bold > regular ? true : regular > bold ? false : null;
         }

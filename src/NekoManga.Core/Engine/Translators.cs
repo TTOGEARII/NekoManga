@@ -346,16 +346,16 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
     /// <summary>번호 붙은 줄: "[n] 글" 또는 "n. 글"·"n) 글"·"n: 글"</summary>
     private static readonly Regex NumberedLine = new(@"^(?:\[(\d+)\]|(\d+)[\.\):])\s*(.*)$", RegexOptions.Compiled);
     private static readonly Regex PlaceTag = new(@"^\s*<\d{1,3}\s*,\s*\d{1,3}>\s*", RegexOptions.Compiled);
-    /// <summary>답 앞의 효과음 표시 (&lt;SFX&gt;, 괄호 모양·대소문자는 안 가림)</summary>
+    /// <summary>답 앞의 효과음 표시 (괄호 모양·대소문자 안 가림)</summary>
     private static readonly Regex SfxMark = new(@"^\s*[<＜\[［(（【]\s*SFX\s*[>＞\]］)）】]\s*", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    /// <summary>소리 글씨 줄에 표시를 붙이라는 지시 (목소리는 안 붙임 — 신음·비명은 대사처럼 번역)</summary>
+    /// <summary>소리 글씨 줄에 표시를 붙이라는 지시 (목소리는 대사로)</summary>
     private const string SfxMarkRule = "- A line may be a sound effect: an onomatopoeia or mimetic word for a sound, an impact or a motion, drawn on the artwork rather than said by anyone. " +
         "It is usually a short katakana word such as ドン, バタン, ドキ, ドキドキ, ザッ, バッ, ギッ, グググ, ゴゴゴ, or even a single fragment of one such as バ or タ. " +
         "Start such a line with <SFX> and then give its translation as usual: [n] <SFX> translation. Speech, thoughts, narration and every voice — moans, gasps, screams, laughter, panting " +
         "(such as あっ, はぁ, んっ, キャッ) — are never <SFX>, and neither is any line with a sentence in it.\n";
 
-    /// <summary>답 앞의 효과음 표시를 뗌 (뒤에 따라 적은 풍선 자리 꼬리표도)</summary>
+    /// <summary>답 앞의 효과음 표시와 자리 꼬리표를 뗌</summary>
     /// <param name="answer">번역기의 답 한 줄</param>
     /// <param name="marked">표시가 있었는지</param>
     /// <returns>표시를 뗀 번역문</returns>
@@ -429,7 +429,7 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
     internal static string BuildSystemPrompt(string srcName, string tgtName, TranslateOptions o)
     {
         var sb = new System.Text.StringBuilder();
-        // 중국어 원문이면 일본어에만 맞는 대목(가나·장음·っ, 일본어 감탄사 보기)을 중국어의 것으로 바꿈. 다른 원문의 글은 그대로
+        // 중국어 원문이면 일본어 전용 대목을 중국어 것으로 바꿈
         bool chinese = srcName == "Chinese";
         if (o.Sfx)
         {
@@ -496,16 +496,15 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
     {
         ("Korean", false) => " For example: えっ → 어?, わっ → 앗 or 우왓, うあ → 으앗, はぁはぁ → 하아 하아, んっ → 읏.",   // loc:none
         ("English", false) => " For example: えっ → Huh?, わっ → Whoa!, はぁはぁ → Hah... hah..., んっ → Nngh.",
-        // 중국어 원문의 보기 (흔한 감탄사 몇 개만)
+        // 중국어 원문의 감탄사 보기
         ("Korean", true) => " For example: 欸 → 어?, 哇 → 우와, 啊啊 → 아아, 哈啊 → 하아, 嗯 → 응 or 읏.",   // loc:none
         ("English", true) => " For example: 欸 → Huh?, 哇 → Whoa!, 哈啊 → Hah..., 嗯 → Mm or Nngh.",
         _ => "",
     };
 
-    /// <summary>원문이 중국어일 때 더하는 지시 한 줄: 일본 만화의 중국어판이라는 것과, 이름 뒤 꼬리표(酱·桑·君…)가 일본어 경칭이라는 것</summary>
-    /// <remarks>번역과 화 전체 검수가 같은 글을 씀 (다른 기준이면 서로 되돌림). 다른 원문 언어는 빈 글.
-    /// 이름을 일본어 읽기로 적으라고는 시키지 않음: 읽기를 모르는 이름에 없는 이름을 지어내서 (모델이 아는 이름은 시키지 않아도 일본어 읽기로 옮김)</remarks>
-    /// <returns>지시 한 줄 (끝에 줄바꿈), 중국어 원문이 아니면 ""</returns>
+    /// <summary>중국어 원문일 때 더하는 지시 (일본 만화의 중국어판·일본어 경칭)</summary>
+    /// <remarks>번역과 화 전체 검수가 같이 씀 (기준이 다르면 서로 되돌림). 이름 읽기 지시는 이름을 지어내 안 넣음</remarks>
+    /// <returns>지시 한 줄, 중국어 원문이 아니면 ""</returns>
     internal static string SourceEditionRule(string srcName, string tgtName) => srcName != "Chinese" ? ""
         : "- The source is most likely the Chinese edition of a Japanese manga: the suffixes 酱, 桑, 君, 前辈 and 大人 after a name stand for the Japanese honorifics -chan, -san, -kun, senpai and -sama.\n";
 
@@ -554,8 +553,8 @@ public static class TranslatorFactory
         _ => new GoogleTranslator(),
     };
 
-    /// <summary>설정으로 만들 번역기가 LLM인지 (지시문을 받아 효과음을 표시할 수 있음)</summary>
-    /// <returns>DeepSeek·Grok에 키가 있으면 true (<see cref="Create"/>와 같은 갈래)</returns>
+    /// <summary>설정으로 만들 번역기가 LLM인지</summary>
+    /// <returns>DeepSeek·Grok에 키가 있으면 true</returns>
     public static bool IsLlm(AppSettings s) => s.TranslateEngine switch
     {
         "DeepSeek" => !string.IsNullOrWhiteSpace(s.DeepSeekApiKey),
@@ -607,8 +606,8 @@ internal static class LangCode
     /// <summary>중국어인지 (간체·번체·지역 구분 없음, 문장부호와 글자 집합이 같아서)</summary>
     internal static bool IsChinese(string? code) => Primary(code) == "zh";
 
-    /// <summary>쪽의 풍선을 오른쪽에서 왼쪽으로 읽는 원문인지 (일본어, 그리고 중국어)</summary>
-    /// <remarks>중국어도 오른쪽부터인 것은 받는 원고가 일본 만화의 중국어 번역본이라서 (사용자 결정). 중국 만화·웹툰이면 번역 문맥의 차례가 어긋남</remarks>
+    /// <summary>풍선을 오른쪽부터 읽는 원문인지 (일본어·중국어)</summary>
+    /// <remarks>중국어는 일본 만화 번역본으로 봄 (사용자 결정)</remarks>
     internal static bool ReadsRightToLeft(string? code) => IsJapanese(code) || IsChinese(code);
 
     /// <summary>일본어인지</summary>

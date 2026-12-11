@@ -30,8 +30,9 @@ internal enum OverlayOutcome
 /// <param name="Box">받는 쪽 글 블록</param>
 /// <param name="Closed">닫힌 풍선으로 봤는지</param>
 /// <param name="Piece">그림 조각째 가져올지 본 결과 (획으로 못 옮긴 자리에만, 안 봤으면 null)</param>
-/// <param name="Cut">조각에서 도려낸 픽셀 수 (검열 자국 — 받는 쪽 그대로 둔 자리)</param>
-/// <param name="Mark">조각을 그만둔 자국의 갈래 (받는 쪽 글 자리에 닿은 것)</param>
+/// <param name="Cut">조각에서 도려낸 검열 자국 픽셀 수</param>
+/// <param name="Mark">조각을 그만둔 자국의 갈래</param>
+/// <param name="Second">검열 감지기로 다시 봤는지</param>
 internal sealed record OverlaySite(Rect Box, OverlayOutcome Outcome, bool Closed, PieceCheck? Piece = null, int Cut = 0, PieceMark Mark = PieceMark.None, bool Second = false);
 
 /// <summary>한 쪽의 옮길 자리: 주는 쪽 것으로 바꿀 픽셀 마스크와 자리마다의 결과</summary>
@@ -40,9 +41,9 @@ internal sealed class OverlayPlan(Mat copyMask, IReadOnlyList<OverlaySite> sites
     /// <summary>주는 쪽 것으로 바꿀 픽셀 (CV_8UC1, 0·255)</summary>
     public Mat CopyMask { get; } = copyMask;
     public IReadOnlyList<OverlaySite> Sites { get; } = sites;
-    /// <summary>얹은 뒤 둘레 그림으로 메울 픽셀 (CV_8UC1, 0·255): 도려낸 검열 자리 밑에 남는 받는 쪽 글의 획</summary>
+    /// <summary>얹은 뒤 둘레 그림으로 메울 픽셀: 도려낸 검열 자리 밑에 남은 받는 쪽 획</summary>
     public Mat Fill { get; } = fill ?? new Mat(copyMask.Size(), MatType.CV_8UC1, Scalar.All(0));
-    /// <summary>다시 볼 때 쓴 번역본의 검열 마스크 (넓힌 것, 진단용 — 안 구했으면 null)</summary>
+    /// <summary>다시 볼 때 쓴 검열 마스크 (진단용, 안 구했으면 null)</summary>
     public Mat? Censor { get; } = censor;
     /// <summary>옮긴 자리 수 (획으로 옮긴 것과 조각째 옮긴 것)</summary>
     public int Moved => Sites.Count(s => s.Outcome is OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece);
@@ -54,16 +55,15 @@ internal sealed class OverlayPlan(Mat copyMask, IReadOnlyList<OverlaySite> sites
     }
 }
 
-/// <summary>번역본의 말풍선 옮기기: 같은 원고의 두 판에서 주는 쪽(번역본)의 글 자리만 받는 쪽(무검열판)에 얹음</summary>
-/// <remarks>쪽 짝짓기(<see cref="Thumb"/>·<see cref="Pair"/>) → 겹쳐 맞추기(<see cref="Align"/>) → 옮길 자리(<see cref="PlanFor"/>) → 얹기(<see cref="Paste"/>).
-/// 글을 읽지 않고 그림째 옮김. 주는 쪽의 검열 자국(그림 위의 검은 막대·그림 선을 지운 흰 막대)이 따라오지 않게, 받는 쪽에서 글로 잡힌 자리의 종이 면 안에서만 옮김</remarks>
+/// <summary>번역본의 말풍선 옮기기: 번역본(주는 쪽)의 글 자리만 받는 쪽에 그림째 얹음</summary>
+/// <remarks>짝짓기 → 겹쳐 맞추기 → 옮길 자리 → 얹기. 검열 자국이 안 따라오게 받는 쪽 글 자리의 종이 면 안에서만 옮김</remarks>
 internal static partial class EditionOverlay
 {
     // ── 쪽 짝짓기 ──
     internal const int ThumbW = 64, ThumbH = 90;
     /// <summary>짝으로 보는 닮음의 하한</summary>
     internal const double MatchMin = 0.6;
-    /// <summary>컬러 쪽: 채도 ColorSat·밝기 ColorVal 넘는 픽셀이 ColorShare 몫 이상 (흑백 원고의 본문 쪽은 0에 가까움)</summary>
+    /// <summary>컬러 쪽 잣대: 채도·밝기를 넘는 픽셀이 ColorShare 몫 이상</summary>
     private const int ColorSat = 60, ColorVal = 40;
     private const double ColorShare = 0.05;
 
@@ -76,32 +76,32 @@ internal static partial class EditionOverlay
     // ── 옮길 자리 ──
     /// <summary>두 판이 다르다고 보는 밝기 차 (1px 흐린 뒤)</summary>
     private const int Tau = 30;
-    /// <summary>표지 마크: 아래 귀퉁이 칸(쪽 폭·높이의 몫), 두 판이 다른 밝기 차, 귀퉁이 칸에서 마크 덩어리가 넘으면 안 되는 몫</summary>
+    /// <summary>표지 마크: 아래 귀퉁이 칸 크기(쪽의 몫), 마크 덩어리 넓이 상한(칸의 몫)</summary>
     private const double CoverZoneW = 0.3, CoverZoneH = 0.2, CoverMarkShare = 0.6;
     private const int CoverDiff = 40, CoverMarkNear = 40;
     private const int MinInk = 40, MinBlob = 30;
     /// <summary>종이 위: 먹 둘레 띠(3~10px)의 종이 몫 하한</summary>
     private const double PaperShare = 0.75;
-    /// <summary>닫힌 풍선: 종이 면 넓이 ≤ 블록 상자 × 이 값, 쪽의 이 몫 이하, 면 안의 글 아닌 받는 쪽 먹의 몫 상한</summary>
+    /// <summary>닫힌 풍선: 종이 면 넓이 상한(블록 상자 배수·쪽의 몫), 면 안 그림 선 몫 상한</summary>
     private const double ClosedBoxes = 12, ClosedPage = 0.15, ClosedStray = 0.02;
     /// <summary>열린 종이: 받는 쪽 먹 가운데 글 마스크 안의 몫 하한</summary>
     private const double Explained = 0.6;
     /// <summary>열린 종이: 자라는 거리 = 글자 조각 크기 × 이 값</summary>
     private const double Reach = 0.8;
-    /// <summary>열린 종이의 막대 꼴: (받는 쪽 획의 반 굵기 + 1) × BarThick(바닥 BarThickMin)보다 굵거나, 곧고 꽉 찬 네모가 글자 조각 크기 × BarLength보다 긺</summary>
+    /// <summary>열린 종이의 막대 꼴: 획 굵기 배수(바닥 BarThickMin)보다 굵거나 글자 조각 배수보다 긴 꽉 찬 띠</summary>
     private const double BarThick = 2.5, BarThickMin = 4, BarLength = 1.5;
-    /// <summary>그 자리의 받는 쪽 먹 가운데 모여야 하는 몫 (열린 종이도 닫힌 풍선도)</summary>
+    /// <summary>그 자리의 받는 쪽 먹 가운데 모여야 하는 몫</summary>
     private const double OwnCover = 0.9;
     /// <summary>주는 쪽 먹이 받는 쪽 먹의 이만큼은 있어야 옮김</summary>
     private const double Evidence = 0.08;
-    /// <summary>남는 자리의 획이 이 몫을 넘게(그리고 OwnCover 미만으로) 받아졌으면 반쯤 바뀐 것</summary>
+    /// <summary>남는 자리 획이 이 몫 넘게(OwnCover 미만) 받아졌으면 반쯤 바뀐 것</summary>
     private const double PartLow = 0.1;
-    /// <summary>옮기는 자리의 상자 둘레 이만큼(px)까지는 그 자리의 글로 봄 (남는 옆 자리의 글로 세지 않음)</summary>
+    /// <summary>옮기는 자리 상자 둘레 이만큼(px)은 그 자리의 글로 봄</summary>
     private const int OwnMargin = 8;
-    /// <summary>감지기가 블록을 안 만든 글: 블록 상자 밖(둘레 OwnMargin px 너머)의 글 마스크를 이 지름(px)의 원으로 이어 한 블록으로. 마스크 픽셀이 MissedMin 미만인 묶음(잔 점)은 뺌</summary>
+    /// <summary>블록 없는 글 마스크를 이을 지름(px)과 블록으로 볼 최소 픽셀</summary>
     private const int MissedGap = 31, MissedMin = 300;
 
-    /// <summary>쪽의 축소 그림 (짝짓기용): 회색 64×90, 1px 흐림, 평균 0·분산 1</summary>
+    /// <summary>짝짓기용 축소 그림 (회색 64×90, 평균 0·분산 1)</summary>
     /// <param name="page">쪽 그림 (회색·BGR·BGRA)</param>
     /// <returns>행 우선의 값</returns>
     internal static float[] Thumb(Mat page)
@@ -129,7 +129,7 @@ internal static partial class EditionOverlay
     }
 
 
-    /// <summary>컬러 쪽인지 (표지 가리기 — 흑백 원고의 본문 쪽은 채도 있는 픽셀이 거의 없음)</summary>
+    /// <summary>컬러 쪽인지 (표지 가리기용)</summary>
     /// <param name="page">쪽 그림 (회색이면 늘 false)</param>
     internal static bool IsColorPage(Mat page)
     {
@@ -147,7 +147,7 @@ internal static partial class EditionOverlay
     }
 
 
-    /// <summary>표지의 아래 두 귀퉁이에서 번역본에만 있는 글 든 덩어리(연령 표시 마크 등)를 찾음 — 표지를 통째로 쓸 때 그 자리는 둘레 그림으로 메움 (사용자 2026-12-11 "해당 마크는 안가져왔으면")</summary>
+    /// <summary>표지 아래 두 귀퉁이에서 번역본에만 있는 글 든 덩어리(연령 표시 마크 등)를 찾음</summary>
     /// <param name="basePage">받는 쪽 표지</param>
     /// <param name="donorPage">겹쳐 맞춘 번역본 표지 (같은 크기)</param>
     /// <param name="donorText">번역본 표지의 글 마스크 (CV_8UC1)</param>
@@ -158,7 +158,7 @@ internal static partial class EditionOverlay
         // 크기가 다르면 못 견줌
         if (donorPage.Size() != basePage.Size() || donorText.Size() != basePage.Size()) return marks;
         using var diff = new Mat();
-        // 두 판 다 컬러면 색 차이(채널 가운데 가장 큰 것)로, 아니면 밝기 차이로 (밝기가 비슷한 색 아이콘도 잡게)
+        // 두 판 다 컬러면 채널별 최대 색 차이로 (밝기가 비슷한 색 아이콘도 잡게)
         if (basePage.Channels() == 3 && donorPage.Channels() == 3)
         {
             using var d3 = new Mat();
@@ -189,7 +189,7 @@ internal static partial class EditionOverlay
             var taken = new bool[n];
             for (int k = 1; k < n; k++)
             {
-                // 귀퉁이를 넓게 덮는 차이는 그림이 다른 것 — 마크가 아님
+                // 귀퉁이를 넓게 덮는 차이는 그림이 다른 것
                 if (st.At<int>(k, 4) > CoverMarkShare * zone.Width * zone.Height) continue;
                 using var comp = new Mat();
                 Cv2.InRange(lab, new Scalar(k), new Scalar(k), comp);
@@ -200,7 +200,7 @@ internal static partial class EditionOverlay
                 Cv2.BitwiseOr(slot, comp, slot);
                 taken[k] = true;
             }
-            // 마크 곁(CoverMarkNear px)의 다른 차이 덩어리도 마크의 일부 (글 없는 테·모서리 선·그림 아이콘)
+            // 마크 곁의 다른 차이 덩어리도 마크의 일부 (테·선·아이콘)
             if (!taken.Any(x => x)) continue;
             using var near = new Mat();
             using (var k2 = Ellipse(2 * CoverMarkNear + 1)) Cv2.Dilate(slot, near, k2);
@@ -218,9 +218,8 @@ internal static partial class EditionOverlay
         return marks;
     }
 
-    /// <summary>두 판의 쪽을 차례를 지키며 짝지음 (같은 책이면 쪽의 차례가 같음)</summary>
-    /// <remarks>닮음의 합이 가장 큰 짝짓기를 고름. 한쪽에만 있는 쪽(번역자 안내 쪽·표지)은 건너뜀.
-    /// 그림이 같은 쪽이 둘이어도(글만 다름) 차례로 가려짐 — 쪽마다 따로 가장 닮은 쪽을 고르면 엉뚱한 쪽의 글을 옮김</remarks>
+    /// <summary>두 판의 쪽을 차례를 지키며 짝지음</summary>
+    /// <remarks>닮음 합이 가장 큰 짝짓기. 한쪽에만 있는 쪽은 건너뜀. 쪽마다 따로 고르면 그림만 같은 엉뚱한 쪽에 맞음</remarks>
     /// <param name="pages">받는 쪽 쪽들의 축소 그림 (쪽의 차례, 못 읽은 쪽은 null)</param>
     /// <param name="donors">주는 쪽 쪽들의 축소 그림 (쪽의 차례, 못 읽은 쪽은 null)</param>
     /// <returns>받는 쪽 쪽마다 주는 쪽의 차례. 짝이 없으면 -1</returns>
@@ -231,7 +230,7 @@ internal static partial class EditionOverlay
         for (int i = 0; i < n; i++)
             for (int j = 0; j < m; j++)
                 like[i, j] = pages[i] is { } p && donors[j] is { } d ? Likeness(p, d) : -1;
-        // best[i, j] = 받는 쪽 앞 i쪽과 주는 쪽 앞 j쪽으로 얻는 가장 큰 닮음의 합, step = 그때 고른 걸음 (2 = 짝지음, 1 = 받는 쪽을 건너뜀, 0 = 주는 쪽을 건너뜀)
+        // best = 앞 i·j쪽으로 얻는 닮음 합 최대, step = 고른 걸음 (2 짝지음·1 받는 쪽 건너뜀·0 주는 쪽 건너뜀)
         var best = new double[n + 1, m + 1];
         var step = new byte[n + 1, m + 1];
         for (int i = 1; i <= n; i++)
@@ -299,7 +298,7 @@ internal static partial class EditionOverlay
         bool sameSize = a.Size() == b.Size();
         using var m = Transform(a, b);
         if (m == null)
-            // 특징점으로 못 맞춤 (무늬가 거의 없는 쪽): 크기가 같고 거의 같은 그림이면 그대로
+            // 특징점으로 못 맞추면 크기가 같고 거의 같은 그림일 때만 그대로
             return sameSize && Apart(a, b, null) <= AlignedMax ? donorPage.Clone() : null;
         var warped = new Mat();
         Cv2.WarpAffine(donorPage, warped, m, a.Size(), InterpolationFlags.Cubic, BorderTypes.Constant, Scalar.All(255));
@@ -309,7 +308,7 @@ internal static partial class EditionOverlay
         using (var k = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(5, 5))) Cv2.Erode(cover, cover, k);
         using var wg = ToGray(warped);
         double moved = Apart(a, wg, cover);
-        // 크기가 같으면 옮기지 않은 것과 견줌: 원래 겹치는 판을 특징점의 오차(1px쯤)로 어긋나게 하지 않음
+        // 크기가 같으면 안 옮긴 것과 견줌 (특징점 오차로 어긋나지 않게)
         if (sameSize && Apart(a, b, null) <= moved)
         {
             warped.Dispose(); cover.Dispose();
@@ -324,7 +323,9 @@ internal static partial class EditionOverlay
         return warped;
     }
 
-    /// <summary>주는 쪽 → 받는 쪽의 닮음 변환(배율·이동·기울기)을 특징점으로 구함 (맞는 변환인지는 <see cref="Align"/>이 겹쳐 본 뒤 가림)</summary>
+    /// <summary>주는 쪽 → 받는 쪽의 닮음 변환을 특징점으로 구함</summary>
+    /// <param name="a">받는 쪽 (회색)</param>
+    /// <param name="b">주는 쪽 (회색)</param>
     /// <returns>2×3 변환. 못 구하면 null</returns>
     private static Mat? Transform(Mat a, Mat b)
     {
@@ -353,13 +354,14 @@ internal static partial class EditionOverlay
         using var inliers = new Mat();
         var m = Cv2.EstimateAffinePartial2D(InputArray.Create(from), InputArray.Create(to), inliers, RobustEstimationAlgorithms.RANSAC, 2.0, 5000, 0.999, 10);
         if (m == null || m.Empty()) { m?.Dispose(); return null; }
-        // 맞아떨어진 점이 적으면 다른 그림 (흰 바탕이 많은 쪽은 어긋나게 겹쳐도 '거의 같음'으로 보여 이것으로 가림)
+        // 맞은 점이 적으면 다른 그림 (흰 바탕이 많으면 어긋나도 비슷해 보임)
         if (Cv2.CountNonZero(inliers) < MinInliers) { m.Dispose(); return null; }
         return m;
     }
 
-    /// <summary>두 그림이 크게(40 넘게) 다른 픽셀의 몫 (절반 크기로 줄여 봄)</summary>
+    /// <summary>두 그림이 크게(40 넘게) 다른 픽셀의 몫 (절반 크기로 봄)</summary>
     /// <param name="cover">볼 자리 (null이면 전부)</param>
+    /// <returns>다른 픽셀의 몫 (0~1)</returns>
     private static double Apart(Mat a, Mat b, Mat? cover)
     {
         using var sa = new Mat();
@@ -391,23 +393,23 @@ internal static partial class EditionOverlay
         /// <summary>검은 바탕의 흰 글이면 true</summary>
         public readonly bool Light = light;
         public readonly Mat Paper = new(), PaperLabels = new(), PaperStats = new();
-        /// <summary>덩어리마다: 받는 쪽에만 글자 색인 픽셀 수, 주는 쪽에만 글자 색인 픽셀 수</summary>
+        /// <summary>덩어리마다 받는 쪽에만·주는 쪽에만 글자 색인 픽셀 수</summary>
         public readonly int[] BaseInk = new int[n], DonorInk = new int[n];
-        /// <summary>덩어리마다: 받는 쪽 먹이 글 마스크 안인지, 든 종이 면의 번호(0 = 없음)</summary>
+        /// <summary>덩어리마다 받는 쪽 먹이 글인지, 든 종이 면 번호(0 = 없음)</summary>
         public readonly bool[] Good = new bool[n];
         public readonly int[] Home = new int[n];
         public void Dispose() { Paper.Dispose(); PaperLabels.Dispose(); PaperStats.Dispose(); }
     }
 
     /// <summary>한 쪽에서 주는 쪽 것으로 바꿀 자리를 정함</summary>
-    /// <remarks>차이 덩어리(이어진 차이 픽셀)를 받거나 버림. 자리 = 받는 쪽의 종이 위 글 블록, 종이 면 = 두 판 가운데 밝은 쪽이 흰 자리의 이어진 면 (풍선 테두리가 울타리).
-    /// 닫힌 풍선이면 그 면의 차이를 전부, 열린 종이면 글에 닿은 덩어리에서 둘레로 자라며 글 꼴만 모으고 반쯤은 안 옮김. 검은 바탕의 흰 글에는 같은 규칙을 뒤집어 씀</remarks>
+    /// <remarks>닫힌 풍선은 안쪽 차이를 전부, 열린 종이는 글에서 자라며 글 꼴만 모으고 반쯤은 안 옮김. 검은 바탕의 흰 글은 뒤집어 봄</remarks>
     /// <param name="basePage">받는 쪽 (무검열판)</param>
-    /// <param name="donorPage">주는 쪽 (번역본), 받는 쪽에 겹쳐 맞춘 같은 크기</param>
-    /// <param name="textMask">받는 쪽의 글 획 마스크 (감지기, CV_8UC1)</param>
-    /// <param name="blocks">받는 쪽의 글 블록 (글 마스크에만 있는 글은 블록을 더해 봄 — <see cref="WithMissedBlocks"/>)</param>
+    /// <param name="donorPage">주는 쪽 (번역본, 겹쳐 맞춘 같은 크기)</param>
+    /// <param name="textMask">받는 쪽의 글 획 마스크 (CV_8UC1)</param>
+    /// <param name="blocks">받는 쪽의 글 블록</param>
     /// <param name="valid">주는 쪽 그림이 있는 자리 (null이면 전부)</param>
-    /// <returns>바꿀 픽셀 마스크와 블록마다의 결과 (더한 블록의 결과는 받은 블록들 뒤에)</returns>
+    /// <param name="censor">번역본 검열 마스크를 구할 함수 (감지기 없으면 null)</param>
+    /// <returns>바꿀 픽셀 마스크와 블록마다의 결과 (더한 블록은 뒤에)</returns>
     internal static OverlayPlan PlanFor(Mat basePage, Mat donorPage, Mat textMask, IReadOnlyList<Rect> blocks, Mat? valid = null, Func<Mat?>? censor = null)
     {
         int given = blocks.Count;
@@ -434,7 +436,7 @@ internal static partial class EditionOverlay
         var why = new PieceMark[blocks.Count];
         var second = new bool[blocks.Count];
         var fill = new Mat(a.Size(), MatType.CV_8UC1, Scalar.All(0));
-        // 그 쪽 번역본의 검열 마스크: 감지기에 물을 조각(규칙이 그만두려는 것·옮기려는 것)이나 닫힌 풍선 안의 굵은 덩어리가 처음 나올 때 한 번만 구함 (감지기 마스크를 OracleGrow px 넓힘). 감지기가 없거나 못 찾으면 null
+        // 번역본 검열 마스크: 처음 필요할 때 한 번만 구해 OracleGrow px 넓힘 (없으면 null)
         Mat? oracle = null;
         bool asked = false;
         Mat? OracleOf()
@@ -442,13 +444,13 @@ internal static partial class EditionOverlay
             if (asked) return oracle;
             asked = true;
             var m = censor?.Invoke();
-            // 감지기가 없거나 크기가 다른 마스크는 안 씀
+            // 감지기가 없거나 크기·형식이 다른 마스크는 안 씀
             if (m == null || m.Empty() || m.Size() != a.Size() || m.Type() != MatType.CV_8UC1) { m?.Dispose(); return null; }
             Cv2.Threshold(m, m, 0, 255, ThresholdTypes.Binary);
             using (var k = Ellipse(2 * OracleGrow + 1)) Cv2.Dilate(m, m, k);
             return oracle = m;
         }
-        // 덩어리가 감지기가 찾은 검열 자리인지 (덩어리의 반 이상이 감지 검출 안): 닫힌 풍선 안의 굵은 덩어리가 처음 나올 때 한 번만 셈
+        // 덩어리의 반 이상이 감지 검출 안이면 검열 자리 (처음 물을 때 한 번만 셈)
         int[]? inCensor = null;
         bool Censored(int k)
         {
@@ -490,7 +492,7 @@ internal static partial class EditionOverlay
             using var k21 = Ellipse(21);
             using var maskNear = new Mat();
             Cv2.Dilate(textMask, maskNear, k7);
-            // 픽셀마다 그 자리를 덮은 블록 상자의 수 (상자가 겹친 자리의 글은 어느 블록 것인지 모름)
+            // 픽셀마다 덮은 블록 상자 수 (겹친 자리의 글은 주인을 모름)
             using var shared = new Mat(a.Size(), MatType.CV_8UC1, Scalar.All(0));
             foreach (var block in blocks.Take(given))
             {
@@ -509,13 +511,13 @@ internal static partial class EditionOverlay
                     if (r.Width < 2 || r.Height < 2) continue;
                     var site = Decide(a, diff, labels, textMask, shared, side, r, area, boxOf, thick, k3, k7, k15, k21, censor == null ? null : new Func<int, bool>(Censored), out bool closed, out bool ink, out var cur);
                     hadInk[i] |= ink;
-                    if (site == null) continue;   // 이 바탕의 글이 아님 → 다른 바탕에서 봄
+                    if (site == null) continue;   // 이 바탕의 글이 아니면 다른 바탕에서 봄
                     outcome[i] = site;
                     closedAt[i] = closed;
                     took[i] = cur;
                 }
             }
-            // 마스크에만 있는 글(더한 블록)은 획으로는 안 옮김 (그림 위 효과음이 대부분 — 흰 살을 풍선으로 볼 수 있음). 두 판이 같은 글이면 바로 그대로
+            // 더한 블록은 획으로 안 옮김 (흰 살을 풍선으로 볼 수 있음). 두 판이 같으면 그대로
             for (int i = given; i < blocks.Count; i++)
             {
                 var r = blocks[i] & page;
@@ -526,15 +528,15 @@ internal static partial class EditionOverlay
                 if (Cv2.CountNonZero(changed) < MinBlob) outcome[i] = OverlayOutcome.SameInBoth;
                 else hadInk[i] = HasInk(a, textMask, r);
             }
-            // 남는 자리의 획을 가져간 자리는 같이 둠 (옮기는 덩어리 표도 여기서 채움)
+            // 남는 자리의 획을 가져간 자리는 같이 둠 (옮기는 덩어리 표도 채움)
             LeaveEntangled(a, labels, textMask, blocks.Take(given).ToList(), page, outcome, took, taken);
-            // 획으로 못 옮긴 자리는 그림 조각째 가져옴 (톤·그림 위의 글, 흰 바탕을 깐 글 — 검열 자국은 도려냄. 더한 블록은 자국이 하나라도 있으면 그대로)
+            // 획으로 못 옮긴 자리는 그림 조각째 가져옴 (검열 자국은 도려냄)
             TakePieces(a, b, diff, labels, area, boxOf, textMask, valid, blocks, given, page, outcome, hadInk, checks, cut, why, second, pieces, bars, fill, censor == null ? null : new Func<Mat?>(OracleOf));
         }
         var sites = new OverlaySite[blocks.Count];
         for (int i = 0; i < blocks.Count; i++)
             sites[i] = new OverlaySite(blocks[i], outcome[i] ?? (n <= 1 && HasInk(a, textMask, blocks[i] & page) ? OverlayOutcome.SameInBoth : hadInk[i] ? OverlayOutcome.NotOnPaper : OverlayOutcome.NoInk), closedAt[i], checks[i], cut[i], why[i], second[i]);
-        // 조각은 획 마스크에서 못 받은 덩어리의 둘레를 뺀 뒤에 더함 (조각 안은 통째로 바꿈). 막대로 본 자리는 어느 걸음으로도 안 옮김
+        // 조각은 획 마스크 뒤에 더함 (조각 안은 통째로). 막대 자리는 어느 걸음으로도 안 옮김
         var copy = CopyMaskOf(diff, labels, taken, area);
         Cv2.BitwiseOr(copy, pieces, copy);
         using (var noBars = new Mat())
@@ -542,7 +544,7 @@ internal static partial class EditionOverlay
             Cv2.BitwiseNot(bars, noBars);
             Cv2.BitwiseAnd(copy, noBars, copy);
         }
-        // 메울 자리는 받는 쪽 그대로 둔 픽셀만 (옮기는 자리는 주는 쪽 그림으로 이미 바뀜)
+        // 메울 자리는 받는 쪽 그대로 둔 픽셀만
         using (var notCopied = new Mat())
         {
             Cv2.BitwiseNot(copy, notCopied);
@@ -552,9 +554,8 @@ internal static partial class EditionOverlay
     }
 
 
-    /// <summary>글 마스크에 있는데 어느 블록 상자(둘레 OwnMargin px까지)에도 안 든 글에 블록을 줌</summary>
-    /// <remarks>감지기가 마스크는 냈는데 블록 상자를 안 낸 글(상자 안의 대사·떼어 낸 큰 효과음·표지 제목)도 번역본의 것으로 바꾸게.
-    /// MissedGap 안으로 이어진 마스크를 한 블록(그 마스크를 감싼 상자)으로, 잔 점(MissedMin 미만)은 뺌</remarks>
+    /// <summary>어느 블록 상자에도 안 든 글 마스크에 블록을 줌</summary>
+    /// <remarks>감지기가 상자를 안 낸 글(상자 안 대사·효과음·제목)도 옮기게. 이어진 마스크를 한 블록으로, 잔 점은 뺌</remarks>
     /// <param name="textMask">받는 쪽의 글 획 마스크</param>
     /// <param name="blocks">감지기의 글 블록</param>
     /// <returns>받은 블록 뒤에 더한 블록을 붙인 것</returns>
@@ -618,7 +619,7 @@ internal static partial class EditionOverlay
         return d;
     }
 
-    /// <summary>블록에 글자 색(어두운·밝은 어느 쪽이든) 먹이 있는지 (두 판이 같아 차이 덩어리가 없을 때의 구분)</summary>
+    /// <summary>블록에 글자 먹이 있는지 (두 판이 같을 때의 구분)</summary>
     private static bool HasInk(Mat a, Mat textMask, Rect r)
     {
         if (r.Width < 2 || r.Height < 2) return false;
@@ -697,18 +698,19 @@ internal static partial class EditionOverlay
         {
             // 절반도 안 들면 어느 면의 것도 아님
             if (best[k] * 2 < area[k]) side.Home[k] = 0;
-            // 받는 쪽 먹(주는 쪽에서 지워지는 것)은 글이어야 함. 주는 쪽 먹이 그림 위에 얹힌 것은 종이 면에 못 들어 여기서 안 봄
+            // 받는 쪽 먹(주는 쪽에서 지워지는 것)은 글이어야 함
             side.Good[k] = side.BaseInk[k] * 20 < area[k] || inMask[k] >= Explained * side.BaseInk[k];
         }
         return side;
     }
 
     /// <summary>블록 하나를 이 바탕의 자리로 보고 옮길 덩어리를 정함</summary>
-    /// <param name="censored">덩어리가 감지기가 찾은 검열 자리인지 (닫힌 풍선 안의 굵은 덩어리만 물음 — 감지기가 없으면 null)</param>
+    /// <param name="r">블록 상자</param>
+    /// <param name="censored">덩어리가 감지기의 검열 자리인지 (감지기 없으면 null)</param>
     /// <param name="closed">닫힌 풍선으로 봤는지</param>
     /// <param name="hadInk">이 바탕의 글자 색 먹이 있었는지</param>
-    /// <param name="took">옮기기로 한 차이 덩어리들 (옮기는 자리일 때만, 아니면 null)</param>
-    /// <returns>결과. 이 바탕의 글이 아니면(먹이 없거나 종이 위가 아님) null</returns>
+    /// <param name="took">옮기기로 한 차이 덩어리 (옮길 때만, 아니면 null)</param>
+    /// <returns>결과. 이 바탕의 글이 아니면 null</returns>
     private static OverlayOutcome? Decide(Mat a, Mat diff, Mat labels, Mat textMask, Mat shared, Side side, Rect r, int[] area, Rect[] boxOf, float[] thick,
         Mat k3, Mat k7, Mat k15, Mat k21, Func<int, bool>? censored, out bool closed, out bool hadInk, out HashSet<int>? took)
     {
@@ -735,10 +737,10 @@ internal static partial class EditionOverlay
             Cv2.BitwiseAnd(ring, paperHere, onRing);
             if (ringPx == 0 || Cv2.CountNonZero(onRing) < PaperShare * ringPx) return null;
         }
-        // 받는 쪽 획의 굵기(덩어리마다 가장 굵은 곳의 가운뎃값)와 글자 조각 크기(덩어리 긴 변의 9할 자리)
+        // 받는 쪽 획 굵기와 글자 조각 크기
         var (stroke, piece) = InkSize(ink);
         if (piece <= 0) return OverlayOutcome.NoInk;
-        // 차이 덩어리는 1px 흐린 그림에서 나와 획보다 1px쯤 굵음 → 같은 잣대로 맞춤
+        // 차이 덩어리는 흐린 그림에서 나와 1px쯤 굵어 맞춤
         double limit = Math.Max(BarThickMin, BarThick * (stroke + 1));
         int reach = Math.Max(10, (int)Math.Round(Reach * piece));
         // 이 자리의 종이 면 = 먹(3px 불림)에 닿은 면들, 씨앗 = 먹에 닿은 차이 덩어리
@@ -774,21 +776,21 @@ internal static partial class EditionOverlay
             return thick[k] > limit || (area[k] >= 0.8 * bx.Width * bx.Height && longSide > BarLength * piece && shortSide >= 4);
         }
         bool Ok(int k) => paperIds.Contains(side.Home[k]) && side.Good[k] && !BarLike(k);
-        // 감지기에 물을 굵은 덩어리: 주는 쪽 먹이 반 넘고 가장 굵은 곳의 반 굵기가 BarThickMin보다 굵음 (대사의 획은 안 물음)
+        // 감지기에 물을 굵은 덩어리 (주는 쪽 먹이 반 넘고 굵음, 대사 획은 제외)
         bool HeavyInk(int k) => side.DonorInk[k] * 2 >= area[k] && thick[k] > BarThickMin;
 
-        // 닫힌 풍선: 그 안쪽에 든 차이는 멀어도 같은 풍선의 글 (받는 쪽 먹에 닿았어도 안쪽이 아니면 안 받음 — 글 마스크가 테두리까지 닿으면 테두리 바로 밖의 막대도 먹에 닿음).
-        // 열린 종이의 씨앗: 규칙을 지키는 덩어리와, 종이 면 위의 잔 부스러기 (그림 위에 걸친 것은 작아도 안 받음)
+        // 닫힌 풍선: 안쪽에 든 차이는 멀어도 같은 풍선의 글 (테두리 밖 막대는 안 받음)
+        // 열린 종이: 규칙을 지키는 덩어리와 종이 위 잔 부스러기만 씨앗
         var cur = closed ? InsideBubble(labels, bubbleInside!, interiorBox, area)
             : new HashSet<int>(seeds.Where(k => Ok(k) || (area[k] < MinBlob && paperIds.Contains(side.Home[k]))));
-        // 닫힌 풍선 안이라도 감지기가 검열로 본 굵은 덩어리는 안 받음 (풍선에 걸쳐 그은 검열 막대 — 실제 2권 11·17쪽)
+        // 닫힌 풍선 안이라도 감지기가 검열로 본 굵은 덩어리는 안 받음 (풍선에 걸친 막대)
         if (closed && censored != null) cur.RemoveWhere(k => HeavyInk(k) && censored(k));
         if (cur.Count == 0) return OverlayOutcome.NothingToTake;
         var win = new Rect(r.X - 5 * reach, r.Y - 5 * reach, r.Width + 10 * reach, r.Height + 10 * reach) & new Rect(0, 0, width, height);
         using var labelsWin = new Mat(labels, win);
         var inSet = new bool[n];
         if (!closed)
-            // 자라기: 모은 것의 둘레 reach 안의 받을 수 있는 덩어리를 되풀이해 더함
+            // 자라기: 둘레 reach 안의 받을 수 있는 덩어리를 되풀이해 더함
             for (int round = 0; round < 16; round++)
             {
                 var around = Around(labelsWin, cur, inSet, reach);
@@ -796,7 +798,7 @@ internal static partial class EditionOverlay
                 if (more.Count == 0) break;
                 cur.UnionWith(more);
             }
-        // 반쯤은 안 옮김: 이 자리의 받는 쪽 먹(두 판이 다른 것)이 거의 다 모여야 함 (닫힌 풍선도 — 블록의 글 일부가 풍선 밖 그림 위에 있으면 통째로 둠)
+        // 반쯤은 안 옮김: 받는 쪽 먹이 거의 다 모여야 함 (닫힌 풍선도)
         Array.Clear(inSet);
         foreach (int k in cur) inSet[k] = true;
         int own = 0, got = 0;
@@ -814,7 +816,7 @@ internal static partial class EditionOverlay
                 {
                     if (ik[x] == 0 || df[x] == 0) continue;
                     bool mine = inSet[l[x]];
-                    // 닫힌 풍선: 못 받은 먹이 다른 블록의 상자와 겹친 자리의 것이면 그 블록의 글로 봄 (상자가 겹친 옆 블록의 획을 이 풍선의 못 받은 글로 세지 않음)
+                    // 닫힌 풍선: 다른 상자와 겹친 자리의 못 받은 먹은 옆 블록 것으로 봄
                     if (!mine && closed && sh[x] > 1) continue;
                     own++;
                     if (mine) got++;
@@ -831,13 +833,10 @@ internal static partial class EditionOverlay
         return OverlayOutcome.Moved;
     }
 
-    /// <summary>옮기는 자리가 남는 자리의 획을 가져가 그 자리를 반쯤 바꾸면, 가져간 자리도 그대로 둠</summary>
-    /// <remarks>열린 종이의 자라기는 옆 블록의 종이 위 획도 모음. 옆 블록이 통째로 남는 자리(일부가 그림 위 등)면 그 블록이 반쯤만 바뀜.
-    /// 남는 자리마다 제 획(글 마스크 아래의 받는 쪽 글자 색 픽셀 가운데 두 판이 다른 것. 옮기는 자리의 상자 안은 그 자리의 글로 보고 뺌)이 얼마나 받아졌는지 세어,
-    /// 획 하나(MinBlob)를 넘고 제 획의 1할(PartLow)을 넘게 받아졌는데 다(OwnCover)는 아니면 가져간 자리를 물림. 마스크 아래에 걸친 주는 쪽 획(옆 풍선의 새 글)은 제 획이 아니라 안 셈.
-    /// 물리는 자리와 덩어리를 나눠 가진 자리(같은 풍선의 다른 블록)도 같이 물림.
-    /// 한 자리를 물리면 다른 자리가 걸릴 수 있어 되풀이함</remarks>
+    /// <summary>남는 자리의 획을 가져가 반쯤 바꾸는 자리는 같이 그대로 둠</summary>
+    /// <remarks>남는 자리의 제 획이 PartLow 넘게 OwnCover 미만으로 받아졌으면 가져간 자리와 덩어리를 나눈 자리를 물림. 물리면 다른 자리가 걸릴 수 있어 되풀이함</remarks>
     /// <param name="a">받는 쪽 (회색)</param>
+    /// <param name="blocks">받는 쪽의 글 블록</param>
     /// <param name="outcome">블록마다의 결과 (물린 자리는 DifferencesLeft로 고침)</param>
     /// <param name="took">블록마다 옮기기로 한 덩어리</param>
     /// <param name="taken">덩어리마다 옮기는지 (끝난 뒤의 값을 채움)</param>
@@ -851,7 +850,7 @@ internal static partial class EditionOverlay
             {
                 if (outcome[i] != OverlayOutcome.Moved) continue;
                 foreach (int k in took[i]!) taken[k] = true;
-                // 옮기는 자리의 상자(글 마스크가 상자 밖으로 조금 나가는 만큼 넓힘) 안은 그 자리의 글
+                // 옮기는 자리의 상자(OwnMargin 넓힘) 안은 그 자리의 글
                 var own = blocks[i] & page;
                 Cv2.Rectangle(movedBoxes, new Rect(own.X - OwnMargin, own.Y - OwnMargin, own.Width + 2 * OwnMargin, own.Height + 2 * OwnMargin) & page, Scalar.All(255), -1);
             }
@@ -879,19 +878,18 @@ internal static partial class EditionOverlay
                         for (int x = 0; x < r.Width; x++)
                         {
                             if (mk[x] == 0 || mv[x] != 0 || l[x] == 0) continue;
-                            // 받는 쪽의 글자 색 픽셀만 (마스크 아래에 걸친 주는 쪽 획은 이 블록의 획이 아님)
+                            // 받는 쪽의 글자 색 픽셀만 (마스크에 걸친 주는 쪽 획은 뺌)
                             if (pa[x] > 127 == darkText) continue;
                             own++;
                             if (taken[l[x]]) { got++; hit.Add(l[x]); }
                         }
                     }
                 }
-                // 반쯤 받아진 남는 자리 (획 하나를 넘고 제 획의 1할을 넘게 받아졌는데 다는 아님): 그 획을 가져간 덩어리를 적어 둠.
-                // 그보다 적게 걸친 것(옆 풍선이 획 한 조각을 가져감)으로는 옆 풍선을 물리지 않음
+                // 반쯤 받아진 남는 자리면 그 획을 가져간 덩어리를 적어 둠 (적게 걸친 것은 안 물림)
                 if (got >= MinBlob && got >= PartLow * own && got < OwnCover * own) blame.UnionWith(hit);
             }
             if (blame.Count == 0) return;
-            // 물리는 자리와 덩어리를 나눠 가진 자리도 같이 물림 (한 풍선에 블록이 둘이면 한쪽만 남겨도 그 풍선의 글은 지워지고 새 글은 반만 옴)
+            // 덩어리를 나눠 가진 자리도 같이 물림 (한 블록만 남으면 새 글이 반만 옴)
             for (bool more = true; more;)
             {
                 more = false;
@@ -906,7 +904,7 @@ internal static partial class EditionOverlay
         }
     }
 
-    /// <summary>블록의 글이 밝은 바탕의 어두운 글인지: 글 마스크 아래가 그 둘레보다 어두우면 어두운 글 (둘레가 없으면 어두운 글로 봄)</summary>
+    /// <summary>블록의 글이 어두운 글인지 (마스크 아래가 둘레보다 어두우면, 둘레 없으면 true)</summary>
     private static bool DarkText(Mat baseHere, Mat maskHere)
     {
         using var around = new Mat();
@@ -918,7 +916,7 @@ internal static partial class EditionOverlay
         return Cv2.Mean(baseHere, maskHere).Val0 <= Cv2.Mean(baseHere, around).Val0;
     }
 
-    /// <summary>먹 조각들의 획 굵기(가장 굵은 곳의 가운뎃값, 반 굵기 px)와 조각 크기(긴 변의 9할 자리)</summary>
+    /// <summary>먹 조각들의 획 굵기(반 굵기 가운뎃값)와 조각 크기(긴 변 9할 자리)</summary>
     /// <returns>잴 조각이 없으면 (0, 0)</returns>
     private static (double Stroke, double Piece) InkSize(Mat ink)
     {
@@ -960,9 +958,10 @@ internal static partial class EditionOverlay
         return values[lo] + (values[hi] - values[lo]) * (at - lo);
     }
 
-    /// <summary>자리의 종이 면이 닫힌 풍선인지: 넓이가 블록에 견줘 작고, 안에 글 아닌 받는 쪽 먹(그림 선)이 거의 없음</summary>
-    /// <param name="interior">닫힌 풍선이면 그 안쪽 (면의 구멍 — 글 획·획이 엇갈린 자리 — 을 메운 것, box 크기. 받는 쪽이 치움), 아니면 null</param>
+    /// <summary>자리의 종이 면이 닫힌 풍선인지 (넓이가 작고 안에 그림 선이 거의 없음)</summary>
+    /// <param name="interior">닫힌 풍선이면 구멍을 메운 안쪽 (box 크기, 호출자가 해제), 아니면 null</param>
     /// <param name="box">interior가 놓인 자리</param>
+    /// <returns>닫힌 풍선이면 true</returns>
     private static bool IsBubble(Mat a, Mat textMask, Side side, HashSet<int> paperIds, Rect r, Mat k15, out Mat? interior, out Rect box)
     {
         interior = null; box = default;
@@ -976,7 +975,7 @@ internal static partial class EditionOverlay
             x1 = Math.Max(x1, left + side.PaperStats.At<int>(id, 2)); y1 = Math.Max(y1, top + side.PaperStats.At<int>(id, 3));
         }
         if (paperArea > ClosedBoxes * r.Width * r.Height || paperArea > ClosedPage * a.Width * a.Height) return false;
-        // 면의 구멍을 메운 안쪽에서, 글 마스크(7px 불림) 밖의 받는 쪽 글자 색 픽셀을 셈 (몸의 흰 면이면 그림 선이 많음)
+        // 안쪽에서 글 마스크 밖의 받는 쪽 글자 색 픽셀을 셈 (몸의 흰 면이면 그림 선이 많음)
         var bb = new Rect(x0, y0, x1 - x0, y1 - y0);
         using var region = new Mat(bb.Size, MatType.CV_8UC1, Scalar.All(0));
         using var paperLabelsBox = new Mat(side.PaperLabels, bb);
@@ -1013,8 +1012,7 @@ internal static partial class EditionOverlay
     }
 
     /// <summary>닫힌 풍선의 안쪽에 절반 넘게 든 차이 덩어리들</summary>
-    /// <remarks>종이 면(픽셀마다 흰지)이 아니라 풍선의 안쪽인지로 가림: 두 판의 획이 엇갈린 자리의 회색 부스러기는 흰 픽셀이 아니어도 이 풍선의 것이고,
-    /// 테두리 바로 밖 그림 위의 막대는 받는 쪽 먹(테두리)에 닿아도 이 풍선의 것이 아님</remarks>
+    /// <remarks>종이 면이 아니라 풍선 안쪽으로 가림 (엇갈린 획의 회색 부스러기는 받고 테두리 밖 막대는 안 받음)</remarks>
     private static HashSet<int> InsideBubble(Mat labels, Mat interior, Rect box, int[] area)
     {
         var count = new Dictionary<int, int>();
@@ -1071,7 +1069,7 @@ internal static partial class EditionOverlay
     }
 
     /// <summary>바꿀 픽셀 마스크: 받은 덩어리를 3px 불려 좁은 틈을 메우고, 못 받은 차이 덩어리의 둘레 1px은 뺌</summary>
-    /// <remarks>못 받은 잔 부스러기(MinBlob 미만 — 두 판의 획이 엇갈린 자리의 몇 픽셀)는 빼지 않음: 받은 획에 붙어 있으면 불린 자리에 같이 듦</remarks>
+    /// <remarks>못 받은 잔 부스러기(MinBlob 미만)는 빼지 않음 (받은 획에 붙으면 같이 듦)</remarks>
     private static Mat CopyMaskOf(Mat diff, Mat labels, bool[] taken, int[] area)
     {
         var keep = new Mat(diff.Size(), MatType.CV_8UC1, Scalar.All(0));
@@ -1098,7 +1096,7 @@ internal static partial class EditionOverlay
         using var k5 = Ellipse(5);
         using var k3 = Ellipse(3);
         Cv2.Dilate(keep, keep, k7);
-        // 불린 자리 사이의 좁은 틈(두 판의 획이 엇갈린 자리)을 메움: 틈의 픽셀만 받는 쪽 것으로 남지 않게. 못 받은 덩어리는 그 뒤에 뺌
+        // 불린 자리 사이 좁은 틈을 메움 (틈 픽셀만 받는 쪽 것으로 안 남게)
         Cv2.MorphologyEx(keep, keep, MorphTypes.Close, k5);
         Cv2.Dilate(left, left, k3);
         Cv2.BitwiseNot(left, left);
@@ -1131,7 +1129,7 @@ internal static partial class EditionOverlay
             var donor = converted ?? donorPage;
             using var alpha = new Mat();
             Cv2.GaussianBlur(copyMask, alpha, new Size(0, 0), 1.0);
-            // 흐림은 마스크 안쪽으로만: 마스크 밖은 한 픽셀도 안 바꿈 (못 받은 막대의 첫 줄에 주는 쪽 그림이 옅게 섞이지 않게)
+            // 흐림은 마스크 안쪽으로만 (마스크 밖은 안 바꿈)
             Cv2.Min(alpha, copyMask, alpha);
             int ch = basePage.Channels();
             unsafe
@@ -1162,12 +1160,12 @@ internal static partial class EditionOverlay
     /// <summary>메울 때 둘레를 보는 반지름(px)</summary>
     private const int MendRadius = 5;
 
-    /// <summary>얹은 그림에서 메울 자리(<see cref="OverlayPlan.Fill"/>)를 둘레 그림으로 메움 (Telea — 남는 받는 쪽 획이 좁아 모델 없이)</summary>
+    /// <summary>메울 자리를 둘레 그림으로 메움 (Telea, 좁은 자리라 모델 없이)</summary>
     /// <param name="page">얹은 그림 (제자리에서 고침)</param>
     /// <param name="fill">메울 픽셀 (CV_8UC1)</param>
     internal static void Mend(Mat page, Mat fill)
     {
-        // 메울 자리가 없거나 메울 수 없는 그림(1·3채널 8비트가 아님)이면 그대로
+        // 메울 자리가 없거나 1·3채널 8비트가 아니면 그대로
         if (fill.Empty() || Cv2.CountNonZero(fill) == 0 || page.Depth() != MatType.CV_8U || page.Channels() is not (1 or 3)) return;
         using var hole = new Mat();
         using (var k5 = Ellipse(5)) Cv2.Dilate(fill, hole, k5);

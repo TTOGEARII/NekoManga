@@ -26,36 +26,35 @@ using MessageBox = System.Windows.MessageBox;
 
 namespace NekoManga.App;
 
-// 손질 탭 — 식자 전 원고 위의 손질 레이어(RetouchLayer)에 붓·복제 도장·채우기·원본 되살리기로 칠함
-// 화면은 WriteableBitmap에 바뀐 자리만 다시 쓰고 (쪽 전체를 다시 만들면 붓을 못 따라옴), 식자한 글은 따로 겹(ImgLetter)으로 얹음
-// 손질은 사이드카(RetouchSidecar)로 저장돼 식자할 때마다 얹힘 (다시 렌더링해도 남음). base 파일은 안 고침
+// 손질 탭: base 위 손질 레이어에 칠함, 식자한 글은 ImgLetter 겹으로 얹음
+// 화면은 바뀐 자리만 다시 씀 (통째로 다시 만들면 붓을 못 따라옴)
 public partial class ResultWindow
 {
     /// <summary>손질 탭의 도구</summary>
     private enum RTool { Brush, Clone, Fill, Lasso, Restore, Pick }
 
     private bool RetouchMode => TabMode.SelectedItem == TabRetouch;
-    private RetouchLayer? _retouch;               // 이 쪽의 손질 (레이어 파일이 없던 쪽은 손질 탭에 처음 들어올 때 만듦)
-    private bool _retouchDirty;                   // 이번에 한 손질이 아직 결과 그림에 안 들어감 (넘기거나 닫을 때 물음)
+    private RetouchLayer? _retouch;               // 이 쪽의 손질
+    private bool _retouchDirty;                   // 손질이 결과 그림에 아직 안 들어감
     private bool _retouchFileStale;               // 손질을 아직 레이어 파일로 안 씀
-    private bool _retouchUnreadable;              // 이 쪽의 레이어 파일이 쥐여 있어 못 읽음 (빈 레이어로 덮어쓰지 않게 손질 탭을 막음)
-    private WriteableBitmap? _retouchBmp;         // 손질 탭의 그림 (바뀐 자리만 다시 씀)
+    private bool _retouchUnreadable;              // 레이어 파일이 쥐여 못 읽음 (덮지 않게 탭을 막음)
+    private WriteableBitmap? _retouchBmp;         // 손질 탭의 그림
     private Mat? _retouchSel;                     // 채우기로 고른 자리 (8U, base 크기)
-    private CvRect _selBox;                       // 고른 자리를 감싸는 상자 (빈 Rect = 고른 것 없음)
+    private CvRect _selBox;                       // 고른 자리의 상자 (빈 Rect = 없음)
     private readonly List<CvPoint> _lasso = [];   // 올가미로 끄는 중인 점들
     private bool _retouchStroke;                  // 누른 채 끄는 중
-    private RTool _strokeTool;                    // 그 획의 도구 (끄는 중에 단축키로 도구가 바뀌어도 그대로)
+    private RTool _strokeTool;                    // 그 획의 도구 (도중에 바뀌어도 그대로)
     private CvPoint _retouchLast;
     private CvPoint? _cloneSource;                // 복제 원본 자리 (Alt+클릭)
     private CvPoint _cloneDelta;                  // 원본 자리 − 칠하는 자리
-    private bool _cloneAnchored;                  // 간격이 정해짐 (다음 획도 같은 간격, 포토샵의 '정렬')
-    private Mat? _retouchOriginal;                // 원본 되살리기의 원고 (base 크기, 처음 쓸 때 읽음)
-    private bool _retouchOriginalTried;           // 원고를 읽어 봤음 (못 읽었으면 다시 안 읽음)
-    private Mat? _retouchKeep;                    // 되살리기가 안 칠할 자리 (저장된 검열 마스크)
+    private bool _cloneAnchored;                  // 간격이 정해짐 (다음 획도 같은 간격)
+    private Mat? _retouchOriginal;                // 되살리기의 원고 (base 크기)
+    private bool _retouchOriginalTried;           // 원고를 읽어 봤음
+    private Mat? _retouchKeep;                    // 되살리기가 안 칠할 자리
     private bool _retouchTextStale = true;        // 글 겹을 다시 만들어야 함
-    private int _retouchTextVer;                  // 손질·블록이 바뀐 횟수 (만드는 사이 또 바뀌었는지 가림)
-    private bool _retouchTextBusy;                // 글 겹을 뒤에서 만드는 중
-    private bool _retouchTextAgain;               // 만드는 사이 또 부름 (끝나면 한 번 더)
+    private int _retouchTextVer;                  // 손질·블록이 바뀐 횟수
+    private bool _retouchTextBusy;                // 글 겹을 만드는 중
+    private bool _retouchTextAgain;               // 만드는 사이 또 부름
     private System.Windows.Threading.DispatcherTimer? _retouchTextTimer;
 
     /// <summary>식자의 바탕 (손질이 있으면 손질을 얹은 그림)</summary>
@@ -68,7 +67,7 @@ public partial class ResultWindow
     /// <summary>칸의 값으로 붓을 만듦</summary>
     private RetouchBrush BrushNow() => new((int)SldRSize.Value, SldRHard.Value / 100.0, SldROpacity.Value / 100.0);
 
-    /// <summary>색 칸의 색 (BGR). 색이 아닌 글이면 흰색</summary>
+    /// <summary>색 칸의 색 (BGR), 못 읽으면 흰색</summary>
     private Scalar ColorNow() => ColorSwatch.TryParse(TxtRColor.Text, out var c) ? new Scalar(c.B, c.G, c.R) : Scalar.All(255);
 
     /// <summary>손질 탭 컨트롤의 초기값·이벤트를 맞춤 (생성자에서 한 번)</summary>
@@ -78,15 +77,15 @@ public partial class ResultWindow
         SldRHard.ValueChanged += (_, _) => TxtRHard.Text = $"{(int)SldRHard.Value}%";
         SldROpacity.ValueChanged += (_, _) => TxtROpacity.Text = $"{(int)SldROpacity.Value}%";
         ColorSwatch.Paint(SwRColor, TxtRColor);
-        // 긋던 중에 마우스를 뺏김 (다른 창으로 넘어감): 뗀 것으로 치고 획을 마무리함 (안 하면 그 획이 표시 없이 남아 넘길 때 사라짐)
+        // 긋던 중 마우스를 뺏기면 뗀 것으로 침 (안 하면 획이 사라짐)
         ImageHost.LostMouseCapture += (_, _) => { if (_retouchStroke) RetouchUp(); };
     }
 
-    /// <summary>이 쪽의 손질 상태를 버림 (쪽을 넘기거나 창을 닫을 때, base를 해제하기 전에)</summary>
+    /// <summary>이 쪽의 손질 상태를 버림 (base 해제 전에 불러야 함)</summary>
     private void ResetRetouch()
     {
         _retouchTextTimer?.Stop();
-        // 긋던 중이면 마우스를 놓음 (표시를 먼저 꺼서 놓는 사이 획을 마무리하지 않게)
+        // 표시를 먼저 꺼서 놓는 사이 획을 마무리하지 않게 함
         bool stroking = _retouchStroke;
         _retouchStroke = false;
         if (stroking && ImageHost.IsMouseCaptured) ImageHost.ReleaseMouseCapture();
@@ -115,7 +114,7 @@ public partial class ResultWindow
 
     // ── 표시 ────────────────────────────────────────────────
 
-    /// <summary>손질 탭의 그림을 그림 (그림 자리의 크기 맞춤·글 겹·오버레이)</summary>
+    /// <summary>손질 탭의 그림·글 겹·오버레이를 그림</summary>
     private void RedrawRetouch()
     {
         if (!EnsureRetouch()) return;
@@ -137,7 +136,7 @@ public partial class ResultWindow
         UpdateRetouchInfo();
     }
 
-    /// <summary>그림의 바뀐 자리를 화면 비트맵에 다시 씀 (고른 자리는 빨갛게 섞어서)</summary>
+    /// <summary>바뀐 자리를 화면 비트맵에 씀 (고른 자리는 빨갛게)</summary>
     private void Push(CvRect at)
     {
         if (_retouch == null || _retouchBmp == null) return;
@@ -159,8 +158,8 @@ public partial class ResultWindow
         _retouchBmp.WritePixels(new Int32Rect(0, 0, at.Width, at.Height), part.Data, (int)(part.Step() * part.Rows), (int)part.Step(), at.X, at.Y);
     }
 
-    /// <summary>글 겹을 다시 만듦 (식자한 그림과 바탕이 다른 픽셀만 담은 그림). 글 보기를 껐으면 숨김</summary>
-    /// <remarks>식자는 뒤에서 그림 (화면 스레드에서 그리면 그동안 다음 붓질이 굼뜸). 한 번에 하나만 돌고, 도는 사이 또 부르면 끝난 뒤 한 번 더 돎</remarks>
+    /// <summary>글 겹을 다시 만듦, 글 보기를 껐으면 숨김</summary>
+    /// <remarks>뒤에서 그림 (화면 스레드면 붓질이 굼뜸). 한 번에 하나만 돎</remarks>
     private async void RefreshRetouchText()
     {
         _retouchTextTimer?.Stop();
@@ -175,7 +174,7 @@ public partial class ResultWindow
         int ver = _retouchTextVer;
         try
         {
-            // 지금의 그림·블록·글꼴을 떠서 넘김 (그리는 사이에도 붓질이 그림을 바꿈)
+            // 그리는 사이 붓질이 바꾸므로 지금 값을 떠서 넘김
             var under = layer.View.Clone();
             var blocks = _letterBlocks.ToList();
             var bs = LetterScaleNow(_sidecar, _baseImg);
@@ -281,24 +280,24 @@ public partial class ResultWindow
         e.Handled = true;
     }
 
-    /// <summary>끌던 것을 그만둠 (탭을 떠날 때): 긋던 획은 레이어에 얹고, 고르던 올가미는 버림</summary>
+    /// <summary>탭을 떠날 때 긋던 획은 얹고 올가미는 버림</summary>
     private void EndRetouchDrag()
     {
         _lasso.Clear();
         if (!_retouchStroke) return;
         _retouchStroke = false;
-        if (ImageHost.IsMouseCaptured) ImageHost.ReleaseMouseCapture();   // 누른 채 탭·쪽을 바꿈: 붙든 마우스를 놓음
+        if (ImageHost.IsMouseCaptured) ImageHost.ReleaseMouseCapture();   // 누른 채 탭·쪽을 바꾼 경우
         if (_retouch?.InStroke != true) return;
         var changed = _retouch.EndStroke();
         if (changed.Width > 0) { Push(changed); RetouchChanged(); }
     }
 
     /// <summary>그림을 누름 (그림 좌표)</summary>
-    /// <param name="alt">Alt를 누른 채인지 (복제 원본 찍기 · 브러시면 색 따기)</param>
+    /// <param name="alt">Alt를 누른 채인지 (원본 찍기·색 따기)</param>
     private void RetouchDown(CvPoint p, bool alt)
     {
         if (_busy || _loading || !EnsureRetouch()) return;
-        if (_retouchStroke) RetouchUp();   // 앞 획이 안 끝났으면 (마우스를 놓친 경우) 먼저 마무리
+        if (_retouchStroke) RetouchUp();   // 마우스를 놓쳐 안 끝난 앞 획을 마무리
         var tool = Tool;
         if (tool == RTool.Pick || (tool == RTool.Brush && alt)) { PickColor(p); return; }
         if (tool == RTool.Clone && alt)
@@ -313,7 +312,7 @@ public partial class ResultWindow
             case RTool.Brush: _retouch!.BeginBrush(BrushNow(), ColorNow()); break;
             case RTool.Clone:
                 if (_cloneSource is not { } source) { TxtStatus.Text = Loc.T("먼저 Alt+클릭으로 원본 자리를 찍어 줘냥"); return; }
-                // 첫 획에서 간격을 정하고 다음 획도 그 간격으로 (정렬)
+                // 첫 획에서 간격을 정하고 다음 획도 그 간격으로
                 if (!_cloneAnchored) { _cloneDelta = new CvPoint(source.X - p.X, source.Y - p.Y); _cloneAnchored = true; }
                 _retouch!.BeginClone(BrushNow(), _cloneDelta);
                 break;
@@ -349,7 +348,7 @@ public partial class ResultWindow
             default: if (_retouch.InStroke) Push(_retouch.StrokeTo(p)); break;
         }
         _retouchLast = p;
-        if (_strokeTool is RTool.Lasso or RTool.Clone) DrawShapes();   // 끄는 길·원본 자리 표시가 따라감
+        if (_strokeTool is RTool.Lasso or RTool.Clone) DrawShapes();
     }
 
     /// <summary>뗌: 획을 레이어에 얹거나 고른 자리를 마무리함</summary>
@@ -374,7 +373,7 @@ public partial class ResultWindow
         }
     }
 
-    /// <summary>손질이 바뀜: 저장 안 함 표시·식자 화면 무효·글 겹 다시·버튼 상태</summary>
+    /// <summary>손질이 바뀐 뒤 표시·글 겹·버튼을 맞춤</summary>
     private void RetouchChanged()
     {
         _retouchDirty = true;
@@ -443,7 +442,7 @@ public partial class ResultWindow
         if (IsLoaded) DrawShapes();
     }
 
-    /// <summary>원본 되살리기에 쓸 원고를 base 크기로 준비함 (처음 한 번 읽음). 저장된 검열 마스크 자리는 안 칠할 자리로 둠</summary>
+    /// <summary>되살리기에 쓸 원고를 base 크기로 준비함 (한 번만 읽음)</summary>
     /// <returns>쓸 수 있으면 true, 못 쓰면 상태 줄에 까닭을 남기고 false</returns>
     private bool EnsureOriginal()
     {
@@ -456,7 +455,7 @@ public partial class ResultWindow
             var r = _refs[_index];
             string source = !string.IsNullOrEmpty(r.Source) ? r.Source : _sidecar?.Source ?? "";
             if (File.Exists(source)) original = ImgIo.Read(source, ImreadModes.Color);
-            // 원고가 없으면 검열 제거 전 원고(원고 그대로)에서
+            // 원고가 없으면 pre에서 읽음
             if ((original == null || original.Empty()) && MaskSidecar.HasPre(r.OutPath))
             {
                 original?.Dispose();
@@ -473,9 +472,9 @@ public partial class ResultWindow
                 original.Dispose();
                 original = resized;
             }
-            // 채색한 장: 원고는 흑백이라 되칠하면 색이 안 맞음
+            // 채색한 장은 흑백 원고와 색이 안 맞음
             if (RetouchLayer.HasColor(_baseImg) && !RetouchLayer.HasColor(original)) throw new InvalidDataException(Loc.T("채색한 장은 원고와 색이 달라 못 쓴다냥"));
-            // 저장된 검열 마스크 자리는 되칠하지 않음 (원고의 그 자리는 검열을 지우기 전 그림)
+            // 검열 마스크 자리는 안 칠함 (원고의 그 자리는 검열 그대로임)
             if (_maskSc != null && _maskMat != null && Cv2.CountNonZero(_maskMat) > 0)
             {
                 var keep = new Mat();
@@ -497,7 +496,7 @@ public partial class ResultWindow
 
     // ── 채우기 ──────────────────────────────────────────────
 
-    /// <summary>고른 자리를 둘레에 맞춰 메워 레이어에 얹음 (백그라운드에서 메우는 동안 창을 막음)</summary>
+    /// <summary>고른 자리를 메워 레이어에 얹음 (도는 동안 창을 막음)</summary>
     private async Task RetouchFillAsync()
     {
         if (_retouch == null || _busy || _loading) return;
@@ -511,17 +510,17 @@ public partial class ResultWindow
         var cursor = ImageHost.Cursor;
         _busy = true;
         ImageHost.Cursor = Cursors.Wait;
-        CmbPages.IsEnabled = BtnPrev.IsEnabled = BtnNext.IsEnabled = false;   // 메우는 동안 쪽을 못 넘김 (넘김은 _busy가 막는데 콤보만 새 쪽을 가리키게 됨)
+        CmbPages.IsEnabled = BtnPrev.IsEnabled = BtnNext.IsEnabled = false;   // 안 끄면 콤보만 새 쪽을 가리킴
         TxtStatus.Text = Loc.T("채우는 중이다냥...");
         try
         {
-            _runner ??= new PipelineRunner(App.Settings);   // 러너(내장 AI 세션)는 창 수명 동안 다시 씀
+            _runner ??= new PipelineRunner(App.Settings);   // 러너는 창 수명 동안 다시 씀
             var runner = _runner;
             var outcome = await runner.RetouchFillAsync(work, hole, method, CancellationToken.None);
-            if (_closed || !ReferenceEquals(layer, _retouch)) return;   // 창이 닫힘 (쪽 넘김은 _busy가 막음)
+            if (_closed || !ReferenceEquals(layer, _retouch)) return;   // 창이 닫힘
             using var patch = new Mat(work, box).Clone();
             using var alpha = new Mat(hole, box).Clone();
-            // 고른 자리 가운데 실제로 바뀐 픽셀 (세 채널 가운데 하나라도 다름)
+            // 고른 자리 가운데 실제로 바뀐 픽셀
             using var changed = new Mat();
             using (var before = new Mat(layer.View, box))
             using (var diff = new Mat())
@@ -534,14 +533,14 @@ public partial class ResultWindow
             }
             if (Cv2.CountNonZero(changed) == 0)
             {
-                // 하나도 안 바뀜 (무늬 잇기는 칸 테두리 같은 긴 선을 일부러 남김): 걸음도 저장할 것도 안 남기고 알림
+                // 안 바뀌었으면 걸음을 안 남기고 알림 (무늬 잇기는 긴 선을 남김)
                 ClearSelection();
                 TxtStatus.Text = outcome.LeftPx == 0 ? Loc.T("바뀐 곳이 없다냥 — 칸 테두리 같은 긴 선은 그대로 둔다냥 (지우려면 방식을 AI로 바꾸라냥)")
                     : method == FillMethod.Texture ? Loc.T("무늬로 못 이은 자리가 남았다냥 — 방식을 자동이나 AI로 바꿔 보라냥")
                     : Loc.T("AI 채우기 모델(LaMa)이 없어 못 메운 자리가 남았다냥 — 설정 → 구성요소에서 설치해 줘냥");
                 return;
             }
-            // 못 메운 자리가 있으면 그 자리는 안 얹음 (메운 그림이 바탕과 같은 픽셀)
+            // 못 메운 자리는 안 얹음
             if (outcome.LeftPx > 0) changed.CopyTo(alpha);
             ClearSelection();
             var at = layer.ApplyPatch(patch, alpha, box);
@@ -568,8 +567,8 @@ public partial class ResultWindow
 
     // ── 저장·되돌리기·버튼 ────────────────────────────────────
 
-    /// <summary>아직 파일로 안 쓴 손질을 레이어 파일로 씀 ([다시 식자]·[지우기] 직전, 저장할 때, 떠날 때)</summary>
-    /// <remarks>결과물에 들어갔는지(_retouchDirty)는 안 건드림 (그건 다시 식자가 끝나야 풀림)</remarks>
+    /// <summary>안 쓴 손질을 레이어 파일로 씀</summary>
+    /// <remarks>_retouchDirty는 안 건드림 (다시 식자가 끝나야 풀림)</remarks>
     /// <returns>썼거나 쓸 게 없으면 true, 실패면 상태 줄에 까닭을 남기고 false</returns>
     private bool SaveRetouchSidecar()
     {
@@ -578,7 +577,7 @@ public partial class ResultWindow
         try
         {
             if (_retouch.InStroke) _retouch.EndStroke();
-            // 원고 길이는 식자 정보에 적힌 것도 넘김 (폴더를 옮겨 그 경로에 원고가 없으면 못 잼 — 러너가 새 자리의 원고로 알아보게). 길이 없는 옛 식자 정보면 지금 원고에서 잼
+            // 식자 정보의 길이를 넘김 (옮긴 폴더면 원고를 못 잼), 없으면 지금 원고에서 잼
             long srcLen = _sidecar.SrcLen > 0 ? _sidecar.SrcLen : MaskSidecar.LengthOf(_refs[_index].Source);
             RetouchSidecar.Save(_refs[_index].OutPath, _sidecar.Source, _retouch.Layer, srcLen);
             _retouchFileStale = false;
@@ -593,12 +592,12 @@ public partial class ResultWindow
     private bool RetouchSave()
     {
         if (_busy || _loading) return false;
-        // 결과 그림에 안 들어간 손질·고친 글이 있으면 다시 식자부터 (ApplyLettering이 손질 레이어와 식자 정보를 먼저 씀)
+        // 안 들어간 손질·고친 글이 있으면 다시 식자부터
         if (_retouchDirty || _letterDirty || RetouchUnapplied())
         {
-            bool handEdited = _dirty;   // 결과 그림에 저장 안 한 손 편집이 있었음
+            bool handEdited = _dirty;   // 저장 안 한 손 편집이 있었음
             if (!ApplyLettering()) return false;
-            // 다시 식자가 되돌리기에 쌓은 앞 그림은 버림 (손질 탭의 되돌리기는 손질의 것이라 저장할 때마다 쪽 하나씩 쌓이기만 함). 저장 안 한 손 편집이 든 그림은 남김
+            // 다시 식자가 쌓은 앞 그림은 버림 (손 편집이 든 그림은 남김)
             if (!handEdited && _undo.Count > 0) _undo.Pop().Dispose();
         }
         bool saved = Save();
@@ -607,8 +606,8 @@ public partial class ResultWindow
         return saved;
     }
 
-    /// <summary>저장된 결과물에 지금의 손질이 안 들어갔는지 (레이어를 결과물보다 뒤에 썼거나 아직 파일로도 안 씀)</summary>
-    /// <remarks>손질은 떠날 때 버리지 않고 레이어 파일로 남기므로 '레이어는 있는데 결과물에는 없는' 장이 생김 — 그때 [저장]을 켜 두고 알림</remarks>
+    /// <summary>결과물에 지금의 손질이 안 들어갔는지</summary>
+    /// <remarks>레이어 파일이 결과물보다 새것이면 안 들어간 것임</remarks>
     /// <returns>안 들어갔으면 true</returns>
     private bool RetouchUnapplied()
     {
@@ -649,12 +648,12 @@ public partial class ResultWindow
         UpdateRerenderButton();
     }
 
-    /// <summary>손질 탭의 단축키 (포토샵 맞춤)</summary>
+    /// <summary>손질 탭의 단축키</summary>
     /// <returns>받았으면 true</returns>
     private bool RetouchShortcut(Key key, bool ctrl, KeyEventArgs e)
     {
         bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
-        bool inList = Keyboard.FocusedElement is System.Windows.Controls.ComboBox or ComboBoxItem;   // 콤보를 고르는 중이면 Enter·Esc는 콤보의 것
+        bool inList = Keyboard.FocusedElement is System.Windows.Controls.ComboBox or ComboBoxItem;   // 콤보를 고르는 중이면 Enter·Esc는 콤보에 넘김
         switch (key)
         {
             case Key.B when !ctrl: RbRBrush.IsChecked = true; return true;

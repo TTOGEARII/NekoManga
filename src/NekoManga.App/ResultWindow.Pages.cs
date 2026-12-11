@@ -115,12 +115,12 @@ public partial class ResultWindow
         }
         var b = sc != null ? ImgIo.Read(sc.BasePath) : null;
         if (b is { } bm && bm.Empty()) { bm.Dispose(); b = null; }
-        // 손질 레이어: 이 원고의 것이고 식자 전 원고와 크기가 같을 때만 (아니면 없는 셈)
+        // 손질 레이어는 이 원고의 것이고 크기가 같을 때만 씀
         Mat? retouch = null;
         bool retouchUnreadable = false;
         if (sc != null && b != null)
             try { retouch = RetouchSidecar.Load(r.OutPath, sc.Source, b.Width, b.Height); }
-            catch (IOException) { retouchUnreadable = true; }   // 다른 프로그램이 쥠: 없는 셈 치면 빈 레이어로 덮어쓰게 되므로 손질 탭을 막음
+            catch (IOException) { retouchUnreadable = true; }   // 쥐여 있으면 빈 레이어로 덮지 않게 탭을 막음
 
         // 마스크 사이드카는 검열 제거를 켜고 돌린 페이지에만 있음. 표시용 축소본도 미리 만듦
         Mat? mask = null, pre = null, preDisp = null, kinds = null;
@@ -291,14 +291,14 @@ public partial class ResultWindow
         _letterBlocks = _sidecar?.Blocks.ToList() ?? [];
         _letterCommon = _sidecar?.CommonSize ?? 0;
         _letterDirty = false;
-        ResetRetouch();   // 앞 장의 손질 (base를 빌려 쓰므로 base보다 먼저 놓음)
+        ResetRetouch();   // base를 빌려 쓰므로 base보다 먼저 놓음
         _baseImg?.Dispose();
         _baseImg = data.Base;
-        // 저장된 손질이 있으면 바로 얹음 (식자 탭도 손질이 얹힌 바탕에 식자함). 없으면 손질 탭에 들어올 때 빈 레이어를 만듦
+        // 저장된 손질은 바로 얹음 (식자 탭도 그 바탕에 식자함)
         if (data.Retouch != null)
         {
             try { if (_baseImg != null && _sidecar != null) _retouch = new RetouchLayer(_baseImg, data.Retouch); }
-            catch (ArgumentException) { }   // 크기·채널이 안 맞음: 없는 셈
+            catch (ArgumentException) { }   // 크기·채널이 안 맞으면 없는 셈
             if (_retouch == null) data.Retouch.Dispose();
         }
         _retouchUnreadable = data.RetouchUnreadable;
@@ -306,7 +306,7 @@ public partial class ResultWindow
         _letterPreview = false;
         DropLetterLive();   // 앞 장의 편집 화면 그림·고치던 풍선
         TabLetter.IsEnabled = _sidecar != null && _baseImg != null;
-        TabRetouch.IsEnabled = TabLetter.IsEnabled && !_retouchUnreadable;   // 손질도 식자 정보와 식자 전 원고가 있어야 함 (레이어를 못 읽은 쪽은 막음)
+        TabRetouch.IsEnabled = TabLetter.IsEnabled && !_retouchUnreadable;   // 손질도 식자 정보·base가 있어야 함
         if (!TabRetouch.IsEnabled && TabMode.SelectedItem == TabRetouch) TabMode.SelectedIndex = 0;
         if (!TabLetter.IsEnabled && TabMode.SelectedItem == TabLetter) TabMode.SelectedIndex = 0;   // 꺼진 식자 탭에 있으면 검열 지우기 탭으로
         TabDecensor.IsEnabled = _maskMat != null && _maskPre != null;   // ResetMaskState가 저장 마스크 없는 장에도 빈 마스크를 만듦 → 그림을 못 읽은 장만 꺼짐

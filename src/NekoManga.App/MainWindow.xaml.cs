@@ -434,14 +434,14 @@ public partial class MainWindow
         // 작업은 지금 설정의 사본으로 돎 (도는 중에 스위치를 바꿔도 남은 장에 안 먹게, 검열 제거의 검토·방식도 시작 때 값 그대로)
         // 표지 색 태그 캐시는 러너가 콜백으로 알려 주면 살아 있는 설정에 적음 (ColorRefTagsCached)
         var s = App.Settings.ShallowClone();
-        s.TranslatedEditionDir = _editionDir;   // 번역본에서 말풍선 가져오기 (이 실행 동안만 드는 값 — MainWindow.Edition.cs)
+        s.TranslatedEditionDir = _editionDir;   // 이 실행에만 드는 값
         var pathSnapshot = s;   // 결과 경로도 같은 사본으로 (작업 중 출력 폴더를 바꿔도 시작 때 폴더에 씀)
         if (!s.EnableAutoColor && !s.EnableDecensor && !s.EnableTranslate)
         {
             TxtStatus.Text = Loc.T("켜진 기능이 없다냥 — 위 토글을 하나 이상 켜 줘냥");
             return;
         }
-        // 번역본에서 옮긴 글은 채색에 뭉개져서 같이 못 씀 (러너도 같은 글로 막음)
+        // 옮긴 글이 채색에 뭉개져 같이 못 씀
         if (s.UsesTranslatedEdition && s.EnableAutoColor)
         {
             TxtStatus.Text = Loc.T("번역본에서 말풍선 가져오기는 채색과 같이 못 쓴다냥 — 채색을 끄고 다시 시작해 줘냥.");
@@ -544,7 +544,7 @@ public partial class MainWindow
                 : Loc.F($"완료 — 성공 {_rows.Count - failed}장 / 실패 {failed}장") + (untranslated > 0 ? Loc.F($" · 그 가운데 {untranslated}장은 번역에 실패해 검열 제거만 저장했다냥") : "");
             TxtStatus.Text = done;
             // 화 전체 검수 (설정에서 켰을 때만): 끝난 장 전부를 한 화로 봄, [멈추기]로 그만두면 아래 catch로 감
-            if (s.EnableTranslate && s.TranslateChapterReview && !s.UsesTranslatedEdition)   // 번역본에서 가져온 작업은 번역기가 낸 글이 없음
+            if (s.EnableTranslate && s.TranslateChapterReview && !s.UsesTranslatedEdition)   // 번역본 가져오기는 번역기 글이 없음
             {
                 // 검수는 번역기 답을 몇 분 기다리니 먼저 러너를 놓음 (모델 메모리·VRAM, ComfyUI 사용이 풀림, 끝의 using이 또 놓아도 됨)
                 runner.Dispose();
@@ -675,7 +675,7 @@ public partial class MainWindow
     private async Task<List<(FileRow Row, string OutPath)>> FindEditedRowsAsync()
     {
         // 검열 제거만 남은 장은 빼고 셈: [시작]의 몫 (다시 렌더링하면 번역 없는 결과물이 '완료'로 남음)
-        var slots = _rows.Where(r => !r.DecensorOnly).Select(r => (Row: r, OutPath: OutPathOf(r))).ToList();   // OutPathOf는 행과 설정을 읽는다 — UI 스레드에서 먼저
+        var slots = _rows.Where(r => !r.DecensorOnly).Select(r => (Row: r, OutPath: OutPathOf(r))).ToList();   // OutPathOf는 UI 스레드에서 불러야 함
         return await Task.Run(() => slots.Where(x => MaskSidecar.IsPendingFor(x.OutPath, x.Row.Path)).ToList());
     }
 

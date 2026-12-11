@@ -53,9 +53,8 @@ public static class ChapterReview
     internal static int Allowed(int open) => Math.Max(MinChangesAllowed, (int)Math.Ceiling(MaxChangeShare * open));
 
     /// <summary>쪽들의 식자 정보에서 번역기에 보낼 대사를 모음 (쪽 차례대로, 쪽 안에서는 읽는 차례로)</summary>
-    /// <remarks>읽는 차례는 번역 때 보낸 차례와 같음 (<see cref="EmbeddedTranslator.ReadingOrder"/>). 효과음·숨긴 블록·원문 없는 블록 ([새 글 넣기])·번역이 빈 블록은 안 보냄.
-    /// 늦게 넣은 블록(<see cref="TextBlockInfo.Late"/>)도 안 보냄 (끼면 기존 줄의 차례와 요청이 달라짐)</remarks>
-    /// <param name="rightToLeft">오른쪽에서 왼쪽으로 읽으면 true (일본어 원문)</param>
+    /// <remarks>차례는 번역 때와 같음. 효과음·숨긴 블록·빈 블록·늦은 블록은 안 보냄</remarks>
+    /// <param name="rightToLeft">오른쪽부터 읽으면 true</param>
     /// <returns>보낼 줄 목록</returns>
     public static List<Line> LinesOf(IReadOnlyList<IReadOnlyList<TextBlockInfo>> pages, bool rightToLeft)
     {

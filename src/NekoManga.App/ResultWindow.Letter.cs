@@ -95,7 +95,7 @@ public partial class ResultWindow
     /// <summary>[↪ 다시 실행] — 식자 탭 편집을 다시 함</summary>
     private void BtnRedo_Click(object sender, RoutedEventArgs e)
     {
-        if (RetouchMode) { RetouchUndo(redo: true); return; }   // 손질 탭: 손질을 다시 함
+        if (RetouchMode) { RetouchUndo(redo: true); return; }
         if (!_busy && LetterMode && !_letterPreview) LetterUndo(redo: true);
     }
 
@@ -646,7 +646,7 @@ public partial class ResultWindow
             _editBlock = -1; _letterStale = true;
             bool blocksSaved = SaveLetterSidecar();   // 고친 블록이 다음 다시 렌더링에도 쓰이게
             _letterDirty = false;    // 고친 글은 이제 _img에 들어 있음 (결과물에 쓰는 건 [저장]의 몫)
-            _retouchDirty = false;   // 손질도 (레이어를 얹어 그림)
+            _retouchDirty = false;   // 손질도 들어감
             RefreshManualMaskBase(); // 저장 마스크 없는 장의 마스크 보기 바탕도 새 결과물로
             Redraw();
             TxtStatus.Text = Loc.F($"최종 렌더링 미리보기 (블록 {_letterBlocks.Count}개)다냥 — [저장] 또는 그림 클릭으로 다시 편집")

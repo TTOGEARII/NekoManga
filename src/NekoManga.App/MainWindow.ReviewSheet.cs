@@ -21,7 +21,7 @@ public partial class MainWindow
     /// <summary>[번역 표] 메뉴가 열릴 때 체크 칸을 설정에 맞춤</summary>
     private void ReviewMenu_Opened(object sender, RoutedEventArgs e) => MnuReviewSkipSound.IsChecked = App.Settings.ReviewSheetSkipSound;
 
-    /// <summary>[풍선 밖 효과음 빼고 내보내기] 체크: 누르는 즉시 설정에 남김</summary>
+    /// <summary>[풍선 밖 효과음 빼고 내보내기] 체크를 바로 저장함</summary>
     private void ReviewSkipSound_Click(object sender, RoutedEventArgs e)
     {
         App.Settings.ReviewSheetSkipSound = MnuReviewSkipSound.IsChecked;
@@ -42,7 +42,7 @@ public partial class MainWindow
         if (pages.Count == 0) { TxtStatus.Text = Loc.T("내보낼 번역이 없다냥 — 식자까지 끝난 장이 없다냥"); return; }
         bool skipSound = App.Settings.ReviewSheetSkipSound;
         var (rowCount, skipped) = ReviewSheet.Count(pages, skipSound);
-        // 풍선 밖 효과음을 빼니 남는 줄이 없으면 파일을 안 만듦
+        // 효과음을 빼고 남는 줄이 없으면 파일을 안 만듦
         if (rowCount == 0) { TxtStatus.Text = Loc.T("내보낼 줄이 없다냥 — 풍선 밖 효과음뿐이다냥"); return; }
         var dlg = new Microsoft.Win32.SaveFileDialog
         {

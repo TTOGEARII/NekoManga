@@ -4,10 +4,8 @@ using OpenCvSharp;
 
 namespace NekoManga.Core.Engine;
 
-/// <summary>PP-OCRv6_manga(ONNX)로 말풍선 블록을 줄로 나눠 읽음 (중국어 원고의 글자 읽기 — 일본어도 읽는 만화용 모델)</summary>
-/// <remarks>모델 Kellenok/PP-OCRv6_manga (Apache-2.0): 줄 감지(DB) + 줄 인식(CTC)
-/// 블록 조각을 쪽 크기에 맞춘 배율로 줄여 흰 캔버스에 놓고 줄을 찾은 뒤, 줄마다 제 크기의 조각에서 읽음
-/// CPU만 씀: 둘 합쳐 22MB의 작은 모델이고 입력 크기가 조각·줄마다 달라 GPU는 얻는 것이 없음</remarks>
+/// <summary>중국어 원고용 글자 읽기 (줄 감지 + 줄 인식)</summary>
+/// <remarks>CPU만 씀. 작은 모델이고 입력 크기가 줄마다 달라 GPU 이득 없음</remarks>
 public class PpOcr(OnnxEnv env) : ITextRecognizer
 {
     public const string DetFile = "ppocr_det.onnx";
@@ -20,8 +18,8 @@ public class PpOcr(OnnxEnv env) : ITextRecognizer
 
     public bool IsReady => Files.All(env.ModelExists);
 
-    /// <summary>블록 조각들을 읽음 (조각마다 줄 감지 → 읽는 차례 → 줄 인식 → 이음)</summary>
-    /// <param name="crops">블록 조각들 (BGR). 쪽 그림의 일부인 Mat이면 쪽 크기에 맞춰 감지 배율을 정함</param>
+    /// <summary>블록 조각들을 줄로 나눠 읽음</summary>
+    /// <param name="crops">블록 조각들 (쪽 그림의 일부면 쪽 크기로 배율 정함)</param>
     /// <returns>조각마다 읽은 글 (줄을 못 찾으면 "")</returns>
     public string[] RecognizeBatch(IReadOnlyList<Mat> crops)
     {
@@ -44,7 +42,7 @@ public class PpOcr(OnnxEnv env) : ITextRecognizer
     private static string ReadBlock(Mat crop, InferenceSession det, InferenceSession rec, RunOptions run, string[] vocab)
     {
         if (crop.Empty()) return "";
-        // 배율은 바꾸기 전 조각으로 정함 (쪽 그림의 일부인지는 원래 Mat만 앎)
+        // 배율은 원래 Mat으로 정함 (쪽 크기는 원래 Mat만 앎)
         double ratio = PpOcrLines.DetRatio(crop);
         Mat? converted = null;
         // 회색·BGRA면 BGR로 바꿔 둠
@@ -61,7 +59,7 @@ public class PpOcr(OnnxEnv env) : ITextRecognizer
             using (var prob = Detect(PpOcrLines.DetInput(bgr, canvas), canvas, det, run))
                 lines = PpOcrLines.Order(PpOcrLines.Boxes(prob, canvas, bgr.Width, bgr.Height, ratio));
             if (lines.Count == 0) return "";
-            // 줄 상자는 흰 테 쪽으로 조각 밖까지 나갈 수 있음 → 흰 테를 두른 제 크기 조각에서 자름
+            // 줄 상자가 조각 밖으로 나갈 수 있어 흰 테를 두르고 자름
             int pad = PpOcrLines.PadFor(ratio);
             using var padded = new Mat();
             Cv2.CopyMakeBorder(bgr, padded, pad, pad, pad, pad, BorderTypes.Constant, Scalar.All(255));
@@ -84,7 +82,7 @@ public class PpOcr(OnnxEnv env) : ITextRecognizer
         using var outs = det.Run(run, [det.InputMetadata.Keys.First()], [x], [det.OutputMetadata.Keys.First()]);
         var data = outs[0].GetTensorDataAsSpan<float>();
         int plane = canvas.Width * canvas.Height;
-        // 출력이 캔버스 크기가 아니면 (다른 모델 파일) 읽지 않음
+        // 출력이 캔버스 크기가 아니면 다른 모델 파일임
         if (data.Length != plane) throw new InvalidDataException(DetFile);
         var prob = new Mat(canvas.Height, canvas.Width, MatType.CV_32FC1);
         Marshal.Copy(data.ToArray(), 0, prob.Data, plane);

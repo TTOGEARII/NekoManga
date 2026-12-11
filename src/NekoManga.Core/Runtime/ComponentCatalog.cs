@@ -39,7 +39,7 @@ public record Component(
     /// <summary>채색에만 쓰는 구성요소(태거·문자열 노드·IPAdapter) — 준비 창에서 채색을 빼면 받지 않는다(AppSettings.InstallColor).
     /// 재생성 검열 제거가 쓰는 것(ComfyUI·체크포인트·ControlNet·LayerStyle·전처리기 노드)은 여기 넣지 않는다 — 그것은 늘 받는다.</summary>
     bool ColorOnly = false,
-    /// <summary>글자 읽기 엔진 모델이면 그 이름("NarSmall"·"Hayai"·"MangaOcr"·"PpOcr"). 그 엔진을 쓸 때만 받음 (AppSettings.OcrEngineInUse). 아니면 null</summary>
+    /// <summary>OCR 엔진 모델이면 그 엔진 이름 (쓸 때만 받음), 아니면 null</summary>
     string? Ocr = null
 )
 {
@@ -127,9 +127,8 @@ public static class ComponentCatalog
         "models/hayai_tokenizer.json", "models/hayai_tokenizer.json", 1_247_253,
         Sha256: "f8a0a909c628a684fe463094614e236a8b1d3609e7770f77e7beafaf1056bf13", Ocr: "Hayai");
 
-    // ── 글자 읽기: PP-OCRv6_manga (원문 언어가 중국어일 때 받음) ──
-    // Kellenok/PP-OCRv6_manga v0.3 (Apache-2.0): 일본어·중국어 만화용 줄 감지 + 줄 인식, 합쳐 22MB
-    // fp32 파일: fp16은 입력까지 반정밀이라 안 씀. 저장소의 main이 바뀌어도 같은 파일을 받게 판(커밋)을 박아 둠
+    // ── 글자 읽기: PP-OCRv6_manga (중국어 원고일 때 받음, Apache-2.0) ──
+    // fp16은 입력까지 반정밀이라 fp32를 씀. 같은 파일을 받게 커밋을 박아 둠
     private const string PpOcrRepo = "https://huggingface.co/Kellenok/PP-OCRv6_manga/resolve/d65838996a00ef6b1c73ca3a700d7a8c5fbbef8a";
 
     public static readonly Component ModelPpOcrDet = new(

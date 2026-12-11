@@ -354,7 +354,7 @@ public class AppSettings
     /// Hayai를 고를 수 있게 한 것은 사용자 결정
     /// </remarks>
     public string OcrEngine { get; set; } = "NarSmall";
-    /// <summary>원문 언어 코드. "ja"(기본) 또는 "zh"(중국어 원고 — 글자 읽기가 전용 엔진으로 바뀜, OcrEngineInUse)</summary>
+    /// <summary>원문 언어 코드 "ja"·"zh" (zh면 전용 OCR 엔진)</summary>
     public string TranslateSource { get; set; } = "ja";
     public string TranslateTarget { get; set; } = "ko";
     public string DeepLApiKey { get; set; } = "";
@@ -430,8 +430,8 @@ public class AppSettings
     /// <summary>결과 창 오른쪽 패널의 '안내' 카드(단축키 표)를 펼쳐 둘지. 기본 접힘 (사용자 결정)</summary>
     /// <remarks>제목 띠를 누르면 바로 저장돼 다음 창도 같은 상태로 뜸 (ResultWindow.ShowGuide)</remarks>
     public bool ResultGuideOpen { get; set; } = false;
-    /// <summary>번역 표(CSV)를 내보낼 때 풍선 밖 효과음(ReviewSheet.IsOutsideSound)의 줄을 뺄지. 기본 끔 (전처럼 블록 전부)</summary>
-    /// <remarks>메인 창 [번역 표] 메뉴의 체크 칸을 누르면 바로 저장됨</remarks>
+    /// <summary>번역 표(CSV)에서 풍선 밖 효과음 줄을 뺄지</summary>
+    /// <remarks>메뉴의 체크 칸을 누르면 바로 저장됨</remarks>
     public bool ReviewSheetSkipSound { get; set; } = false;
 
     // ── 기타 ──────────────────────────────────────────────────
@@ -561,7 +561,7 @@ public class AppSettings
     private void MigrateLegacy(bool hadCumTags = true, bool hadFemaleTags = true)
     {
         TranslateSource = TranslateSource switch { "日本語" => "ja", "English" => "en", "简体中文" => "zh", _ => TranslateSource };
-        // 중국어는 꼬리표(zh-Hans·zh-TW·zho)가 붙어도 한 코드로 (설정 창의 '중국어' 항목과 같은 값)
+        // 중국어는 꼬리표가 붙어도 "zh" 하나로
         if (Engine.LangCode.IsChinese(TranslateSource)) TranslateSource = "zh";
         TranslateTarget = TranslateTarget switch { "한국어" => "ko", "English" => "en", _ => TranslateTarget };   // loc:none
         // Papago 등 옛 BT 엔진은 Google로 (DeepSeek·Grok은 유효)
@@ -717,21 +717,21 @@ public class AppSettings
     /// <summary>글자 자리 다시 그리기가 실제로 쓰는 체크포인트. 글자용 칸이 비었으면 재생성 것</summary>
     [JsonIgnore]
     public string TextRegenCheckpointInUse => string.IsNullOrWhiteSpace(TextRegenCheckpoint) ? RegenCheckpoint : TextRegenCheckpoint.Trim();
-    /// <summary>이 작업이 쓰는 글자 읽기 엔진. 원문 언어가 중국어면 "PpOcr", 아니면 고른 엔진(OcrEngine)</summary>
-    /// <remarks>고르는 엔진 셋은 일본어 전용이라 중국어를 못 읽음. 번역기·구성요소 받기가 같이 봄 (EmbeddedTranslator, ComponentInstaller.IsWanted)</remarks>
+    /// <summary>이 작업이 쓰는 OCR 엔진 (중국어면 "PpOcr", 아니면 OcrEngine)</summary>
+    /// <remarks>고르는 엔진 셋은 일본어 전용임</remarks>
     [JsonIgnore]
     public string OcrEngineInUse => Engine.LangCode.IsChinese(TranslateSource) ? "PpOcr" : OcrEngine;
     /// <summary>글자 자리 다시 그리기가 실제로 쓰는 ControlNet. 글자용 칸이 비었으면 재생성 것</summary>
     [JsonIgnore]
     public string TextRegenControlNetInUse => string.IsNullOrWhiteSpace(TextRegenControlNet) ? RegenControlNet : TextRegenControlNet.Trim();
-    /// <summary>이 작업에서 글자 자리 다시 그리기가 도는지 (번역을 꺼 두거나 번역본에서 가져오면 글자를 지우지 않음)</summary>
+    /// <summary>이 작업에서 글자 자리 다시 그리기가 도는지</summary>
     [JsonIgnore]
     public bool UsesTextRegen => EnableTranslate && TextRegen && !UsesTranslatedEdition;
-    /// <summary>번역본에서 말풍선을 가져올 폴더 (같은 원고의 번역된 판). 비면 보통의 번역</summary>
-    /// <remarks>이 실행 동안만 씀: 책마다 다른 폴더라 설정 파일에 안 적음 (메인 창이 작업용 사본에 넣어 줌)</remarks>
+    /// <summary>말풍선을 가져올 번역본 폴더, 비면 보통 번역</summary>
+    /// <remarks>책마다 달라 설정 파일에 안 적음</remarks>
     [JsonIgnore]
     public string TranslatedEditionDir { get; set; } = "";
-    /// <summary>이 작업의 번역이 번역본에서 말풍선을 가져오는 것인지 (글자 읽기·번역·식자 대신: PipelineRunner.OverlayAsync)</summary>
+    /// <summary>이 작업이 번역 대신 번역본에서 말풍선을 가져오는지</summary>
     [JsonIgnore]
     public bool UsesTranslatedEdition => EnableTranslate && TranslatedEditionDir.Trim().Length > 0;
     /// <summary>이 설정의 작업이 ComfyUI를 쓰는지 (채색 · 재생성/커스텀 검열 제거 · 글자 자리 다시 그리기)</summary>

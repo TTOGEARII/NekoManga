@@ -42,7 +42,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="EraseOnly">글만 다시 지우는 부름인지</param>
     /// <param name="Order">그 쪽의 차례 (이번 실행의 장 목록에서, 번역은 차례대로 돌지 않음). 다시 지우기는 -1</param>
     internal sealed record TranslateCall(string Work, string WorkDir, string Key, IReadOnlyList<TextBlockInfo>? Previous, string? Next, bool EraseOnly, int Order = -1);
-    /// <summary>시험용: 번역본에서 말풍선을 가져올 때의 글자 감지를 모델 없이 갈아 끼움 (쪽 그림 → 글 블록과 획 마스크)</summary>
+    /// <summary>시험용: 번역본 가져오기의 글자 감지 대역 (쪽 → 블록·획 마스크)</summary>
     internal Func<Mat, (IReadOnlyList<Rect> Blocks, Mat TextMask)>? OverlayDetectOverride { get; set; }
     /// <summary>시험용: 번역본에서 말풍선을 가져올 때의 검열 감지를 모델 없이 갈아 끼움 (겹쳐 맞춘 번역본 쪽 → 검열 마스크, null이면 못 찾음)</summary>
     internal Func<Mat, Mat?>? OverlayCensorOverride { get; set; }
@@ -102,7 +102,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         public EmbeddedTranslator? Translator;
         /// <summary>이번 실행이 번역을 하는지 (번역 엔진이 있거나 시험 대역이 있음)</summary>
         public bool Translate;
-        /// <summary>번역본에서 말풍선을 가져오는 실행이면 그 번역본의 쪽들 (아니면 null)과, 그때 쓰는 글자 감지기 (시험 대역이면 null)</summary>
+        /// <summary>번역본 가져오기면 그 쪽들과 글자 감지기 (아니면 null)</summary>
         public EditionDonors? Donors;
         public Engine.TextDetector? OverlayDetector;
         /// <summary>번역본에서 말풍선을 가져올 때 규칙이 그만두려는 조각을 다시 보는 검열 감지기 (모델이 없으면 null — 그때는 규칙만)와, 쪽끼리 같이 쓰는 잠금</summary>
@@ -217,7 +217,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         bool needComfy = NeedsComfy(settings, needTranslator);
         _onnx.JobUsesComfy = needComfy;
         (_textRegenFailStreak, _textRegenGaveUp) = (0, false);   // 글자 자리 다시 그리기의 '이어진 실패'는 작업마다 다시 셈
-        // 번역본에서 말풍선을 가져오는 작업은 번역 엔진(글자 읽기·번역·지우기)을 안 씀 — 글자 감지기만
+        // 번역본 가져오기는 번역 엔진 없이 글자 감지기만 씀
         bool overlay = needTranslator && settings.UsesTranslatedEdition;
         var translator = needTranslator && !overlay && TranslatePageOverride == null ? new EmbeddedTranslator(settings, _onnx) : null;
         var lama = new LamaInpainter(_onnx);
@@ -234,7 +234,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         Engine.AletheiaDetector? overlayCensor = null;
         if (overlay)
         {
-            // 옮긴 글이 채색에 뭉개져서 같이 못 씀 (ComfyUI 확인보다 먼저 알림)
+            // 옮긴 글이 채색에 뭉개져 같이 못 씀
             if (settings.EnableAutoColor) throw new InvalidOperationException(Loc.T("번역본에서 말풍선 가져오기는 채색과 같이 못 쓴다냥 — 채색을 끄고 다시 시작해 줘냥."));
             donors = EditionDonors.Open(settings.TranslatedEditionDir);
             donors.Expect(files);
@@ -242,7 +242,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                 throw new FileNotFoundException(Loc.T("글자 감지 모델이 아직 없다냥 — 설정 → 구성요소에서 받아 줘냥."));
             // 검열 감지기는 있으면 씀 (규칙이 그만두려는 조각을 다시 봄) — 없어도 시작함
             if (OverlayCensorOverride == null && new Engine.AletheiaDetector(_onnx) is { IsReady: true } censorDetector) overlayCensor = censorDetector;
-            // 쪽 짝짓기는 여기서 한 번 (두 판의 쪽을 다 읽음). 같은 쪽이 하나도 없으면 다른 책의 폴더 — 쪽마다 '그대로 둠'으로 끝나 '전부 완료'가 되지 않게 시작하지 않음
+            // 쪽 짝짓기는 한 번만, 같은 쪽이 없으면 다른 책이라 시작 안 함
             var edition = donors;
             if (await Task.Run(() => edition.Pair(ct), ct) == 0)
                 throw new InvalidOperationException(Loc.T("번역본 폴더에 이 원고와 같은 쪽이 하나도 없다냥 — 같은 만화의 번역본 폴더인지 확인해 줘냥."));
@@ -338,7 +338,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <summary>1차: 결과 자리 검사, 옛 이름 옮기기, 검열 감지</summary>
     private void Stage1(RunContext cx, ReviewPage pg)
     {
-        // 번역하는 작업이면 앱이 번역한 결과물은 다시 번역하지 않음 (식자된 글을 엉뚱하게 읽어 뜻 없는 글이 됨)
+        // 앱이 번역한 결과물은 다시 번역 안 함 (식자된 글을 잘못 읽음)
         if (cx.Translate && TranslatedResultReason(pg.File) is { } done) throw new IOException(done);
         if (ResultSlotConflict(cx, pg) is { } conflict) throw new IOException(conflict);
         MigrateLegacyName(cx, pg);   // 옛 이름 (<원고 이름>.png) 밑에 남은 이 원고의 결과·사이드카를 새 이름으로 한 번 옮김
@@ -576,12 +576,12 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
 
         // ── 식자(번역문 렌더) 및 최종 저장 ──
         var outPath = pg.OutPath;   // 작업 시작 때 정한 경로 (다시 계산 안 함, 1차의 마스크 사이드카와 같은 이름이어야 함)
-        // 번역본에서 글을 옮긴 장은 채색한 장처럼 적음: 옮긴 글은 식자 전 원고에만 있어 다시 렌더링이 거기서 시작해야 함 (검열 제거 전 원고에서 시작하면 잃음)
+        // 옮긴 글은 base에만 있어 채색한 장처럼 적음 (다시 렌더링이 base에서 시작)
         colorized |= pg.Overlaid;
         ForgetStaleRecords(pg, colorized);   // 결과물을 쓰기 전에 — 쓴 뒤의 기록(FinishMaskSidecar)이 실패하거나 그 전에 꺼져도 옛 값(채색 여부·재생성 시드)이 새 결과물을 속이지 않게
         if (blocks.Count > 0 || pg.Overlaid)
         {
-            // 번역본에서 글을 옮긴 장은 글 블록 없이 식자 정보를 남김 (결과 창에서 글을 더 넣거나 손질할 수 있게)
+            // 글을 옮긴 장도 블록 없이 식자 정보를 남김 (결과 창에서 손질하게)
             if (blocks.Count > 0) progress.Report(new(name, Loc.T("식자 중이다냥"), 92));
             LetterAndSave(work, file, blocks, outPath, settings, pg.LetterCommon, pg.SrcW, pg.SrcH, IsOurWorkPng(cx.WorkDir, work));
         }
@@ -602,7 +602,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             DeleteOther(outPath, asIs, file);   // 지난 실행의 png 결과가 남았으면 치움 (이 이름은 이 원고만 씀)
             SetStaleLetteringAside(cx, pg);
             FinishMaskSidecar(cx, pg, colorized: false);   // 원본 그대로 — 채색도 검열 제거도 돌지 않았다
-            // 번역본에서 가져오기만 켠 작업이면 검열 얘기가 아님
+            // 번역본 가져오기만 켰으면 검열 얘기가 아님
             pg.FinalStage = cx.Donors != null && !settings.EnableDecensor ? Loc.T("옮길 글 없음 — 원본 그대로다냥") : Loc.T("검열 없음 — 원본 그대로다냥");
             progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true, TranslateFailed: pg.TranslateFailed));
             return;
@@ -646,7 +646,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     private async Task<string> TranslateAsync(RunContext cx, ReviewPage pg, int i, string work, bool censorRemoved)
     {
         var name = pg.File;
-        // 번역본에서 말풍선을 가져오는 작업: 글자 읽기·번역·지우기 대신 그림째 옮김
+        // 번역본 가져오기면 읽기·번역·지우기 대신 그림째 옮김
         if (cx.Donors != null) return await OverlayAsync(cx, pg, work);
         var status = new Progress<string>(m => cx.Progress.Report(new(name, m, 55)));
         // 전에 돌려 사용자가 번역을 고쳐 두었으면 그 글은 다시 번역한 글로 안 덮음 (TranslateKeepEdited), 못 읽으면 알리고 새 번역으로 감
@@ -658,9 +658,9 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             previous = PreviousBlocks(pg.OutPath, pg.File, settings.TranslateTarget, out bool unreadable);
             if (unreadable) Warn(cx, pg, Loc.T("전에 고친 번역을 읽지 못했다냥(식자 정보가 깨졌다냥) — 이 장은 새 번역으로 간다냥"));
         }
-        // 고친 번역 지키기를 꺼도 손으로 넣은 글([새 글 넣기])은 옮김 (새 번역이 대신할 것이 없는 글 — 사용자 결정 "넣은 글도 남김"). 켰으면 번역기가 previous에서 옮김
+        // 지키기를 꺼도 손으로 넣은 글은 옮김, 켰으면 번역기가 옮김 (사용자 결정)
         var handOld = settings.TranslateKeepEdited ? null : EarlierBlocksOrNone(pg.OutPath, pg.File, settings.TranslateTarget);
-        // 다음 쪽을 알려 줌: 번역 응답을 기다리는 동안 그 쪽의 감지·글자 읽기를 미리 돌림 (번역으로 가져갈 그림이 정해진 쪽만: NextToTranslate)
+        // 번역 응답을 기다리는 동안 다음 쪽을 미리 읽게 함
         string? next = NextToTranslate(cx, i);
         PageTranslation tr;
         try
@@ -685,7 +685,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         pg.Blocks = tr.Blocks;
         if (handOld != null)
         {
-            // 손으로 넣은 글만 새 블록 뒤에 붙임 (새로 잡힌 글이 그 자리에 겹치면 숨김: TextBlockInfo.CarryAdded)
+            // 손으로 넣은 글을 새 블록 뒤에 붙임 (겹치면 숨김)
             var carried = TextBlockInfo.CarryAdded(tr.Blocks, handOld, out int handAdded);
             if (handAdded > 0)
             {
@@ -788,8 +788,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         return string.Equals(record.Target, target, StringComparison.OrdinalIgnoreCase) ? record.Blocks : null;
     }
 
-    /// <summary>전의 블록을 구하되 못 읽으면 없는 것으로 침 (고친 번역 지키기를 끈 실행이 손으로 넣은 글만 옮기려고 읽음)</summary>
-    /// <remarks>잠겼거나 깨져도 그 장을 멈추지 않음: 이 설정에서는 전에도 전 식자 정보를 안 읽고 새 번역으로 갔음</remarks>
+    /// <summary>전의 블록을 구함, 못 읽으면 없는 셈 (손으로 넣은 글 옮기기용)</summary>
+    /// <remarks>잠겼거나 깨져도 그 장을 멈추지 않음</remarks>
     /// <returns>전의 블록, 없거나 못 읽으면 null</returns>
     internal static IReadOnlyList<TextBlockInfo>? EarlierBlocksOrNone(string outPath, string file, string target)
     {
@@ -850,7 +850,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <remarks>식자 정보가 있어야 결과 창 식자 탭이 글꼴·색·번역문을 바꿔 다시 식자할 수 있음 (없으면 번역부터 다시 돌려야 함).
     /// 쪽마다 하던 헛일을 줄임: 원본 크기는 번역 걸음이 적어 둔 것을 쓰고 (0이면 원본에서 읽음), 작업 그림은 한 번만 디코드하고,
     /// 식자 전 원고는 이 작업이 쓴 png면 파일을 복사함 (바이트까지 같음). 작업 그림을 못 읽으면 그 장의 실패 (식자 정보도 안 남김).
-    /// 결과 창 손질 탭의 레이어(<see cref="RetouchSidecar"/>)가 있으면 식자 앞에 얹음 (식자 전 원고 파일에는 안 굽음)</remarks>
+    /// 손질 레이어(<see cref="RetouchSidecar"/>)는 식자 앞에 얹음 (base 파일엔 안 굽음)</remarks>
     /// <param name="commonSize">쪽 공통 글자 크기 (px)</param>
     /// <param name="srcW">원본 가로 (0이면 원본에서 읽음)</param>
     /// <param name="srcH">원본 세로 (0이면 원본에서 읽음)</param>
@@ -865,7 +865,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             using var srcImg = ImgIo.Read(file);
             (srcW, srcH) = srcImg.Empty() ? (0, 0) : (srcImg.Width, srcImg.Height);
         }
-        // 이 원고의 손질 레이어는 먼저 읽음 (쥐여 있어 못 읽으면 이 장의 실패 — 식자 전 원고·식자 정보를 쓰기 전에 던짐)
+        // 손질 레이어를 먼저 읽음 (쥐여 있으면 아무것도 쓰기 전에 던짐)
         using var retouch = baseImg.Empty() ? null : RetouchSidecar.Load(outPath, file, baseImg.Width, baseImg.Height);
         if (!baseImg.Empty() && srcW > 0 && srcH > 0)
         {
@@ -875,7 +875,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             new LetterSidecar(file, srcW, srcH, basePath, [.. blocks], SrcLen: MaskSidecar.LengthOf(file), CommonSize: commonSize, Target: settings.TranslateTarget).Save(outPath);
             LetterSidecar.DropAside(outPath);   // 새 식자 정보가 생겨 번역 없이 돌릴 때 치워 둔 옛 것은 이제 안 씀
         }
-        // 손질은 식자 앞에 얹음 (식자 전 원고 파일은 위에서 손질 없는 그림으로 이미 씀)
+        // 손질은 식자 앞에 얹음 (base 파일은 손질 없이 이미 씀)
         if (retouch != null && baseImg.Type() == MatType.CV_8UC3) RetouchLayer.Composite(baseImg, retouch);
         TextRenderer.RenderBlocks(baseImg, Path.GetFileName(work), file, srcW, srcH, blocks, outPath, settings, commonSize);
     }

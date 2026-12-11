@@ -82,7 +82,7 @@
                     <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center">
                         <ui:ToggleSwitch x:Name="SwTranslate" HorizontalAlignment="Right"
                                          Checked="Feature_Changed" Unchecked="Feature_Changed"/>
-                        <!-- 번역본에서 말풍선 가져오기 (MainWindow.Edition.cs): 같은 만화의 번역된 판 폴더를 정하면 번역 대신 그 판의 말풍선을 옮김. 왼쪽 클릭에도 메뉴가 열림 -->
+                        <!-- 번역본에서 말풍선 가져오기, 왼쪽 클릭에도 메뉴가 열림 -->
                         <ui:Button x:Name="BtnEdition" Content="📚" Click="BtnEdition_Click" Padding="8,1" Margin="0,6,0,0" HorizontalAlignment="Right" FontSize="12"
                                    ToolTip="이미 번역된 판이 있으면 그 판의 말풍선을 그림째 가져온다냥.&#10;· 무검열판을 목록에 올리고 번역본 폴더를 고르라냥">
                             <ui:Button.ContextMenu>
@@ -240,7 +240,7 @@
                         <ui:Button.ContextMenu>
                             <ContextMenu Opened="ReviewMenu_Opened">
                                 <MenuItem Header="내보내기 (CSV)…" Click="ReviewExport_Click"/>
-                                <!-- 풍선 밖 효과음(ReviewSheet.IsOutsideSound)의 줄을 표에서 뺌. 누르는 즉시 설정에 남음 -->
+                                <!-- 풍선 밖 효과음 줄을 뺌, 누르면 바로 저장됨 -->
                                 <MenuItem x:Name="MnuReviewSkipSound" Header="풍선 밖 효과음 빼고 내보내기" IsCheckable="True" StaysOpenOnClick="True" Click="ReviewSkipSound_Click"
                                           ToolTip="켜 두면 풍선 밖의 효과음·신음은 표에 넣지 않는다냥. 들여올 때는 표에 있는 줄만 고친다냥"/>
                                 <MenuItem Header="들여와 고친 글 적용 (CSV)…" Click="ReviewImport_Click"/>
@@ -258,7 +258,7 @@
                     <ui:Button x:Name="BtnUpdate" Content="🎀 새 버전!" Click="BtnUpdate_Click"
                                Appearance="Caution" Padding="14,6" Margin="8,0,0,0" Visibility="Collapsed"/>
                 </StackPanel>
-                <!-- 상태 글: 자리가 좁으면 …으로 줄이고 전체는 툴팁으로 (긴 오류·안내가 창 밖으로 잘리지 않게) -->
+                <!-- 상태 글: 좁으면 …으로 줄이고 전체는 툴팁으로 -->
                 <TextBlock x:Name="TxtStatus" DockPanel.Dock="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                            ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                            Foreground="{DynamicResource NekoHint}" Text="준비 완료다냥 ♪"/>

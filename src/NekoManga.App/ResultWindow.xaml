@@ -545,8 +545,7 @@
                     </ScrollViewer>
                 </TabItem>
 
-                <!-- 손질 = 식자 전 원고 위의 손질 레이어에 직접 칠함 (2026-12-02 사용자 "반수동으로 역식할수있게 식질할때 사용하는 툴들").
-                     칠은 식자한 글 아래에 깔리고 따로 저장돼(.neko의 retouch.png) 다시 렌더링해도 남음. 코드는 ResultWindow.Retouch.cs -->
+                <!-- 손질: base 위 레이어에 칠함, 글 아래에 깔리고 따로 저장됨 -->
                 <TabItem x:Name="TabRetouch" Header="🖌 손질">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="4,6,8,4">
@@ -710,7 +709,7 @@
                                   MouseDown="Host_MouseDown" MouseUp="Host_MouseUp" MouseLeave="Host_MouseLeave"
                                   MouseMove="Host_MouseMove" Background="Transparent" Cursor="Cross">
                                 <Image x:Name="ImgView" Stretch="Fill" SnapsToDevicePixels="True"/>
-                                <!-- 손질 탭: 식자한 글만 담은 겹 (칠은 이 아래의 그림에 깔림) -->
+                                <!-- 손질 탭의 식자한 글 겹 (칠은 이 아래에 깔림) -->
                                 <Image x:Name="ImgLetter" Stretch="Fill" SnapsToDevicePixels="True" IsHitTestVisible="False" Visibility="Collapsed"/>
                                 <Canvas x:Name="Overlay" IsHitTestVisible="False"/>
                                 <!-- 조각의 성별 표시(2026-11-15): 재생성이 조각마다 어느 성별의 태그로 그리는지 — 눌러서 바꾼다(ResultWindow.Sex.cs).

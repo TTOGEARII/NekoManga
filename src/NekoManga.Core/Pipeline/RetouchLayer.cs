@@ -8,15 +8,14 @@ namespace NekoManga.Core.Pipeline;
 /// <param name="Opacity">불투명도 (0~1)</param>
 public readonly record struct RetouchBrush(int Radius, double Hardness, double Opacity);
 
-/// <summary>손질 레이어: 식자 전 원고(base) 위에 얹는 BGRA 그림과 얹은 결과(View), 되돌리기 기록</summary>
-/// <remarks>결과 창 손질 탭의 붓·복제 도장·원본 되살리기·채우기가 전부 여기에 색을 얹음 (알파 합성 over).
-/// base는 안 고침 (자동 결과 그대로라 레이어만 비우면 원래대로, 새로 만든 base에도 다시 얹을 수 있음).
-/// 한 획 안에서는 찍힌 자국의 알파 최댓값만 써서 겹쳐 칠해도 불투명도가 안 쌓임</remarks>
+/// <summary>손질 레이어: base 위에 얹는 BGRA 그림·얹은 결과(View)·되돌리기 기록</summary>
+/// <remarks>손질 탭의 모든 도구가 여기에 얹음, base는 안 고침.
+/// 한 획 안에선 알파 최댓값만 써서 겹쳐 칠해도 안 쌓임</remarks>
 public sealed class RetouchLayer : IDisposable
 {
     /// <summary>되돌릴 수 있는 걸음 수의 상한</summary>
     public const int MaxSteps = 50;
-    /// <summary>되돌리기·다시 실행 기록이 쥐는 바이트의 상한 (넘으면 오래된 걸음부터 버림)</summary>
+    /// <summary>되돌리기 기록의 바이트 상한 (넘으면 오래된 것부터 버림)</summary>
     public const long MaxUndoBytes = 256L << 20;
 
     private enum Kind { None, Brush, Clone, Restore }
@@ -40,7 +39,7 @@ public sealed class RetouchLayer : IDisposable
     private Point? _last;
     private Rect _strokeBox;
 
-    /// <summary>base 위에 레이어를 얹은 그림 (BGR). 획을 긋는 중만 미리보기고 그 밖에는 늘 <see cref="Composite(Mat, Mat)"/>와 같음</summary>
+    /// <summary>base에 레이어를 얹은 그림 (BGR, 획 중엔 미리보기)</summary>
     public Mat View { get; }
     /// <summary>손질 레이어 (BGRA, base와 같은 크기)</summary>
     public Mat Layer { get; }
@@ -63,9 +62,9 @@ public sealed class RetouchLayer : IDisposable
     }
 
     /// <summary>base 위의 손질 레이어를 만듦</summary>
-    /// <param name="baseImg">식자 전 원고 (BGR). 빌려 쓰므로 이 객체보다 오래 살아야 함</param>
-    /// <param name="layer">읽어 온 레이어 (BGRA, 같은 크기). 넘겨받아 가짐. null이면 빈 레이어</param>
-    /// <exception cref="ArgumentException">base가 BGR이 아니거나 레이어의 크기·채널이 다름</exception>
+    /// <param name="baseImg">식자 전 원고 (BGR, 빌림 — 이 객체보다 오래 살아야 함)</param>
+    /// <param name="layer">레이어 (BGRA, 넘겨받음), null이면 빈 레이어</param>
+    /// <exception cref="ArgumentException">크기·채널이 안 맞음</exception>
     public RetouchLayer(Mat baseImg, Mat? layer = null)
     {
         if (baseImg.Empty() || baseImg.Type() != MatType.CV_8UC3) throw new ArgumentException("base must be 8-bit BGR", nameof(baseImg));   // loc:none
@@ -78,13 +77,13 @@ public sealed class RetouchLayer : IDisposable
         if (layer != null) Composite(View, Layer);
     }
 
-    /// <summary>HasColor: 색으로 치는 채널 차의 하한 (흑백을 컬러 jpg로 저장한 어긋남은 이보다 작음) · 색 있는 픽셀의 몫 하한 · 줄여 볼 긴 변(px)</summary>
+    /// <summary>HasColor의 색 채널 차 하한·색 픽셀 몫 하한·줄여 볼 긴 변(px)</summary>
     private const int ColorChroma = 24, ColorProbeSide = 256;
     private const double ColorShare = 0.02;
 
-    /// <summary>그림에 색이 있는지 (흑백 원고인지 채색·컬러인지 가림)</summary>
+    /// <summary>그림에 색이 있는지 (흑백·컬러 가림)</summary>
     /// <param name="bgr">그림 (BGR)</param>
-    /// <returns>색이 뚜렷한 픽셀이 쪽의 2%를 넘으면 true</returns>
+    /// <returns>색 픽셀이 ColorShare를 넘으면 true</returns>
     /// <exception cref="ArgumentException">BGR 그림이 아님</exception>
     public static bool HasColor(Mat bgr)
     {
@@ -145,7 +144,7 @@ public sealed class RetouchLayer : IDisposable
     /// <param name="a">위 색의 알파 (0~255)</param>
     private static byte Mix(int under, int over, int a) => (byte)((over * a + under * (255 - a) + 127) / 255);
 
-    /// <summary>붓 자국 하나의 알파를 만듦: 가운데는 255, 단단함 × 반지름까지 꽉 차고 반지름 + 0.5에서 0</summary>
+    /// <summary>붓 자국 하나의 알파를 만듦 (단단함×반지름까지 꽉 참)</summary>
     /// <param name="radius">반지름 (px)</param>
     /// <param name="hardness">단단함 (0~1)</param>
     /// <returns>(2r+1)×(2r+1) 알파 (줄 차례)</returns>
@@ -175,7 +174,7 @@ public sealed class RetouchLayer : IDisposable
         _color = new Vec3b((byte)Math.Clamp(bgr.Val0, 0, 255), (byte)Math.Clamp(bgr.Val1, 0, 255), (byte)Math.Clamp(bgr.Val2, 0, 255));
     }
 
-    /// <summary>복제 도장 획을 시작함: 칠하는 자리의 색 = 획을 시작할 때 그림의 (그 자리 + delta)</summary>
+    /// <summary>복제 도장 획을 시작함 (시작 때 그림의 자리+delta 색)</summary>
     /// <param name="delta">원본 자리 − 칠하는 자리</param>
     public void BeginClone(RetouchBrush brush, Point delta)
     {
@@ -183,9 +182,9 @@ public sealed class RetouchLayer : IDisposable
         _delta = delta;
     }
 
-    /// <summary>원본 되살리기 획을 시작함: 칠하는 자리에 원고의 같은 자리 픽셀을 얹음</summary>
-    /// <param name="original">원고 (BGR, base와 같은 크기). 획이 끝날 때까지 살아 있어야 함</param>
-    /// <param name="keep">255 = 안 칠할 자리 (8U, 같은 크기). 없으면 null</param>
+    /// <summary>원본 되살리기 획을 시작함 (원고 픽셀을 얹음)</summary>
+    /// <param name="original">원고 (BGR, 획 끝까지 살아 있어야 함)</param>
+    /// <param name="keep">안 칠할 자리 (8U), 없으면 null</param>
     /// <exception cref="ArgumentException">크기·채널이 base와 안 맞음</exception>
     public void BeginRestore(RetouchBrush brush, Mat original, Mat? keep = null)
     {
@@ -209,7 +208,7 @@ public sealed class RetouchLayer : IDisposable
 
     /// <summary>획을 그 점까지 이음 (첫 부름은 점 하나)</summary>
     /// <param name="p">그림 좌표 (그림 밖이어도 됨)</param>
-    /// <returns>이번에 바뀐 자리 (그림 안), 바뀐 것이 없으면 빈 Rect</returns>
+    /// <returns>바뀐 자리, 없으면 빈 Rect</returns>
     public Rect StrokeTo(Point p)
     {
         if (!InStroke) return default;
@@ -264,7 +263,7 @@ public sealed class RetouchLayer : IDisposable
         return x2 < 0 ? default : new Rect(x1, y1, x2 - x1 + 1, y2 - y1 + 1);
     }
 
-    /// <summary>긋는 중인 획을 View의 그 자리에 미리 그림 (획을 시작할 때의 그림 위에 지금까지의 알파로)</summary>
+    /// <summary>긋는 중인 획을 View에 미리 그림</summary>
     private unsafe void Preview(Rect at)
     {
         for (int y = at.Y; y < at.Bottom; y++)
@@ -281,7 +280,7 @@ public sealed class RetouchLayer : IDisposable
         }
     }
 
-    /// <summary>이 획이 그 자리에 얹을 색 (붓 = 고른 색, 도장 = 시작 때 그림의 떨어진 자리, 되살리기 = 원고)</summary>
+    /// <summary>이 획이 그 자리에 얹을 색</summary>
     private unsafe void Color(int x, int y, out byte b, out byte g, out byte r)
     {
         byte* from;
@@ -295,7 +294,7 @@ public sealed class RetouchLayer : IDisposable
     }
 
     /// <summary>획을 끝냄: 레이어에 얹고 한 걸음으로 기록함</summary>
-    /// <returns>획이 바꾼 자리, 칠한 것이 없으면 빈 Rect (걸음도 안 남김)</returns>
+    /// <returns>바뀐 자리, 칠한 것이 없으면 빈 Rect</returns>
     public unsafe Rect EndStroke()
     {
         if (!InStroke) return default;
@@ -304,7 +303,7 @@ public sealed class RetouchLayer : IDisposable
         {
             if (box.Width == 0 || _opacity == 0)
             {
-                if (box.Width > 0) Recompose(box);   // 불투명도 0: 미리보기도 바뀐 것이 없지만 맞춰 둠
+                if (box.Width > 0) Recompose(box);   // 불투명도 0이면 미리보기만 되돌림
                 return default;
             }
             PushUndo(box);
@@ -330,7 +329,7 @@ public sealed class RetouchLayer : IDisposable
         }
     }
 
-    /// <summary>레이어의 한 픽셀 위에 색을 알파만큼 얹음 (알파 합성 over, 비프리멀티)</summary>
+    /// <summary>레이어 픽셀 위에 색을 알파만큼 얹음 (비프리멀티 over)</summary>
     /// <param name="layer">레이어 픽셀 (BGRA, 직접 고침)</param>
     /// <param name="sa">얹을 색의 알파 (1~255)</param>
     private static unsafe void Over(byte* layer, byte b, byte g, byte r, int sa)
@@ -338,7 +337,7 @@ public sealed class RetouchLayer : IDisposable
         int la = layer[3];
         if (sa == 255 || la == 0)
         {
-            // 아래가 비었거나 위가 꽉 참: 위 색 그대로
+            // 아래가 비었거나 위가 꽉 차면 위 색 그대로
             layer[0] = b; layer[1] = g; layer[2] = r; layer[3] = (byte)sa;
             return;
         }
@@ -349,7 +348,7 @@ public sealed class RetouchLayer : IDisposable
         layer[3] = (byte)outA;
     }
 
-    /// <summary>그림 조각을 레이어에 얹음 (채우기 결과), 한 걸음</summary>
+    /// <summary>채우기 결과 조각을 레이어에 얹음 (한 걸음)</summary>
     /// <param name="patchBgr">얹을 그림 (BGR, at 크기)</param>
     /// <param name="alpha">얹을 알파 (8U, at 크기)</param>
     /// <param name="at">얹을 자리 (그림 안)</param>
@@ -373,7 +372,7 @@ public sealed class RetouchLayer : IDisposable
         return at;
     }
 
-    /// <summary>레이어를 비움 (자동 결과로), 한 걸음</summary>
+    /// <summary>레이어를 비움 (한 걸음)</summary>
     /// <returns>바뀐 자리, 이미 비었으면 빈 Rect</returns>
     public Rect Clear()
     {
@@ -401,7 +400,7 @@ public sealed class RetouchLayer : IDisposable
     /// <returns>바뀐 자리, 다시 할 것이 없으면 빈 Rect</returns>
     public Rect Redo() => Step(_redo, _undo);
 
-    /// <summary>한쪽 기록의 마지막 조각을 레이어에 되돌려 놓고 지금 조각을 다른 쪽 기록에 넘김</summary>
+    /// <summary>한쪽 기록의 마지막 조각을 되돌리고 지금 조각을 다른 쪽에 넘김</summary>
     private Rect Step(List<(Rect At, Mat Before)> from, List<(Rect At, Mat Before)> to)
     {
         if (InStroke || from.Count == 0) return default;
@@ -417,7 +416,7 @@ public sealed class RetouchLayer : IDisposable
         return at;
     }
 
-    /// <summary>레이어의 그 자리 조각을 되돌리기 기록에 쌓음 (다시 실행 기록은 버림, 상한을 넘으면 오래된 걸음부터 버림)</summary>
+    /// <summary>그 자리 조각을 되돌리기 기록에 쌓음 (다시 실행 기록은 버림)</summary>
     private void PushUndo(Rect at)
     {
         foreach (var (_, patch) in _redo) { _historyBytes -= Bytes(patch); patch.Dispose(); }
@@ -439,7 +438,7 @@ public sealed class RetouchLayer : IDisposable
     /// <summary>조각이 쥔 바이트 수</summary>
     private static long Bytes(Mat m) => (long)m.Rows * m.Cols * m.ElemSize();
 
-    /// <summary>View의 그 자리를 base 위에 레이어를 얹은 그림으로 다시 씀</summary>
+    /// <summary>View의 그 자리를 base+레이어로 다시 씀</summary>
     private void Recompose(Rect at)
     {
         using (var from = new Mat(_base, at))

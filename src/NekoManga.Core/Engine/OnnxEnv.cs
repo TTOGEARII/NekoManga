@@ -68,7 +68,7 @@ public sealed class OnnxEnv(AppSettings settings) : IDisposable
     public bool GpuAllowed =>
         Allowed(settings.OnnxGpu, Environment.GetEnvironmentVariable("NEKO_FORCE_CPU") == "1", VramMb, JobUsesComfy ?? settings.UsesComfyApartFromTextRegen);
 
-    /// <summary>ComfyUI를 안 쓰는 실행이라면 GPU를 쓰는지 (러너가 엔진을 놓고 그래픽카드로 바꿀지 볼 때)</summary>
+    /// <summary>ComfyUI를 안 쓰는 실행이라면 GPU를 쓰는지</summary>
     public bool GpuAllowedWithoutComfy =>
         Allowed(settings.OnnxGpu, Environment.GetEnvironmentVariable("NEKO_FORCE_CPU") == "1", VramMb, usesComfy: false);
 

@@ -441,7 +441,7 @@ public static class BubbleSolver
         // 견줄 글자가 없어 글자다운지 못 따지므로, 어두운 것이 전부 절반 넘게 덮였을 때만 글자로 봄 (먹 바탕의 흰 글은 2~3할만 덮임)
         bool underCovered = glyphs.Count == 0;
         if (underCovered && extras.Any(e => e.Covered < MissedUnderCovered * e.Area)) return 0;
-        if (!underCovered && extras.Count > Math.Max(MissedMaxCount, MissedMaxPerGlyph * glyphs.Count)) return 0;   // 톤의 점처럼 잔 것이 깔린 상자 (장음처럼 생긴 조각까지 셈)
+        if (!underCovered && extras.Count > Math.Max(MissedMaxCount, MissedMaxPerGlyph * glyphs.Count)) return 0;   // 톤 점처럼 잔 것이 깔린 상자 (장음 꼴까지 셈)
 
         // 기준은 넓이로 무게를 준 가운뎃값 (마스크에 든 잔 조각이 기준을 끌어내리지 않게)
         double stroke = underCovered ? 0 : WeightedMedian(glyphs.Select(g => (g.Thick, g.Area)));
@@ -450,8 +450,8 @@ public static class BubbleSolver
         using var add = new Mat(bh, bw, MatType.CV_8UC1, Scalar.Black);
         using var growKernel = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(2 * MissedGrowPx + 1, 2 * MissedGrowPx + 1));
         int added = 0;
-        // 장음 "ー"는 글자보다 길어 아래 글자 꼴 규칙에 안 맞고 감지기도 글로 안 봐 안 지워지고 남음 → 상자에 그림이 섞여도 먼저 더함
-        // 쓰는 방향은 상자 모양으로 (세로로 길면 세로쓰기)
+        // 장음은 글자 꼴 규칙에 안 맞아 남으니 그림이 섞여도 먼저 더함
+        // 세로로 긴 상자면 세로쓰기
         bool vertical = bh >= bw;
         var glyphBoxes = glyphs.Select(g => g.Box).ToList();
         if (!underCovered)
@@ -465,7 +465,7 @@ public static class BubbleSolver
                 added += e.Area;
                 extras.RemoveAt(k);
             }
-        // 더한 것을 감지기 마스크처럼 넓혀 마스크에 넣음
+        // 더한 것을 감지기 마스크만큼 넓혀 넣음
         int Finish()
         {
             if (added == 0) return 0;
@@ -485,7 +485,7 @@ public static class BubbleSolver
             bool onMaskSide = (!cutL || left) && (!cutT || top) && (!cutR || right) && (!cutB || bottom);
             bool glyphLike = Math.Max(e.Box.Width, e.Box.Height) <= MissedSizeMax * dim && e.Thick <= MissedThickMax * stroke
                 && (cuts == 0 || (cuts == 1 && onMaskSide && e.Thick >= MissedCutThickMin * stroke));
-            if (!glyphLike) return Finish();   // 상자에 글 아닌 것이 있으면 장음 말고는 손대지 않음
+            if (!glyphLike) return Finish();   // 글 아닌 것이 있으면 장음만 더함
         }
 
         // 마스크에 닿은 것부터 더하고 더한 것에 닿은 것을 이어서 더함 (반만 덮인 줄의 아래 글자들)
@@ -522,12 +522,11 @@ public static class BubbleSolver
         return Finish();
     }
 
-    /// <summary>AddMissedStrokes 장음: 길이/폭 비 하한 · 길이 상한 (글자 크기의 배) · 마스크 글자와의 틈 상한 (글자 크기의 배)</summary>
+    /// <summary>장음 판정: 길이/폭 비 하한 · 길이 상한 · 글자와의 틈 상한 (글자 크기 배)</summary>
     internal const double DashAspectMin = 2.0, DashLengthMax = 8.0, DashGapMax = 1.0;
 
-    /// <summary>마스크 밖 어두운 성분이 마스크 글자와 한 기둥(줄)에서 이어진 장음 "ー"인지</summary>
-    /// <remarks>글 획만큼 가늘고 기둥(줄) 방향으로 길며, 상자 변에 안 잘리고, 마스크 글자의 폭(높이) 안에서 글자 크기 이내로 그 글자에 이어짐.
-    /// 기둥 옆을 지나는 머리카락·변에 잘린 테두리 조각은 아님</remarks>
+    /// <summary>마스크 밖 성분이 글자와 한 줄로 이어진 장음인지 봄</summary>
+    /// <remarks>기둥 옆 머리카락·변에 잘린 테두리 조각은 아님</remarks>
     /// <param name="box">성분 상자 (블록 좌표)</param>
     /// <param name="thick">성분 굵기</param>
     /// <param name="glyphs">마스크가 덮은 글자 상자들</param>
@@ -541,12 +540,12 @@ public static class BubbleSolver
     {
         if (box.X <= 0 || box.Y <= 0 || box.Right >= bw || box.Bottom >= bh) return false;   // 상자 변에 잘림
         if (thick > MissedThickMax * stroke || Math.Max(box.Width, box.Height) > DashLengthMax * dim) return false;
-        // 쓰는 방향으로 길쭉해야 함 (세로쓰기 상자의 가로 빗금·머리카락은 아님)
+        // 쓰는 방향으로 길쭉해야 함
         if (vertical ? box.Height < DashAspectMin * box.Width : box.Width < DashAspectMin * box.Height) return false;
         int cx = box.X + box.Width / 2, cy = box.Y + box.Height / 2;
         foreach (var g in glyphs)
         {
-            // 세로 장음은 글자 폭 안에서 위아래로, 가로 장음은 글자 높이 안에서 좌우로 이어짐
+            // 글자 폭(높이) 안에서 쓰는 방향으로 이어져야 함
             int gap = vertical ? Math.Max(0, Math.Max(g.Y - box.Bottom, box.Y - g.Bottom)) : Math.Max(0, Math.Max(g.X - box.Right, box.X - g.Right));
             bool inLine = vertical ? cx >= g.X && cx < g.Right : cy >= g.Y && cy < g.Bottom;
             if (inLine && gap <= DashGapMax * dim) return true;
@@ -840,17 +839,16 @@ public static class BubbleSolver
         return false;
     }
 
-    /// <summary>OnWhitePaper: 글 획 둘레 띠 (마스크에서 안쪽·바깥 px) · 띠에서 흰(≥ 200) 비율 하한 · 띠 최소 픽셀</summary>
+    /// <summary>OnWhitePaper: 둘레 띠 안쪽·바깥 px · 흰 비율 하한 · 띠 최소 픽셀</summary>
     internal const int PaperRingInner = 4, PaperRingOuter = 14, PaperRingMinPx = 30;
     internal const double PaperWhiteMin = 0.6;
 
-    /// <summary>블록 글이 흰 바탕 위에 쓰였는지 (글 획 둘레 띠의 흰 비율)</summary>
-    /// <remarks>가시 풍선 속 신음은 테두리가 열리거나 글에 바짝 붙어 <see cref="IsInBubble"/>이 못 잡지만 둘레가 거의 흼.
-    /// 풍선 밖 효과음은 대개 톤·그림 위라 둘레가 어두움</remarks>
+    /// <summary>블록 글이 흰 바탕 위에 쓰였는지 봄</summary>
+    /// <remarks>풍선 판정이 놓친 가시 풍선 속 신음을 잡으려 씀</remarks>
     /// <param name="img">쪽 그림 (BGR)</param>
     /// <param name="textMask">감지기 글자 마스크 (쪽 크기)</param>
     /// <param name="block">글자 블록 상자</param>
-    /// <returns>둘레가 흰 바탕이면 true (띠가 너무 작으면 false)</returns>
+    /// <returns>흰 바탕이면 true (띠가 작으면 false)</returns>
     public static bool OnWhitePaper(Mat img, Mat textMask, Rect block)
     {
         block &= new Rect(0, 0, img.Width, img.Height);
@@ -859,7 +857,7 @@ public static class BubbleSolver
         using var im = new Mat(img, win);
         using var gray = im.Channels() == 1 ? im.Clone() : im.CvtColor(ColorConversionCodes.BGR2GRAY);
         using var all = new Mat(textMask, win);
-        // 이 블록의 글 획만 띠의 중심으로 (이웃 블록 글은 띠에서만 뺌)
+        // 이 블록의 획만 띠 중심으로 (이웃 글은 띠에서 뺌)
         using var own = new Mat(win.Height, win.Width, MatType.CV_8UC1, Scalar.Black);
         var local = new Rect(block.X - win.X, block.Y - win.Y, block.Width, block.Height);
         using (var src = new Mat(textMask, block))
