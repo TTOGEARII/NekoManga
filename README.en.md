@@ -56,8 +56,8 @@ To fix a result, open **🔍 View & edit**:
 - 🖌 **Retouch** — Clean up leftover text by hand with the brush, clone stamp, or fill. Retouching is saved separately, so it stays after a rerender.
 - To fix translations on many pages, export them with **📑 CSV** in the main window, edit them, and import them back. Sound effects outside bubbles can be left out of the export.
 
-To take bubbles from a translated edition, add your pages (the uncensored edition) to the list and pick the translated edition's folder with **📚** on the **💬 Translation** card.
-NekoManga finds the same page, lines it up, and moves the lettering inside speech bubbles; text over artwork comes as a piece together with its background, with any censor marks in the piece cut out so the original shows there. Text that a censor mark touches stays as it is.
+To take bubbles from a translated edition, add your pages (the uncensored edition) to the list, pick the translated edition's folder with **📚** on the **💬 Translation** card, and start.
+Censor marks in the translated edition are found with the censor detector and left out. This can't be combined with colorization.
 
 To translate into English, open **⚙ Settings → 💬 Translation** and set **Translation language** to English. **Source language** can be Japanese or Chinese (Chinese editions of Japanese manga). Choose the interface language (Korean, English, 日本語) under **⚙ Settings → ℹ About**.
 
