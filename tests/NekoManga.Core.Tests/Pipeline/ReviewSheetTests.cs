@@ -7,8 +7,8 @@ namespace NekoManga.Core.Tests;
 /// 결과 파일·번호로 블록을 찾아 번역만 바꾼다. 쉼표·따옴표·줄바꿈이 든 글과 엑셀이 붙이는 BOM·CRLF를 그대로 견뎌야 한다.</summary>
 public class ReviewSheetTests
 {
-    private static TextBlockInfo B(string src, string tr, bool sfx = false, bool hidden = false) =>
-        new(0, 0, 10, 10, src, tr, 20, false, "#000000", Sfx: sfx, Hidden: hidden);
+    private static TextBlockInfo B(string src, string tr, bool sfx = false, bool hidden = false, int late = 0) =>
+        new(0, 0, 10, 10, src, tr, 20, false, "#000000", Sfx: sfx, Hidden: hidden, Late: late);
 
     private const string Out1 = @"C:\만화\vol1_neko\01_jpg.png";
     private const string Out2 = @"C:\a,b\02.png";   // 경로에 쉼표
@@ -119,5 +119,63 @@ public class ReviewSheetTests
         var rows = ReviewSheet.Parse("결과 파일,번호,원문,번역\rC:\\x\\01.png,1,원,번\rC:\\x\\01.png,2,원2,번2\r");   // CR만 쓰는 옛 맥 꼴
         Assert.Equal(2, rows.Count);
         Assert.Equal("번2", rows[1].Translation);
+    }
+
+
+    // ── 풍선 밖 효과음 빼고 내보내기 (2026-12-09 사용자 "번역본 csv 추출할때 효과음은 빼고 추출할수있도록" → 물음 창 "풍선 밖 것만") ──
+
+    [Theory]
+    [InlineData(false, 0, false)]                    // 대사
+    [InlineData(true, 0, true)]                      // 풍선 밖 효과음을 덮어 쓴 블록
+    [InlineData(false, LateBlocks.Marked, true)]     // 번역기가 효과음으로 표시한 풍선 밖 목소리 꼴 글
+    [InlineData(false, LateBlocks.Voice, true)]      // 풍선 밖 효과음으로 빠지던 목소리 꼴 글
+    [InlineData(false, LateBlocks.Found, false)]     // 다시 감지해 찾은 글은 대사일 수 있음
+    public void IsOutsideSound_FollowsTheAppsOwnSorting(bool sfx, int late, bool expected)
+    {
+        Assert.Equal(expected, ReviewSheet.IsOutsideSound(B("원", "번", sfx: sfx, late: late)));
+    }
+
+    private static List<(string OutPath, IReadOnlyList<TextBlockInfo> Blocks)> MixedPages() =>
+    [
+        (Out1, [B("대사 하나", "가"), B("ドン", "쿵", sfx: true), B("대사 둘", "나"), B("あっ", "앗", late: LateBlocks.Marked), B("はぁ", "하아", late: LateBlocks.Voice), B("놓친 글", "다", late: LateBlocks.Found)]),
+        (Out2, [B("ズズ", "스스", sfx: true)]),   // 소리 글뿐인 장
+    ];
+
+    [Fact]
+    public void Write_SkipOutsideSound_LeavesThoseRowsOut_AndKeepsTheNumbersOfTheRest()
+    {
+        var rows = ReviewSheet.Parse(ReviewSheet.Write(MixedPages(), skipOutsideSound: true));
+
+        // 번호는 블록 목록에서의 자리 그대로 (들여올 때 그 번호로 찾음) — 뺀 줄만큼 당기지 않음
+        Assert.Equal([(Out1, 1), (Out1, 3), (Out1, 6)], rows.Select(r => (r.OutPath, r.Index)));
+        Assert.Equal(["가", "나", "다"], rows.Select(r => r.Translation));
+    }
+
+    [Fact]
+    public void Write_Default_KeepsOutsideSoundRows()
+    {
+        Assert.Equal(7, ReviewSheet.Parse(ReviewSheet.Write(MixedPages())).Count);
+    }
+
+    [Fact]
+    public void Count_TellsWrittenAndSkippedRows()
+    {
+        Assert.Equal((3, 4), ReviewSheet.Count(MixedPages(), skipOutsideSound: true));
+        Assert.Equal((7, 0), ReviewSheet.Count(MixedPages(), skipOutsideSound: false));
+    }
+
+    [Fact]
+    public void Write_SkipOutsideSound_ThenApply_ChangesTheRightBlocks_AndLeavesTheSkippedOnesAlone()
+    {
+        IReadOnlyList<TextBlockInfo> blocks = [B("a", "가"), B("ドン", "쿵", sfx: true), B("b", "나")];
+        var edited = ReviewSheet.Parse(ReviewSheet.Write([(Out1, blocks)], skipOutsideSound: true))
+            .Select(r => r with { Translation = r.Translation + " 고침" }).ToList();
+
+        var (applied, changed, mismatched) = ReviewSheet.Apply(blocks, edited);
+
+        Assert.Equal(2, changed);
+        Assert.Equal(0, mismatched);
+        Assert.Equal(["가 고침", "쿵", "나 고침"], applied.Select(b => b.Translation));
+        Assert.Equal(blocks[1], applied[1]);   // 표에 없던 효과음 블록은 그대로
     }
 }

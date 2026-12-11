@@ -226,7 +226,7 @@
                     <ui:Button x:Name="BtnReviewSheet" Content="📑 번역 표" Click="BtnReviewSheet_Click" Padding="14,6" Margin="8,0,0,0"
                                ToolTip="번역을 CSV로 내보내 엑셀에서 고친 뒤 들여오면 그 장들을 다시 식자한다냥">
                         <ui:Button.ContextMenu>
-                            <ContextMenu>
+                            <ContextMenu Opened="ReviewMenu_Opened">
                                 <MenuItem Header="내보내기 (CSV)…" Click="ReviewExport_Click"/>
                                 <MenuItem Header="들여와 고친 글 적용 (CSV)…" Click="ReviewImport_Click"/>
                                 <Separator/>
@@ -240,6 +240,9 @@
                     <ui:Button x:Name="BtnRemoveSel" Content="선택 삭제" Click="BtnRemoveSel_Click" Padding="14,6" Margin="8,0,0,0"
                                ToolTip="목록에서만 뺀다냥 (파일은 그대로) — Delete 키로도 된다냥"/>
                     <ui:Button x:Name="BtnClear" Content="목록 비우기" Click="BtnClear_Click" Padding="14,6" Margin="8,0,0,0"/>
+                                <!-- 풍선 밖 효과음(ReviewSheet.IsOutsideSound)의 줄을 표에서 뺌. 누르는 즉시 설정에 남음 -->
+                                <MenuItem x:Name="MnuReviewSkipSound" Header="풍선 밖 효과음 빼고 내보내기" IsCheckable="True" StaysOpenOnClick="True" Click="ReviewSkipSound_Click"
+                                          ToolTip="켜 두면 풍선 밖의 효과음·신음은 표에 넣지 않는다냥. 들여올 때는 표에 있는 줄만 고친다냥"/>
                     <ui:Button x:Name="BtnUpdate" Content="🎀 새 버전!" Click="BtnUpdate_Click"
                                Appearance="Caution" Padding="14,6" Margin="8,0,0,0" Visibility="Collapsed"/>
                 </StackPanel>

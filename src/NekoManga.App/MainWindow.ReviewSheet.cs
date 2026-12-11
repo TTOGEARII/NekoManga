@@ -17,6 +17,18 @@ public partial class MainWindow
         if (sender is FrameworkElement { ContextMenu: { } menu } el) { menu.PlacementTarget = el; menu.IsOpen = true; }
     }
 
+
+    /// <summary>[번역 표] 메뉴가 열릴 때 체크 칸을 설정에 맞춤</summary>
+    private void ReviewMenu_Opened(object sender, RoutedEventArgs e) => MnuReviewSkipSound.IsChecked = App.Settings.ReviewSheetSkipSound;
+
+    /// <summary>[풍선 밖 효과음 빼고 내보내기] 체크: 누르는 즉시 설정에 남김</summary>
+    private void ReviewSkipSound_Click(object sender, RoutedEventArgs e)
+    {
+        App.Settings.ReviewSheetSkipSound = MnuReviewSkipSound.IsChecked;
+        try { App.Settings.Save(); }
+        catch (Exception ex) { TxtStatus.Text = Loc.F($"설정 저장 실패: {ex.Message}"); }   // 못 써도 이번 실행에는 반영됨
+    }
+
     /// <summary>식자가 끝난 장의 번역 블록을 CSV로 내보냄 (엑셀용 UTF-8 BOM)</summary>
     private void ReviewExport_Click(object sender, RoutedEventArgs e)
     {
@@ -28,6 +40,10 @@ public partial class MainWindow
             catch { }   // 잠기거나 깨진 사이드카는 그 장을 표에서 뺌
         }
         if (pages.Count == 0) { TxtStatus.Text = Loc.T("내보낼 번역이 없다냥 — 식자까지 끝난 장이 없다냥"); return; }
+        bool skipSound = App.Settings.ReviewSheetSkipSound;
+        var (rowCount, skipped) = ReviewSheet.Count(pages, skipSound);
+        // 풍선 밖 효과음을 빼니 남는 줄이 없으면 파일을 안 만듦
+        if (rowCount == 0) { TxtStatus.Text = Loc.T("내보낼 줄이 없다냥 — 풍선 밖 효과음뿐이다냥"); return; }
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
             Filter = Loc.T("CSV 파일") + "|*.csv",
@@ -37,8 +53,10 @@ public partial class MainWindow
         if (dlg.ShowDialog(this) != true) return;
         try
         {
-            File.WriteAllText(dlg.FileName, ReviewSheet.Write(pages), new UTF8Encoding(true));
-            TxtStatus.Text = Loc.F($"번역 검수 표를 저장했다냥: {pages.Count}장 {pages.Sum(p => p.Blocks.Count)}블록 — 엑셀에서 '번역' 칸만 고쳐 들여오라냥");
+            File.WriteAllText(dlg.FileName, ReviewSheet.Write(pages, skipSound), new UTF8Encoding(true));
+            TxtStatus.Text = skipped > 0
+                ? Loc.F($"번역 검수 표를 저장했다냥: {pages.Count}장 {rowCount}블록 (풍선 밖 효과음 {skipped}줄은 뺐다냥) — 엑셀에서 '번역' 칸만 고쳐 들여오라냥")
+                : Loc.F($"번역 검수 표를 저장했다냥: {pages.Count}장 {rowCount}블록 — 엑셀에서 '번역' 칸만 고쳐 들여오라냥");
         }
         catch (Exception ex) { TxtStatus.Text = Loc.T("검수 표 저장 실패다냥: ") + ex.Message; }
     }

@@ -16,16 +16,37 @@ public static class ReviewSheet
 
     /// <summary>검수 표 CSV 글을 만듦</summary>
     /// <param name="pages">결과 파일 경로와 그 장의 블록 목록</param>
-    /// <returns>머리 줄 + 블록마다 한 줄인 CSV 글</returns>
-    public static string Write(IEnumerable<(string OutPath, IReadOnlyList<TextBlockInfo> Blocks)> pages)
+    /// <param name="skipOutsideSound">풍선 밖 소리 글(IsOutsideSound)의 줄을 뺄지</param>
+    /// <returns>머리 줄 + 블록마다 한 줄인 CSV 글. 번호는 블록 목록의 자리라 줄을 빼도 안 당겨짐 (들여올 때 그 번호로 찾음)</returns>
+    public static string Write(IEnumerable<(string OutPath, IReadOnlyList<TextBlockInfo> Blocks)> pages, bool skipOutsideSound = false)
     {
         var sb = new StringBuilder();
         sb.Append(Header).Append("\r\n");
         foreach (var (outPath, blocks) in pages)
             for (int i = 0; i < blocks.Count; i++)
+            {
+                // 풍선 밖 소리 글은 빼 달라고 했으면 줄을 안 적음
+                if (skipOutsideSound && IsOutsideSound(blocks[i])) continue;
                 sb.Append(Quote(outPath)).Append(',').Append(i + 1).Append(',')
                   .Append(Quote(blocks[i].SourceText ?? "")).Append(',').Append(Quote(blocks[i].Translation ?? "")).Append(',').Append(Quote(CheckWord(blocks[i]))).Append("\r\n");
+            }
         return sb.ToString();
+    }
+
+    /// <summary>풍선 밖 소리 글인지: 앱이 풍선 밖 효과음으로 가른 블록 (덮어 쓴 효과음, 목소리 꼴이라 늦게 번역한 신음·한숨)</summary>
+    /// <remarks>풍선 안의 신음·감탄과 다시 감지해 찾은 글(LateBlocks.Found)은 대사로 봄 (사용자 결정)</remarks>
+    /// <returns>풍선 밖 소리 글이면 true</returns>
+    public static bool IsOutsideSound(TextBlockInfo b) => b.Sfx || b.Late is LateBlocks.Marked or LateBlocks.Voice;
+
+    /// <summary>표에 적힐 줄 수와 빠질 줄 수를 셈</summary>
+    /// <returns>(적힐 줄, 풍선 밖 소리 글이라 빠질 줄)</returns>
+    public static (int Rows, int Skipped) Count(IEnumerable<(string OutPath, IReadOnlyList<TextBlockInfo> Blocks)> pages, bool skipOutsideSound)
+    {
+        int rows = 0, skipped = 0;
+        foreach (var (_, blocks) in pages)
+            foreach (var b in blocks)
+                if (skipOutsideSound && IsOutsideSound(b)) skipped++; else rows++;
+        return (rows, skipped);
     }
 
     /// <summary>'확인' 칸의 글 (검수할 줄만, 아니면 빈 글)</summary>

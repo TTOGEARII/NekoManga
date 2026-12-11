@@ -430,6 +430,9 @@ public class AppSettings
     /// <summary>결과 창 오른쪽 패널의 '안내' 카드(단축키 표)를 펼쳐 둘지. 기본 접힘 (사용자 결정)</summary>
     /// <remarks>제목 띠를 누르면 바로 저장돼 다음 창도 같은 상태로 뜸 (ResultWindow.ShowGuide)</remarks>
     public bool ResultGuideOpen { get; set; } = false;
+    /// <summary>번역 표(CSV)를 내보낼 때 풍선 밖 효과음(ReviewSheet.IsOutsideSound)의 줄을 뺄지. 기본 끔 (전처럼 블록 전부)</summary>
+    /// <remarks>메인 창 [번역 표] 메뉴의 체크 칸을 누르면 바로 저장됨</remarks>
+    public bool ReviewSheetSkipSound { get; set; } = false;
 
     // ── 기타 ──────────────────────────────────────────────────
     /// <summary>civitai 모델(채색 체크포인트) 다운로드용 API 키. 로그인이 필요한 모델 대비 (선택)</summary>

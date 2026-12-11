@@ -251,6 +251,14 @@ public class AppSettingsTests
         Assert.False(new AppSettings().ResultGuideOpen);
     }
 
+
+    [Fact]
+    public void Defaults_ReviewSheetSkipSound_IsFalse_SoTheSheetHoldsEveryBlockUntilAsked()
+    {
+        // 번역 표는 전처럼 블록 전부를 내보냄 — [풍선 밖 효과음 빼고 내보내기]를 켜면 설정에 남음 (2026-12-09)
+        Assert.False(new AppSettings().ReviewSheetSkipSound);
+    }
+
     [Fact]
     public void Defaults_RegenWhiteRetries_IsTwo_SoAFlatWhitePieceIsRedrawnUpToTwice()
     {
