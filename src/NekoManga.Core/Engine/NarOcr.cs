@@ -161,7 +161,7 @@ internal sealed class NarVocab
 /// <summary>manga-ocr-nar-small로 말풍선 블록을 통째로 읽음 (일본어만, 65자까지, 넘으면 <see cref="NarSplit"/>이 가름)</summary>
 /// <remarks>모델 muscgab/manga-ocr-nar-small, 가중치 라이선스 CC BY-NC-SA 4.0(비영리)
 /// 비영리 개인 프로젝트라 모델 릴리스에 원본 그대로 재배포 (고지는 ComponentCatalog, 사용자 결정)
-/// 상업용은 Hayai OCR(Apache-2.0)·manga-ocr 고름</remarks>
+/// 상업용은 Hayai OCR(Apache-2.0) 고름</remarks>
 public class NarOcr(OnnxEnv env) : ITextRecognizer
 {
     public const string ModelFile = "ocr_nar.onnx";

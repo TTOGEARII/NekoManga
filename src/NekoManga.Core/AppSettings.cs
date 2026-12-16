@@ -351,13 +351,13 @@ public class AppSettings
     /// <summary>IPAdapter(표지 주입) 적용 끝 지점 (0~1). 높을수록 끝까지 표지 색이 유지됨</summary>
     public double IpaEndAt { get; set; } = 0.9;
 
-    // ── 번역 (내장 엔진: CTD + 글자 읽기(manga-ocr-nar-small · Hayai OCR · manga-ocr) + LaMa) ────────────────
+    // ── 번역 (내장 엔진: CTD + 글자 읽기(manga-ocr-nar-small · Hayai OCR) + LaMa) ────────────────
     /// <summary>"Google"(무료, 기본) | "DeepL" | "DeepSeek" | "Grok" (뒤 셋은 API 키 필요)</summary>
     public string TranslateEngine { get; set; } = "Google";
-    /// <summary>글자 읽기(OCR) 엔진: "NarSmall"(기본) | "Hayai" | "MangaOcr"</summary>
+    /// <summary>글자 읽기(OCR) 엔진: "NarSmall"(기본) | "Hayai"</summary>
     /// <remarks>
     /// NarSmall = manga-ocr-nar-small (빠르고 손글씨도 잘 읽음. 가중치는 CC BY-NC-SA 4.0)
-    /// Hayai = Hayai OCR v2.7 Supernova (Apache-2.0. CPU에서만 돌아 느리지만 65자 넘는 글도 읽음), MangaOcr = 옛 엔진
+    /// Hayai = Hayai OCR v2.7 Supernova (Apache-2.0. CPU에서만 돌아 느리지만 65자 넘는 글도 읽음)
     /// 고른 엔진의 모델만 받음 (ComponentInstaller.IsWanted). 모델이 없으면 다른 엔진으로 안 넘어가고 번역이 준비 안 된 것으로 봄
     /// Hayai를 고를 수 있게 한 것은 사용자 결정
     /// </remarks>
@@ -582,7 +582,7 @@ public class AppSettings
         if (SfxMode is not ("Keep" or "Replace" or "Review")) SfxMode = "Keep";   // 모르는 값은 끔 (효과음을 그대로 둠)
         if (SfxCodexModel is null || !System.Text.RegularExpressions.Regex.IsMatch(SfxCodexModel, @"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}\z")) SfxCodexModel = "gpt-5.6-sol";
         if (SfxCodexEffort is not ("none" or "low" or "medium" or "high" or "xhigh" or "max" or "ultra")) SfxCodexEffort = "low";
-        if (OcrEngine is not ("NarSmall" or "Hayai" or "MangaOcr")) OcrEngine = "NarSmall";
+        if (OcrEngine is not ("NarSmall" or "Hayai")) OcrEngine = "NarSmall";   // 삭제한 옛 엔진(MangaOcr)을 고른 파일도 기본으로 (사용자 결정)
         // 옛 '강력'(SDXL+LoRA)·DeepCream 모드는 2026-10-19 폐기 — 둘 다 기본(내장 LaMa)으로 돌린다
         // ComfyLama(엔진 LaMa)는 2026-11-12 사용자 선택으로 삭제 — 기본으로. '이전 방식' 감지 엔진(DecensorEngine)도 같이 삭제(옛 json의 키는 무시된다)
         if (DecensorMode is not ("Basic" or "ComfyRegen" or "ComfyCustom")) DecensorMode = "Basic";

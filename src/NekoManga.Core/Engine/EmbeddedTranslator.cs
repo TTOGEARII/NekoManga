@@ -195,7 +195,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     // 쓰는 엔진 하나만 씀 (모델이 없어도 다른 엔진으로 안 넘어감)
     private readonly ITextRecognizer _ocr = settings.OcrEngineInUse switch
     {
-        "PpOcr" => new PpOcr(env), "MangaOcr" => new MangaOcr(env), "Hayai" => new HayaiOcr(env), _ => new NarOcr(env),
+        "PpOcr" => new PpOcr(env), "Hayai" => new HayaiOcr(env), _ => new NarOcr(env),
     };
     private readonly LamaInpainter _lama = new(env, unfusedOnGpu: true);   // 글자 지우기용 LaMa (GPU는 그래프 융합을 끔, 융합하면 GPU가 멈춤)
 
@@ -1801,7 +1801,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     }
 
     /// <summary>OCR 결과가 원문 언어의 글처럼 보이는지 (글자 중 원문 문자 집합의 비율이 절반 이상)</summary>
-    /// <remarks>일본어는 가나·한자, 중국어는 한자, 한국어는 한글·한자, 그 외는 Letter로 셈. manga-ocr이 잡음·영문 손글씨("END")에도 'Ekゅ' 같은 환각을 내서 한 글자 포함으로는 못 거름</remarks>
+    /// <remarks>일본어는 가나·한자, 중국어는 한자, 한국어는 한글·한자, 그 외는 Letter로 셈. 글자 읽기가 잡음·영문 손글씨("END")에도 'Ekゅ' 같은 환각을 내서 한 글자 포함으로는 못 거름</remarks>
     /// <param name="text">OCR 글</param>
     /// <returns>원문 언어의 글이면 true</returns>
     /// <summary>블록 조각들을 읽음 (중국어면 닮은 가나를 한자로 손질)</summary>

@@ -124,6 +124,7 @@ public class AppSettingsTests
     [InlineData(nameof(AppSettings.OnnxGpu), "\"Maybe\"")]
     [InlineData(nameof(AppSettings.OcrEngine), "\"Tesseract\"")]        // 모르는 글자 읽기 엔진
     [InlineData(nameof(AppSettings.OcrEngine), "null")]
+    [InlineData(nameof(AppSettings.OcrEngine), "\"MangaOcr\"")]         // 삭제한 옛 manga-ocr를 고른 파일은 기본 엔진으로 (사용자 결정)
     [InlineData(nameof(AppSettings.TranslateHonorifics), "\"keep\"")]    // 번역 지침 — 대소문자가 다른 값·모르는 값
     [InlineData(nameof(AppSettings.TranslateHonorifics), "null")]
     [InlineData(nameof(AppSettings.TranslateTone), "\"직역\"")]
@@ -157,7 +158,6 @@ public class AppSettingsTests
     [InlineData(nameof(AppSettings.TranslateEngine), "DeepL")]
     [InlineData(nameof(AppSettings.TranslateEngine), "DeepSeek")]
     [InlineData(nameof(AppSettings.TranslateEngine), "Grok")]
-    [InlineData(nameof(AppSettings.OcrEngine), "MangaOcr")]
     [InlineData(nameof(AppSettings.OcrEngine), "Hayai")]
     [InlineData(nameof(AppSettings.TranslateHonorifics), "Natural")]
     [InlineData(nameof(AppSettings.TranslateHonorifics), "Drop")]

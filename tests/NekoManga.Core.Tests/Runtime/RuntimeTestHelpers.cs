@@ -35,7 +35,7 @@ internal static class RuntimeTestHelpers
     private static readonly Dictionary<string, string> ValidAlternates = new()
     {
         [nameof(AppSettings.TranslateEngine)] = "DeepSeek",
-        [nameof(AppSettings.OcrEngine)] = "MangaOcr",        // Hayai|MangaOcr — 그 밖은 Hayai로 돌아온다(글자 읽기 엔진, 2026-11-27)
+        [nameof(AppSettings.OcrEngine)] = "Hayai",           // NarSmall|Hayai — 그 밖은 NarSmall로 돌아온다(글자 읽기 엔진)
         [nameof(AppSettings.TranslateHonorifics)] = "Drop",   // Keep|Natural|Drop — 번역 지침(2026-11-27)
         [nameof(AppSettings.TranslateTone)] = "Literal",       // Natural|Literal
         [nameof(AppSettings.LetterSizeMode)] = "Fit",          // Source|Fit — 원문 글자 크기에 맞추기(2026-11-27)

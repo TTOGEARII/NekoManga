@@ -3,27 +3,26 @@ using NekoManga.Core.Runtime;
 
 namespace NekoManga.Core.Tests;
 
-/// <summary>글자 읽기 엔진 고르기(설정 <see cref="AppSettings.OcrEngine"/>, 2026-11-27): 기본은 manga-ocr-nar-small, Hayai OCR과 전의 manga-ocr도 고를 수 있다.
+/// <summary>글자 읽기 엔진 고르기(설정 <see cref="AppSettings.OcrEngine"/>, 2026-11-27): 기본은 manga-ocr-nar-small, Hayai OCR도 고를 수 있다(전의 manga-ocr는 2026-12-16 사용자 결정으로 삭제).
 /// 고른 엔진의 모델만 받고, 고른 엔진의 모델이 없으면 다른 엔진으로 조용히 넘어가지 않는다(번역이 준비되지 않은 것으로 본다).</summary>
 public class OcrEngineChoiceTests
 {
     private static readonly Component[] Nar = [ComponentCatalog.ModelNarOcr, ComponentCatalog.ModelNarVocab];
     private static readonly Component[] Hayai =
         [ComponentCatalog.ModelHayaiPrefill, ComponentCatalog.ModelHayaiDecode, ComponentCatalog.ModelHayaiPos, ComponentCatalog.ModelHayaiTokenizer];
-    private static readonly Component[] Manga = [ComponentCatalog.ModelOcrEncoder, ComponentCatalog.ModelOcrDecoder, ComponentCatalog.ModelOcrVocab];
 
     // 중국어 원고의 글자 읽기 (2026-12-09): 고르는 엔진이 아니라 원문 언어가 중국어면 쓰는 엔진
     private static readonly Component[] Pp = [ComponentCatalog.ModelPpOcrDet, ComponentCatalog.ModelPpOcrRec, ComponentCatalog.ModelPpOcrDict];
 
-    private static Component[] ModelsOf(string engine) => engine switch { "NarSmall" => Nar, "Hayai" => Hayai, "PpOcr" => Pp, _ => Manga };
+    private static Component[] ModelsOf(string engine) => engine switch { "NarSmall" => Nar, "Hayai" => Hayai, "PpOcr" => Pp, _ => throw new ArgumentException(engine) };
     private static string[] FilesOf(string engine) => engine switch
     {
         "NarSmall" => NarOcr.Files,
         "Hayai" => HayaiOcr.Files,
         "PpOcr" => PpOcr.Files,
-        _ => [MangaOcr.EncoderFile, MangaOcr.DecoderFile, MangaOcr.VocabFile],
+        _ => throw new ArgumentException(engine),
     };
-    private static readonly string[] Engines = ["NarSmall", "Hayai", "MangaOcr"];
+    private static readonly string[] Engines = ["NarSmall", "Hayai"];
 
     [Fact]
     public void Default_IsNarSmall()
@@ -36,11 +35,10 @@ public class OcrEngineChoiceTests
     {
         Assert.Equal(Nar, ComponentCatalog.All.Where(c => c.Ocr == "NarSmall"));
         Assert.Equal(Hayai, ComponentCatalog.All.Where(c => c.Ocr == "Hayai"));
-        Assert.Equal(Manga, ComponentCatalog.All.Where(c => c.Ocr == "MangaOcr"));
         Assert.Equal(Pp, ComponentCatalog.All.Where(c => c.Ocr == "PpOcr"));
-        Assert.Equal(Nar.Length + Hayai.Length + Manga.Length + Pp.Length, ComponentCatalog.All.Count(c => c.Ocr != null));
+        Assert.Equal(Nar.Length + Hayai.Length + Pp.Length, ComponentCatalog.All.Count(c => c.Ocr != null));
         // 번역에 쓰는 모델이라 ComfyUI 없이 받는 묶음에 든다
-        Assert.All(Nar.Concat(Hayai).Concat(Manga).Concat(Pp), c => Assert.False(c.ForComfy));
+        Assert.All(Nar.Concat(Hayai).Concat(Pp), c => Assert.False(c.ForComfy));
     }
 
     [Fact]
@@ -69,7 +67,6 @@ public class OcrEngineChoiceTests
     [Theory]
     [InlineData("NarSmall")]
     [InlineData("Hayai")]
-    [InlineData("MangaOcr")]
     public void IsWanted_OnlyTheChosenEnginesOcrModels(string engine)
     {
         using var t = new TempDir();
@@ -83,25 +80,24 @@ public class OcrEngineChoiceTests
     [Fact]
     public void MissingEngine_AsksOnlyForTheChosenEnginesModels()
     {
-        // v1.18.1까지 쓰던 PC: manga-ocr 모델은 있고 새 엔진들의 모델은 없다
+        // 글자 읽기 모델이 하나도 없는 PC (옛 manga-ocr만 쓰던 PC도 같음): 고른 엔진의 모델만 받는다
         using var t = new TempDir();
-        var s = new AppSettings { RuntimeRoot = t.At("rt"), OcrEngine = "MangaOcr" };
+        var s = new AppSettings { RuntimeRoot = t.At("rt"), OcrEngine = "NarSmall" };
         var installer = new ComponentInstaller(s);
         foreach (var c in ComponentCatalog.EngineComponents.Except(Nar).Except(Hayai)) RuntimeTestHelpers.Touch(installer.Resolve(c.Probe));
 
-        Assert.Empty(installer.MissingEngine());              // manga-ocr를 고른 채면 더 받을 것이 없다
-
-        s.OcrEngine = "NarSmall";
-        Assert.Equal(Nar, installer.MissingEngine());         // 기본 엔진으로 가면 그 모델 둘만 받는다(Hayai의 것은 받지 않는다)
+        Assert.Equal(Nar, installer.MissingEngine());         // 기본 엔진이면 그 모델 둘만 받는다(Hayai의 것은 받지 않는다)
 
         s.OcrEngine = "Hayai";
         Assert.Equal(Hayai, installer.MissingEngine());
+
+        foreach (var c in Hayai) RuntimeTestHelpers.Touch(installer.Resolve(c.Probe));
+        Assert.Empty(installer.MissingEngine());              // 고른 엔진의 모델이 있으면 더 받을 것이 없다
     }
 
     [Theory]
     [InlineData("NarSmall")]
     [InlineData("Hayai")]
-    [InlineData("MangaOcr")]
     public void Translator_IsReady_OnlyWithTheChosenEnginesModels(string engine)
     {
         // 다른 엔진의 모델만 있는 PC에서는 준비되지 않은 것이다 — 있는 엔진으로 조용히 읽지 않는다
@@ -118,16 +114,16 @@ public class OcrEngineChoiceTests
     }
 
 
-    // ── 중국어 원고 (2026-12-09 사용자 "중국어 번역 기능도 같이 넣어주고" → 물음 창 "중국어 원고를 번역"): 일본어 엔진 셋은 중국어를 못 읽어 전용 엔진으로 읽는다 ──
+    // ── 중국어 원고 (2026-12-09 사용자 "중국어 번역 기능도 같이 넣어주고" → 물음 창 "중국어 원고를 번역"): 일본어 엔진은 중국어를 못 읽어 전용 엔진으로 읽는다 ──
 
     [Theory]
     [InlineData("ja", "NarSmall", "NarSmall")]
     [InlineData("ja", "Hayai", "Hayai")]
     [InlineData("zh", "NarSmall", "PpOcr")]
-    [InlineData("zh", "MangaOcr", "PpOcr")]       // 고른 엔진과 상관없이
+    [InlineData("zh", "Hayai", "PpOcr")]          // 고른 엔진과 상관없이
     [InlineData("zh-Hans", "Hayai", "PpOcr")]     // 지역·문자 꼬리표가 붙어도
     [InlineData("zho", "NarSmall", "PpOcr")]
-    [InlineData("en", "MangaOcr", "MangaOcr")]    // 그 밖의 원문 언어는 전과 같이 고른 엔진
+    [InlineData("en", "Hayai", "Hayai")]          // 그 밖의 원문 언어는 전과 같이 고른 엔진
     public void OcrEngineInUse_IsTheChineseReaderForChineseSource_OtherwiseTheChosenEngine(string source, string chosen, string expected)
     {
         Assert.Equal(expected, new AppSettings { TranslateSource = source, OcrEngine = chosen }.OcrEngineInUse);
@@ -145,7 +141,6 @@ public class OcrEngineChoiceTests
     [Theory]
     [InlineData("NarSmall")]
     [InlineData("Hayai")]
-    [InlineData("MangaOcr")]
     public void IsWanted_ChineseSource_WantsOnlyTheChineseReadersModels_WhateverEngineIsChosen(string chosen)
     {
         using var t = new TempDir();
@@ -156,7 +151,7 @@ public class OcrEngineChoiceTests
         s.TranslateSource = "zh";
 
         Assert.All(Pp, c => Assert.True(installer.IsWanted(c)));
-        Assert.All(Nar.Concat(Hayai).Concat(Manga), c => Assert.False(installer.IsWanted(c)));   // 못 읽는 일본어 엔진의 모델은 받으라고 하지 않음
+        Assert.All(Nar.Concat(Hayai), c => Assert.False(installer.IsWanted(c)));   // 못 읽는 일본어 엔진의 모델은 받으라고 하지 않음
         Assert.All(ComponentCatalog.All.Where(c => c.Ocr == null && !c.SfxOnly), c => Assert.True(installer.IsWanted(c)));
     }
 
@@ -167,7 +162,7 @@ public class OcrEngineChoiceTests
         using var t = new TempDir();
         var s = new AppSettings { RuntimeRoot = t.At("rt") };
         var installer = new ComponentInstaller(s);
-        foreach (var c in ComponentCatalog.EngineComponents.Except(Hayai).Except(Manga).Except(Pp)) RuntimeTestHelpers.Touch(installer.Resolve(c.Probe));
+        foreach (var c in ComponentCatalog.EngineComponents.Except(Hayai).Except(Pp)) RuntimeTestHelpers.Touch(installer.Resolve(c.Probe));
         Assert.Empty(installer.MissingEngine());
 
         s.TranslateSource = "zh";

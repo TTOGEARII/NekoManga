@@ -54,7 +54,7 @@ public static class ComponentCatalog
 {
     public const string ComfyDirName = "ComfyUI_windows_portable";
 
-    // ── 내장 엔진 모델 (번역·검열 감지·기본 검열제거 — 필수, 총 ~0.8GB: 글자 읽기를 기본(manga-ocr-nar-small)으로 받을 때. Hayai OCR이면 ~1.0GB, manga-ocr면 ~1.1GB) ──
+    // ── 내장 엔진 모델 (번역·검열 감지·기본 검열제거 — 필수, 총 ~0.8GB: 글자 읽기를 기본(manga-ocr-nar-small)으로 받을 때. Hayai OCR이면 ~1.0GB) ──
     public static readonly Component ModelCtd = new(
         "model-ctd", Loc.Key("텍스트 감지 모델 (comictextdetector)"), ComponentKind.File,
         "https://huggingface.co/dreMaz/mit_models/resolve/main/comictextdetector.pt.onnx",
@@ -150,22 +150,6 @@ public static class ComponentCatalog
         PpOcrRepo + "/ppocrv6_dict.txt",
         "models/ppocr_dict.txt", "models/ppocr_dict.txt", 76_327,
         Sha256: "4f0f8971ecb95e3a4d278985d6eaac154413e81fda0b4c941db17389580e9e9b", Ocr: "PpOcr");
-
-    // ── 글자 읽기: manga-ocr (설정에서 고르면 받음) ──
-    public static readonly Component ModelOcrEncoder = new(
-        "model-ocr-enc", Loc.Key("글자 인식 모델 1/2 (manga-ocr)"), ComponentKind.File,
-        "https://huggingface.co/mayocream/manga-ocr-onnx/resolve/main/encoder_model.onnx",
-        "models/ocr_encoder.onnx", "models/ocr_encoder.onnx", 343_455_000, Ocr: "MangaOcr");
-
-    public static readonly Component ModelOcrDecoder = new(
-        "model-ocr-dec", Loc.Key("글자 인식 모델 2/2 (manga-ocr)"), ComponentKind.File,
-        "https://huggingface.co/mayocream/manga-ocr-onnx/resolve/main/decoder_model.onnx",
-        "models/ocr_decoder.onnx", "models/ocr_decoder.onnx", 117_481_000, Ocr: "MangaOcr");
-
-    public static readonly Component ModelOcrVocab = new(
-        "model-ocr-vocab", Loc.Key("글자 인식 사전 (manga-ocr)"), ComponentKind.File,
-        "https://huggingface.co/mayocream/manga-ocr-onnx/resolve/main/vocab.txt",
-        "models/ocr_vocab.txt", "models/ocr_vocab.txt", 31_000, Ocr: "MangaOcr");
 
     /// <summary>NekoManga 맞춤 검열 검출 모델 — 이 앱 전용으로 직접 학습했다 (릴리스 자산).
     /// 무검열 원고에 검열을 합성 + 검열/무검열 쌍 diff 실라벨로 학습해, 흰 막대·흰 박스·
@@ -367,7 +351,7 @@ public static class ComponentCatalog
     {
         ModelCtd, ModelLama, ModelNarOcr, ModelNarVocab, ModelHayaiPrefill, ModelHayaiDecode, ModelHayaiPos, ModelHayaiTokenizer,
         ModelPpOcrDet, ModelPpOcrRec, ModelPpOcrDict,
-        ModelOcrEncoder, ModelOcrDecoder, ModelOcrVocab, ModelCensor,
+        ModelCensor,
         ModelAletheiaDetector, ModelAletheiaBar, ModelAletheiaMosaic, ModelKoharuLayout,
         SevenZip, ComfyPortable,
         NodeWd14, ModelColorTagger, ModelColorTaggerTags, NodeCustomScripts, NodeLayerStyle, NodeControlnetAux, NodeIpAdapter,
