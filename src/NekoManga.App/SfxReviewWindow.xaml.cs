@@ -543,7 +543,7 @@ public partial class SfxReviewWindow
             try { _settings.Save(); }
             catch { /* 기본값을 못 적어도 번역은 함 */ }
         }
-        (Commit, Options) = (commit, new SfxRunOptions(erase, Image: RbImage.IsChecked == true));
+        (Commit, Options) = (commit, new SfxRunOptions(erase, Image: RbImage.IsChecked == true, CodexErase: RbImage.IsChecked == true));
         DialogResult = true;
     }
 

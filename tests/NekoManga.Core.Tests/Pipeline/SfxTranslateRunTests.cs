@@ -631,18 +631,144 @@ public class SfxTranslateRunTests
         public readonly List<(string Prompt, int Images)> Calls = [];
         public Func<int, Exception?>? Fail;
         public bool Disposed;
+        public int Delay, Running, MostAtOnce;
 
-        public Task<byte[]> GenerateAsync(string prompt, IReadOnlyList<byte[]> pngs, CancellationToken ct)
+        public async Task<byte[]> GenerateAsync(string prompt, IReadOnlyList<byte[]> pngs, CancellationToken ct)
         {
             Calls.Add((prompt, pngs.Count));
             if (Fail?.Invoke(Calls.Count) is { } ex) throw ex;
+            if (pngs.Count == 2) return (Erased ?? WhiteWhereAllowed)(pngs[0], pngs[1]);
+            MostAtOnce = Math.Max(MostAtOnce, Interlocked.Increment(ref Running));
+            try { if (Delay > 0) await Task.Delay(Delay, ct); }
+            finally { Interlocked.Decrement(ref Running); }
+            return Png();
+        }
+
+        /// <summary>지우기 청에 돌려줄 그림을 짓는 것 (조각, 마스크 → 그림) — 기본은 허용한 자리를 흰색으로</summary>
+        public Func<byte[], byte[], byte[]>? Erased;
+
+        public static byte[] WhiteWhereAllowed(byte[] crop, byte[] mask)
+        {
+            using var c = Cv2.ImDecode(crop, ImreadModes.Color);
+            using var m = Cv2.ImDecode(mask, ImreadModes.Grayscale);
+            c.SetTo(Scalar.All(255), m);
+            Cv2.ImEncode(".png", c, out var png);
+            return png;
+        }
+
+        private static byte[] Png()
+        {
             using var m = new Mat(64, 64, MatType.CV_8UC3, new Scalar(0, 255, 0));
             Cv2.Rectangle(m, new Rect(16, 16, 32, 32), new Scalar(17, 17, 17), -1);
             Cv2.ImEncode(".png", m, out var png);
-            return Task.FromResult(png);
+            return png;
         }
 
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+    }
+
+    private static async Task<SfxRunOutcome> RunWithCodexErase(TempDir t, IReadOnlyList<SfxPageRef> chapter, FakeImages images)
+    {
+        var run = new SfxTranslateRun
+        {
+            TranslatorOverride = (_, _) => Task.FromResult<ISfxPageTranslator>(new FakeTranslator()),
+            ImageOverride = (_, _) => Task.FromResult<ISfxImageClient>(images),
+        };
+        return await run.RunAsync(Settings(t), chapter, SfxReviewDraft.Build(chapter).Commit(), new SfxRunOptions(true, CodexErase: true), null, default);
+    }
+
+    /// <summary>번역 글자가 안 덮는 쪽 구석의 밝기 (상자 안, 왼쪽 위)</summary>
+    private static Vec3b CornerOf(SfxPageRef p, double boxX = 100) { using var r = ImgIo.Read(p.OutPath); return r.At<Vec3b>(H * 102 / 1000, (int)(W * (boxX + 2) / 1000)); }
+
+    [Fact]
+    public async Task CodexErase_PastesOnlyTheChangedPixelsInsideTheBox()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001", 300, 300, 300)] });
+        using var before = ImgIo.Read(a.OutPath);
+        var images = new FakeImages { Erased = (crop, _) => { using var c = Cv2.ImDecode(crop, ImreadModes.Color); c.SetTo(Scalar.All(255)); Cv2.ImEncode(".png", c, out var png); return png; } };
+
+        var outcome = await RunWithCodexErase(t, [a], images);
+
+        Assert.Equal(SfxRunState.Completed, outcome.State);
+        Assert.Empty(outcome.Warnings);
+        var call = Assert.Single(images.Calls);
+        Assert.StartsWith("Remove all lettering within the WHITE permitted region in image 2", call.Prompt);
+        Assert.Contains("\"sourceText\":\"ドン\"", call.Prompt);
+        Assert.Equal(2, call.Images);
+        var patch = Assert.Single(Saved(a).ErasePatches);
+        Assert.Equal("sfx-FX001", patch.Id);
+        using var after = ImgIo.Read(a.OutPath);
+        // 상자 안쪽은 받은 흰색, 상자 밖(조각 안)은 받은 그림이 온통 흰색이어도 그대로
+        var inside = after.At<Vec3b>(H * 330 / 1000, W * 330 / 1000);
+        Assert.True(inside.Item0 > 240 && inside.Item1 > 240 && inside.Item2 > 240, inside.ToString());
+        Assert.Equal(before.At<Vec3b>(H * 250 / 1000, W * 250 / 1000), after.At<Vec3b>(H * 250 / 1000, W * 250 / 1000));
+        using var baseNow = ImgIo.Read(LetterSidecar.BasePathFor(a.OutPath));
+        Assert.Equal(before.At<Vec3b>(H * 330 / 1000, W * 330 / 1000), baseNow.At<Vec3b>(H * 330 / 1000, W * 330 / 1000));   // 식자 전 원고는 안 고침
+    }
+
+    [Fact]
+    public async Task CodexErase_NothingChanged_WarnsAndWritesNoPatch()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001", 300, 300, 300)] });
+        var images = new FakeImages { Erased = (crop, _) => crop };
+
+        var outcome = await RunWithCodexErase(t, [a], images);
+
+        Assert.Contains(outcome.Warnings, w => w.Contains("지워지지 않았다냥"));
+        Assert.Empty(Saved(a).ErasePatches);
+        Assert.Single(Saved(a).Blocks);
+    }
+
+    [Fact]
+    public async Task CodexErase_LeavesTheOtherEffectsBoxAlone()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001", 300, 200, 300), Region("FX002", 520, 200, 300)] });
+        var seen = new List<byte[]>();
+        var images = new FakeImages { Erased = (crop, mask) => { seen.Add(mask); return FakeImages.WhiteWhereAllowed(crop, mask); } };
+
+        await RunWithCodexErase(t, [a], images);
+
+        Assert.Equal(2, seen.Count);
+        // 첫 블록의 허용 마스크에서 둘째 블록 상자 쪽(오른쪽 끝)은 검정
+        using var m = Cv2.ImDecode(seen[0], ImreadModes.Grayscale);
+        using var first = new Mat(m, new Rect(0, 0, m.Width / 2, m.Height));
+        Assert.True(Cv2.CountNonZero(first) > 0);
+        Assert.Equal(2, Saved(a).ErasePatches.Count);
+    }
+
+    [Fact]
+    public async Task CodexErase_UsageLimit_StopsAndSkipsDrawing()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001", 300, 300, 300)] });
+        var images = new FakeImages { Fail = _ => new CodexException("한도", usageLimit: true) };
+        var run = new SfxTranslateRun
+        {
+            TranslatorOverride = (_, _) => Task.FromResult<ISfxPageTranslator>(new FakeTranslator()),
+            ImageOverride = (_, _) => Task.FromResult<ISfxImageClient>(images),
+        };
+
+        var outcome = await run.RunAsync(Settings(t), [a], SfxReviewDraft.Build([a]).Commit(), new SfxRunOptions(true, Image: true, CodexErase: true), null, default);
+
+        Assert.Single(images.Calls);
+        Assert.Equal((SfxRunState.Partial, 1, 0), (outcome.State, outcome.Translated, outcome.Drawn));
+    }
+
+    [Fact]
+    public async Task Image_AsksForTwoAtOnce_NeverMore()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001", 100, 60), Region("FX002", 300, 60), Region("FX003", 500, 60), Region("FX004", 700, 60)] });
+        var images = new FakeImages { Delay = 150 };
+
+        var outcome = await RunWithImages(t, [a], images);
+
+        Assert.Equal(4, outcome.Drawn);
+        Assert.Equal(2, images.MostAtOnce);
+        Assert.All(Saved(a).Blocks, b => Assert.NotNull(b.Layer));
     }
 
     private static async Task<SfxRunOutcome> RunWithImages(TempDir t, IReadOnlyList<SfxPageRef> chapter, FakeImages images, CancellationToken ct = default,
@@ -719,14 +845,15 @@ public class SfxTranslateRunTests
     public async Task Image_UsageLimit_StopsDrawing_KeepsTheTranslations()
     {
         using var t = new TempDir();
-        var a = Page(t, 0, r => r with { Regions = [Region("FX001"), Region("FX002", 400)] });
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001", 100, 60), Region("FX002", 300, 60), Region("FX003", 500, 60), Region("FX004", 700, 60)] });
         var images = new FakeImages { Fail = _ => new CodexException("한도", usageLimit: true) };
 
         var outcome = await RunWithImages(t, [a], images);
 
-        Assert.Single(images.Calls);   // 한도에 걸리면 남은 블록은 안 보냄
-        Assert.Equal((SfxRunState.Partial, 2, 0), (outcome.State, outcome.Translated, outcome.Drawn));
-        Assert.Equal(2, Saved(a).Blocks.Count);
+        Assert.InRange(images.Calls.Count, 1, 2);   // 한도에 걸리면 남은 블록은 안 보냄 (같이 보낸 둘까지만)
+        Assert.Equal((SfxRunState.Partial, 4, 0), (outcome.State, outcome.Translated, outcome.Drawn));
+        Assert.Equal(4, Saved(a).Blocks.Count);
+        Assert.Single(outcome.Warnings);
     }
 
     [Fact]

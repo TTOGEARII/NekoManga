@@ -6,7 +6,7 @@ namespace NekoManga.Core.Pipeline;
 /// <param name="EraseSource">번역한 효과음의 원문을 작업 끝에 지울지</param>
 /// <param name="Masks">보내기 전 가리기에서 확인한 쪽들 (원고 경로 → 가림), 가리기를 안 쓰면 null</param>
 /// <param name="Image">번역한 효과음을 그림으로 그릴지 (Codex 그림 도구)</param>
-public sealed record SfxRunOptions(bool EraseSource, IReadOnlyDictionary<string, SfxApprovedMask>? Masks = null, bool Image = false);
+public sealed record SfxRunOptions(bool EraseSource, IReadOnlyDictionary<string, SfxApprovedMask>? Masks = null, bool Image = false, bool CodexErase = false);
 
 /// <summary>보내기 전 가리기에서 확인한 쪽 하나</summary>
 /// <param name="Fingerprint">확인한 때의 원고 파일 지문</param>
@@ -105,14 +105,20 @@ public sealed class SfxTranslateRun
             catch (Exception ex) { error = ex.Message; }   // 요청 오류·제한 시간·저장 실패는 남은 쪽을 멈춤 (저장한 쪽은 그대로)
 
         // 원문 지우기는 번역·저장이 다 된 뒤에만 (Carrot: 오류면 안 지움)
+        bool eraseStopped = false;
         if (options.EraseSource && error == null && !cancelled && created.Count > 0)
-            try { await Task.Run(() => Erase(s, created, warnings, progress, ct), ct); }
+            try
+            {
+                // Codex 지우기는 그림 도구로, 아니면 내장 엔진으로
+                if (options.CodexErase) eraseStopped = await CodexEraseAsync(s, created, warnings, progress, ct);
+                else await Task.Run(() => Erase(s, created, warnings, progress, ct), ct);
+            }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { cancelled = true; }
 
         // 그림은 번역·저장·지우기가 다 된 뒤에 (실패한 블록은 글꼴 글자로 남음)
         int drawn = 0;
-        bool drawStopped = false;
-        if (options.Image && error == null && !cancelled && created.Count > 0)
+        bool drawStopped = eraseStopped;
+        if (options.Image && error == null && !cancelled && !eraseStopped && created.Count > 0)
             try { (drawn, drawStopped) = await DrawAsync(s, created, options, warnings, progress, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { cancelled = true; }
             catch (DrawSaveException ex) { (drawn, error) = (ex.Drawn, ex.Message); }
@@ -125,6 +131,38 @@ public sealed class SfxTranslateRun
         else if (translated > 0) state = SfxRunState.Partial;
         else (state, error) = (SfxRunState.Failed, NothingTranslated);
         return new SfxRunOutcome(state, translated, SfxReviewDraft.Build(chapter).CandidateCount, error, [.. warnings.Take(WarningLimit)], _drawn > drawn ? _drawn : drawn);
+    }
+
+    /// <summary>이번 실행이 만든 블록의 원문을 Codex 그림 도구로 쪽마다 지우고 결과물을 다시 그림 (실패는 경고만)</summary>
+    /// <returns>로그인·한도·준비 실패로 그만뒀는지</returns>
+    /// <exception cref="OperationCanceledException">멈춤</exception>
+    private async Task<bool> CodexEraseAsync(AppSettings s, List<(SfxCommitPage Page, IReadOnlyList<SfxBlock> Blocks)> created, List<string> warnings,
+        IProgress<SfxRunProgress>? progress, CancellationToken ct)
+    {
+        ISfxImageClient client;
+        try { client = await (ImageOverride?.Invoke(s, ct) ?? StartImages(s, ct)); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            warnings.Add(Loc.F($"효과음 번역은 저장했지만 Codex 지우기를 준비하지 못했다냥: {ex.Message}"));
+            return true;
+        }
+        await using (client)
+            for (int i = 0; i < created.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var (page, blocks) = created[i];
+                progress?.Report(new(i, created.Count, page.Source, false, 0, Erasing: true));
+                bool any = false, stop = false;
+                try { (any, stop) = await SfxCodexEraseStage.ErasePageAsync(client, page.OutPath, page.Source, blocks, warnings, ct); }
+                finally
+                {
+                    // 멈춰도 그때까지 지운 것은 결과물에 반영
+                    if (any || ct.IsCancellationRequested) Redraw(s, page.OutPath, Path.GetFileName(page.Source), warnings);
+                }
+                if (stop) return true;
+            }
+        return false;
     }
 
     /// <summary>그리다 멈춰도 그때까지 그린 수를 알게 적어 둠</summary>
@@ -169,13 +207,20 @@ public sealed class SfxTranslateRun
                     using var mask = SfxMask.Rasterize(sheet.Width, sheet.Height, approved.Strokes);
                     SfxMask.ApplyWhite(sheet, mask);
                 }
-                bool any = false;
-                try
+                // 한 쪽의 블록을 둘씩 같이 청함 (저장은 한 번에 하나)
+                bool any = false, stopped = false;
+                var gate = new object();
+                using var slots = new SemaphoreSlim(DrawAtOnce);
+                async Task One(SfxBlock block)
                 {
-                    foreach (var block in blocks)
+                    await slots.WaitAsync(ct);
+                    try
                     {
-                        ct.ThrowIfCancellationRequested();
-                        progress?.Report(new(at++, total, page.Source, false, 0, Drawing: true));
+                        lock (gate)
+                        {
+                            if (stopped) return;
+                            progress?.Report(new(at++, total, page.Source, false, 0, Drawing: true));
+                        }
                         SfxImageRun.Drawn layer;
                         try
                         {
@@ -185,30 +230,55 @@ public sealed class SfxTranslateRun
                         catch (CodexException ex) when (ex.AuthExpired || ex.UsageLimit)
                         {
                             // 로그인·한도는 다음 블록도 같으니 여기서 그만둠
-                            warnings.Add(Loc.F($"효과음 그림 그리기를 멈췄다냥 — {ex.Message}"));
-                            return (_drawn, true);
+                            lock (gate)
+                            {
+                                if (!stopped) warnings.Add(Loc.F($"효과음 그림 그리기를 멈췄다냥 — {ex.Message}"));
+                                stopped = true;
+                            }
+                            return;
                         }
                         catch (Exception ex)
                         {
-                            warnings.Add(Loc.F($"{name}: 효과음 그림을 못 그렸다냥 ({block.SourceText}) — 글자로 남긴다냥: {ex.Message}"));
-                            continue;
+                            lock (gate) warnings.Add(Loc.F($"{name}: 효과음 그림을 못 그렸다냥 ({block.SourceText}) — 글자로 남긴다냥: {ex.Message}"));
+                            return;
                         }
-                        try { SaveLayer(page, block, layer); }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        lock (gate)
                         {
-                            throw new DrawSaveException(Loc.F($"효과음 그림을 저장하지 못했다냥: {ex.Message}"), _drawn);
+                            try { SaveLayer(page, block, layer); }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                stopped = true;
+                                throw new DrawSaveException(Loc.F($"효과음 그림을 저장하지 못했다냥: {ex.Message}"), _drawn);
+                            }
+                            _drawn++;
+                            any = true;
                         }
-                        _drawn++;
-                        any = true;
+                    }
+                    finally { slots.Release(); }
+                }
+                var jobs = blocks.Select(One).ToList();
+                try
+                {
+                    // 하나가 던져도 나머지가 끝난 뒤에 알림 (원고 그림을 쓰는 중에 놓지 않게)
+                    try { await Task.WhenAll(jobs); }
+                    catch
+                    {
+                        await Task.WhenAll(jobs.Select(j => j.ContinueWith(_ => { }, TaskScheduler.Default)));
+                        if (jobs.FirstOrDefault(j => j.Exception?.InnerException is DrawSaveException) is { } failed) throw failed.Exception!.InnerException!;
+                        throw;
                     }
                 }
                 finally
                 {
                     if (any) Redraw(s, page.OutPath, name, warnings);
                 }
+                if (stopped) return (_drawn, true);
             }
         return (_drawn, false);
     }
+
+    /// <summary>한 번에 청하는 그림 수</summary>
+    private const int DrawAtOnce = 2;
 
     private static async Task<ISfxImageClient> StartImages(AppSettings s, CancellationToken ct) =>
         await SfxCodexImage.StartAsync(s, s.SfxCodexModel, s.SfxCodexEffort, ct, CodexImageMode.Carrot);

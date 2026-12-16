@@ -137,7 +137,7 @@ public static class Program
             }
             var commit = draft.Commit();
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var outcome = new NekoManga.Core.Pipeline.SfxTranslateRun().RunAsync(s, pages, commit, new NekoManga.Core.Pipeline.SfxRunOptions(erase, Image: args.Contains("--image")), null, CancellationToken.None).GetAwaiter().GetResult();
+            var outcome = new NekoManga.Core.Pipeline.SfxTranslateRun().RunAsync(s, pages, commit, new NekoManga.Core.Pipeline.SfxRunOptions(erase, Image: args.Contains("--image"), CodexErase: args.Contains("--codex-erase")), null, CancellationToken.None).GetAwaiter().GetResult();
             var blocks = new List<object>();
             foreach (var pg in pages)
             {
