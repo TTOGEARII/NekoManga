@@ -25,7 +25,8 @@ public interface ICodexProcess : IAsyncDisposable
 /// <param name="CodexHome">로그인 자리 (CODEX_HOME)</param>
 /// <param name="ExePath">codex.exe (영수증 확인을 마친 것)</param>
 /// <param name="AppVersion">clientInfo.version</param>
-public sealed record CodexStart(string CodexHome, string ExePath, string AppVersion);
+/// <param name="Image">그림 도구를 켜는 꼴</param>
+public sealed record CodexStart(string CodexHome, string ExePath, string AppVersion, CodexImageMode Image = CodexImageMode.None);
 
 /// <summary>Codex app-server 한 번 (일 하나에 하나 — Carrot처럼): 문 잡기 → 띄우기 → initialize → initialized, 끝나면 stdin 닫기 → 기다림 → 끄기</summary>
 public sealed class CodexServer : IAsyncDisposable
@@ -50,6 +51,9 @@ public sealed class CodexServer : IAsyncDisposable
 
     /// <summary>이 서버의 일 폴더 (스레드의 cwd — 끌 때 지움)</summary>
     public string WorkDir => _work;
+
+    /// <summary>서버 로그(stderr)의 끝 줄들</summary>
+    internal IReadOnlyList<string> StderrTail => _proc.StderrTail;
 
     private CodexServer(ICodexProcess proc, IAsyncDisposable gate, string work)
     {
@@ -199,7 +203,7 @@ internal sealed class RealCodexProcess : ICodexProcess
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = utf8, StandardOutputEncoding = utf8, StandardErrorEncoding = utf8,
         };
-        foreach (var a in CodexLaunch.Args(work)) psi.ArgumentList.Add(a);
+        foreach (var a in CodexLaunch.Args(work, s.Image)) psi.ArgumentList.Add(a);
         CodexLaunch.Env(psi.Environment, s.CodexHome);
         var p = Process.Start(psi) ?? throw new IOException(Loc.T("Codex를 띄우지 못했다냥."));
         var r = new RealCodexProcess(p);

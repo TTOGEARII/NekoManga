@@ -4,6 +4,9 @@ using NekoManga.Core.Pipeline;
 namespace NekoManga.Core.Codex;
 
 /// <summary>Codex app-server를 띄우는 인자·환경·자리 (Carrot codexAppServerPolicy의 isolated + analytics 끔·log·sqlite는 일 폴더)</summary>
+/// <summary>그림 도구를 켜는 꼴 — None = 끔, Safe = 그림 도구만 (읽기 전용), Carrot = Carrot 설정 (코드 호스트·통합 실행도 켬)</summary>
+public enum CodexImageMode { None, Safe, Carrot }
+
 public static class CodexLaunch
 {
     private static readonly string[] CommonOverrides =
@@ -51,13 +54,13 @@ public static class CodexLaunch
 
     /// <summary>app-server 인자 (Carrot isolated 차례 그대로, 공통 덮어쓰기 뒤에 analytics·log_dir·sqlite_home)</summary>
     /// <param name="workDir">일 폴더 (log·sqlite 자리)</param>
-    public static IReadOnlyList<string> Args(string workDir)
+    public static IReadOnlyList<string> Args(string workDir, CodexImageMode image = CodexImageMode.None)
     {
         var args = new List<string> { "app-server" };
         foreach (var o in CommonOverrides) args.AddRange(["-c", o]);
         args.AddRange(["-c", "analytics.enabled=false", "-c", "log_dir=" + Toml(workDir), "-c", "sqlite_home=" + Toml(workDir)]);
         args.AddRange(["-c", "web_search=\"disabled\"", "-c", "tools.web_search=false"]);
-        foreach (var f in DisabledFeatures) args.AddRange(["--disable", f]);
+        foreach (var f in DisabledFeatures.Where(f => !Enabled(f, image))) args.AddRange(["--disable", f]);
         args.AddRange(["--strict-config", "--listen", "stdio://"]);
         return args;
     }
@@ -74,7 +77,7 @@ public static class CodexLaunch
     }
 
     /// <summary>thread/start의 config (Carrot buildCodexAppServerTurnConfig("isolated"))</summary>
-    public static JsonObject TurnConfig() => new()
+    public static JsonObject TurnConfig(CodexImageMode image = CodexImageMode.None) => new()
     {
         ["include_environment_context"] = false,
         ["include_permissions_instructions"] = false,
@@ -86,9 +89,17 @@ public static class CodexLaunch
         ["tools"] = new JsonObject { ["web_search"] = false },
         ["features"] = new JsonObject
         {
-            ["apps"] = false, ["code_mode"] = false, ["code_mode_host"] = false, ["image_generation"] = false, ["plugins"] = false,
-            ["memories"] = false, ["multi_agent"] = false, ["shell_tool"] = false, ["unified_exec"] = false,
+            ["apps"] = false, ["code_mode"] = false, ["code_mode_host"] = Enabled("code_mode_host", image), ["image_generation"] = Enabled("image_generation", image), ["plugins"] = false,
+            ["memories"] = false, ["multi_agent"] = false, ["shell_tool"] = false, ["unified_exec"] = Enabled("unified_exec", image),
         },
+    };
+
+    /// <summary>그림 도구 꼴에서 켜 두는 기능인지</summary>
+    private static bool Enabled(string feature, CodexImageMode image) => image switch
+    {
+        CodexImageMode.Safe => feature == "image_generation",
+        CodexImageMode.Carrot => feature is "image_generation" or "code_mode_host" or "unified_exec",
+        _ => false,
     };
 
     /// <summary>TOML 기본 문자열 (역슬래시·따옴표 이스케이프 — 경로에 작은따옴표가 있어도 됨)</summary>

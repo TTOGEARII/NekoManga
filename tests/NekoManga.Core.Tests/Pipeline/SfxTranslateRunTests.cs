@@ -625,6 +625,154 @@ public class SfxTranslateRunTests
         Assert.True(patches[1].W > 2);
     }
 
+    /// <summary>그림 대역 — 초록 바탕에 검은 네모를 돌려주고 받은 것을 적음</summary>
+    private sealed class FakeImages : ISfxImageClient
+    {
+        public readonly List<(string Prompt, int Images)> Calls = [];
+        public Func<int, Exception?>? Fail;
+        public bool Disposed;
+
+        public Task<byte[]> GenerateAsync(string prompt, IReadOnlyList<byte[]> pngs, CancellationToken ct)
+        {
+            Calls.Add((prompt, pngs.Count));
+            if (Fail?.Invoke(Calls.Count) is { } ex) throw ex;
+            using var m = new Mat(64, 64, MatType.CV_8UC3, new Scalar(0, 255, 0));
+            Cv2.Rectangle(m, new Rect(16, 16, 32, 32), new Scalar(17, 17, 17), -1);
+            Cv2.ImEncode(".png", m, out var png);
+            return Task.FromResult(png);
+        }
+
+        public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+    }
+
+    private static async Task<SfxRunOutcome> RunWithImages(TempDir t, IReadOnlyList<SfxPageRef> chapter, FakeImages images, CancellationToken ct = default,
+        FakeTranslator? fake = null)
+    {
+        var run = new SfxTranslateRun
+        {
+            TranslatorOverride = (_, _) => Task.FromResult<ISfxPageTranslator>(fake ?? new FakeTranslator()),
+            ImageOverride = (_, _) => Task.FromResult<ISfxImageClient>(images),
+        };
+        return await run.RunAsync(Settings(t), chapter, SfxReviewDraft.Build(chapter).Commit(), new SfxRunOptions(false, Image: true), null, ct);
+    }
+
+    private static string LayerOf(SfxPageRef p, string blockId) => Path.Combine(Path.GetDirectoryName(SfxSidecar.JsonPathFor(p.OutPath))!,
+        Path.GetFileNameWithoutExtension(p.OutPath) + $".sfx-layer-{blockId}.png");
+
+    [Fact]
+    public async Task Image_DrawsALayerPerBlock_AndTheResultShowsIt()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001"), Region("FX002", 400)] });
+        var images = new FakeImages();
+
+        var outcome = await RunWithImages(t, [a], images);
+
+        Assert.Equal((SfxRunState.Completed, 2, 2), (outcome.State, outcome.Translated, outcome.Drawn));
+        Assert.Empty(outcome.Warnings);
+        Assert.True(images.Disposed);
+        Assert.Equal(2, images.Calls.Count);
+        Assert.All(images.Calls, c => { Assert.Contains("Render exactly \"쾅\"", c.Prompt); Assert.Equal(1, c.Images); });
+        var saved = Saved(a);
+        Assert.All(saved.Blocks, b => Assert.Equal(new SfxLayer(true, "ドン", "쾅"), b.Layer));
+        using var layer = ImgIo.Read(LayerOf(a, "sfx-FX001"), ImreadModes.Unchanged);
+        Assert.Equal(MatType.CV_8UC4, layer.Type());
+        Assert.Equal(0, layer.At<Vec4b>(0, 0).Item3);
+        // 결과물에 그림이 얹힘 (상자 한가운데가 그림의 검은 네모)
+        using var result = ImgIo.Read(a.OutPath);
+        var mid = result.At<Vec3b>(H * 150 / 1000, W * 150 / 1000);
+        Assert.True(mid.Item0 < 60 && mid.Item1 < 60 && mid.Item2 < 60, mid.ToString());
+    }
+
+    [Fact]
+    public async Task Image_ThinBox_IsWidened_AndKeepsTheSourceBox()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001", 100, 50, 600)] });
+
+        await RunWithImages(t, [a], new FakeImages());
+
+        var block = Saved(a).Blocks.Single();
+        Assert.Equal(new SfxBox(100, 100, 50, 600), block.SourceBox);
+        Assert.True(block.Box.W > 50 && block.Box.X < 100, block.Box.ToString());
+        Assert.Equal(600, block.Box.H, 6);
+    }
+
+    [Fact]
+    public async Task Image_OneBlockFails_ThatBlockStaysAsText_TheRestIsDrawn()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001"), Region("FX002", 400)] });
+        var images = new FakeImages { Fail = n => n == 1 ? new SfxImageRefusedException("거절", sexual: false) : null };
+
+        var outcome = await RunWithImages(t, [a], images);
+
+        Assert.Equal((SfxRunState.Completed, 2, 1), (outcome.State, outcome.Translated, outcome.Drawn));
+        Assert.Contains(outcome.Warnings, w => w.Contains("거절") && w.Contains("ドン"));
+        var saved = Saved(a);
+        Assert.Null(saved.Blocks[0].Layer);
+        Assert.NotNull(saved.Blocks[1].Layer);
+        Assert.False(File.Exists(LayerOf(a, "sfx-FX001")));
+    }
+
+    [Fact]
+    public async Task Image_UsageLimit_StopsDrawing_KeepsTheTranslations()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001"), Region("FX002", 400)] });
+        var images = new FakeImages { Fail = _ => new CodexException("한도", usageLimit: true) };
+
+        var outcome = await RunWithImages(t, [a], images);
+
+        Assert.Single(images.Calls);   // 한도에 걸리면 남은 블록은 안 보냄
+        Assert.Equal((SfxRunState.Partial, 2, 0), (outcome.State, outcome.Translated, outcome.Drawn));
+        Assert.Equal(2, Saved(a).Blocks.Count);
+    }
+
+    [Fact]
+    public async Task Image_StartFails_WarnsAndKeepsTheTranslations()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001")] });
+        var run = new SfxTranslateRun
+        {
+            TranslatorOverride = (_, _) => Task.FromResult<ISfxPageTranslator>(new FakeTranslator()),
+            ImageOverride = (_, _) => throw new CodexException("못 띄움"),
+        };
+
+        var outcome = await run.RunAsync(Settings(t), [a], SfxReviewDraft.Build([a]).Commit(), new SfxRunOptions(false, Image: true), null, default);
+
+        Assert.Equal((SfxRunState.Partial, 1, 0), (outcome.State, outcome.Translated, outcome.Drawn));
+        Assert.Contains(outcome.Warnings, w => w.Contains("못 띄움"));
+    }
+
+    [Fact]
+    public async Task Image_Off_NeverStartsTheImageClient()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001")] });
+
+        var (outcome, _, _) = await Run(t, [a]);
+
+        Assert.Equal(0, outcome.Drawn);
+        Assert.Null(Saved(a).Blocks.Single().Layer);
+    }
+
+    [Fact]
+    public async Task Image_Cancelled_KeepsWhatWasDrawn()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001"), Region("FX002", 400)] });
+        using var cts = new CancellationTokenSource();
+        var images = new FakeImages { Fail = n => { if (n == 2) { cts.Cancel(); return new OperationCanceledException(cts.Token); } return null; } };
+
+        var outcome = await RunWithImages(t, [a], images, cts.Token);
+
+        Assert.Equal((SfxRunState.Cancelled, 1), (outcome.State, outcome.Drawn));
+        Assert.NotNull(Saved(a).Blocks[0].Layer);
+        Assert.Null(Saved(a).Blocks[1].Layer);
+    }
+
     [Fact]
     public void SfxBlock_OldJson_LoadsWithDefaults()
     {

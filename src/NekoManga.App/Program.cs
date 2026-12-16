@@ -137,7 +137,7 @@ public static class Program
             }
             var commit = draft.Commit();
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var outcome = new NekoManga.Core.Pipeline.SfxTranslateRun().RunAsync(s, pages, commit, new NekoManga.Core.Pipeline.SfxRunOptions(erase), null, CancellationToken.None).GetAwaiter().GetResult();
+            var outcome = new NekoManga.Core.Pipeline.SfxTranslateRun().RunAsync(s, pages, commit, new NekoManga.Core.Pipeline.SfxRunOptions(erase, Image: args.Contains("--image")), null, CancellationToken.None).GetAwaiter().GetResult();
             var blocks = new List<object>();
             foreach (var pg in pages)
             {
@@ -156,11 +156,35 @@ public static class Program
             }
             File.WriteAllText(files[0] + ".sfxrun.json", System.Text.Json.JsonSerializer.Serialize(new
             {
-                state = outcome.State.ToString(), outcome.Translated, outcome.Remaining, outcome.Error, outcome.Warnings, pending, sent = commit.Selected.Sum(p => p.Targets.Count),
+                state = outcome.State.ToString(), outcome.Translated, outcome.Drawn, outcome.Remaining, outcome.Error, outcome.Warnings, pending, sent = commit.Selected.Sum(p => p.Targets.Count),
                 seconds = sw.Elapsed.TotalSeconds, blocks,
             }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             return;
         }
+        //   --sfx-image <safe|carrot> <원고> <x,y,w,h (0~1000)> <원문> <번역>   진짜 Codex 그림 도구로 효과음 그림 하나 (사용량이 듦 — 먼저 묻기)
+        //   → <원고>.sfximg.src.png(보낸 조각)·.raw.png(받은 그림)·.keyed.png(바탕 걷은 것)·.json
+        var sfxImgIdx = Array.IndexOf(args, "--sfx-image");
+        if (sfxImgIdx >= 0 && sfxImgIdx + 5 < args.Length)
+        {
+            var s = NekoManga.Core.AppSettings.Load();
+            var mode = args[sfxImgIdx + 1] == "carrot" ? NekoManga.Core.Codex.CodexImageMode.Carrot : NekoManga.Core.Codex.CodexImageMode.Safe;
+            string file = args[sfxImgIdx + 2];
+            var n = args[sfxImgIdx + 3].Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            var report = new Dictionary<string, object?> { ["mode"] = mode.ToString(), ["model"] = s.SfxCodexModel };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                using var page = NekoManga.Core.ImgIo.Read(file, OpenCvSharp.ImreadModes.Color);
+                var one = NekoManga.Core.Pipeline.SfxImageRun.DrawOneAsync(s, page, new NekoManga.Core.Pipeline.SfxBox(n[0], n[1], n[2], n[3]), "FX001", args[sfxImgIdx + 4], args[sfxImgIdx + 5], mode,
+                    (name, bytes) => File.WriteAllBytes($"{file}.sfximg.{name}.png", bytes), CancellationToken.None).GetAwaiter().GetResult();
+                report["ok"] = true; report["render"] = one.ToString();
+            }
+            catch (Exception ex) { report["ok"] = false; report["error"] = ex.GetType().Name + ": " + ex.Message; }
+            report["seconds"] = sw.Elapsed.TotalSeconds;
+            File.WriteAllText(file + ".sfximg.json", System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            return;
+        }
+
         var sfxIdx = Array.IndexOf(args, "--codex-sfx");
         if (sfxIdx >= 0 && sfxIdx + 2 < args.Length)
         {

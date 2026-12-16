@@ -60,9 +60,9 @@
                             <TextBlock Text="결과 형태" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}" Margin="0,0,8,0"/>
                             <RadioButton MinWidth="0" x:Name="RbText" Content="텍스트" IsChecked="True" GroupName="sfxOutput" Margin="0,0,10,0" VerticalAlignment="Center"
                                          Foreground="{DynamicResource NekoText}"/>
-                            <RadioButton MinWidth="0" x:Name="RbImage" Content="효과음 이미지" GroupName="sfxOutput" Margin="0,0,20,0" VerticalAlignment="Center" IsEnabled="False"
-                                         Foreground="{DynamicResource NekoText}" ToolTipService.ShowOnDisabled="True"
-                                         ToolTip="효과음을 그림으로 새로 그리는 기능은 아직 준비 중이다냥."/>
+                            <RadioButton MinWidth="0" x:Name="RbImage" Content="효과음 이미지" GroupName="sfxOutput" Margin="0,0,20,0" VerticalAlignment="Center"
+                                         Foreground="{DynamicResource NekoText}"
+                                         ToolTip="번역한 효과음을 원문 글자 모양을 닮은 그림으로 그린다냥.&#10;· 효과음 하나에 30초쯤 걸리고 ChatGPT 사용량이 든다냥"/>
                             <ui:ToggleSwitch x:Name="SwErase" Content="원문 지우기" Margin="0,0,20,0" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}"
                                              ToolTip="번역한 효과음의 원문 글자를 작업 끝에 지운다냥.&#10;· 못 지운 효과음은 원문 위에 번역을 얹은 채 남는다냥"/>
                             <CheckBox x:Name="ChkSaveDefault" Content="다음 번역의 기본값으로 저장" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}"/>

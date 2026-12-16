@@ -69,8 +69,9 @@ public sealed record SfxLayer(bool Enabled = true, string SourceText = "", strin
 /// <param name="Verdict">번역기의 판정 (sound·reaction)</param>
 /// <param name="Confidence">번역기의 확신 (0~1)</param>
 /// <param name="Direction">원문의 방향 (horizontal·vertical — 상자 높이가 폭의 1.5배를 넘으면 세로)</param>
+/// <param name="SourceBox">원문 상자 — 그림을 받으며 그릴 상자를 넓혔을 때만, 아니면 null (= Box)</param>
 public sealed record SfxBlock(string Id, string RegionId, SfxBox Box, string SourceText = "", string Translation = "", SfxLayer? Layer = null,
-    string Verdict = "sound", double Confidence = 1, string Direction = "horizontal");
+    string Verdict = "sound", double Confidence = 1, string Direction = "horizontal", SfxBox? SourceBox = null);
 
 /// <summary>원문을 지운 조각 (쪽 단위, 쌓인 차례 — 파일 .sfx-erase-&lt;id&gt;.png, BGRA)</summary>
 /// <param name="X">base 좌표의 왼쪽</param>

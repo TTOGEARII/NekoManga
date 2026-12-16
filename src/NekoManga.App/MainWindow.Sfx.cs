@@ -129,7 +129,8 @@ public partial class MainWindow
             using var work = NekoManga.Core.Runtime.MemoryTrim.App.Hold();
             TxtStatus.Text = Loc.T("효과음 번역 준비 중이다냥…");
             var progress = new Progress<SfxRunProgress>(p => TxtStatus.Text =
-                p.Erasing ? Loc.F($"효과음 원문 지우는 중이다냥 ({p.Page + 1}/{p.PageTotal}) — {Path.GetFileName(p.File)}")
+                p.Drawing ? Loc.F($"효과음 그리는 중이다냥 ({p.Page + 1}/{p.PageTotal}) — {Path.GetFileName(p.File)}")
+                : p.Erasing ? Loc.F($"효과음 원문 지우는 중이다냥 ({p.Page + 1}/{p.PageTotal}) — {Path.GetFileName(p.File)}")
                 : p.Done ? Loc.F($"효과음 번역 중이다냥 ({p.Page}/{p.PageTotal}) — {Path.GetFileName(p.File)}: {p.Translated}개 번역")
                 : Loc.F($"효과음 번역 중이다냥 ({p.Page + 1}/{p.PageTotal}) — {Path.GetFileName(p.File)}"));
             var run = SfxRunFactory?.Invoke() ?? new SfxTranslateRun();
@@ -156,11 +157,14 @@ public partial class MainWindow
     /// <summary>끝 상태의 글 (Carrot: 완료·부분 완료·실패·취소)</summary>
     private static string SfxEndText(SfxRunOutcome o) => o.State switch
     {
-        SfxRunState.Completed => Loc.F($"효과음 번역 완료 — 효과음 {o.Translated}개 번역 · {o.Remaining}개 대기"),
-        SfxRunState.Partial => Loc.F($"효과음 번역 일부 완료 — 효과음 {o.Translated}개 번역 · {o.Remaining}개 대기") + (o.Error == null ? "" : " · " + o.Error),
+        SfxRunState.Completed => Loc.F($"효과음 번역 완료 — 효과음 {o.Translated}개 번역 · {o.Remaining}개 대기") + DrawnText(o),
+        SfxRunState.Partial => Loc.F($"효과음 번역 일부 완료 — 효과음 {o.Translated}개 번역 · {o.Remaining}개 대기") + DrawnText(o) + (o.Error == null ? "" : " · " + o.Error),
         SfxRunState.Cancelled => Loc.F($"효과음 번역을 멈췄다냥 — 그 전의 {o.Translated}개는 저장했고 번역 안 한 후보는 그대로다냥."),
         _ => Loc.T("효과음 번역 실패: ") + (o.Error ?? Loc.T("효과음 번역을 시작하지 못했다냥.")),
     };
+
+    /// <summary>그림으로 그린 수의 꼬리 글 (없으면 빈 글)</summary>
+    private static string DrawnText(SfxRunOutcome o) => o.Drawn > 0 ? Loc.F($" · 그림 {o.Drawn}개") : "";
 
     /// <summary>작업의 경고를 따로 보임 (상태 줄은 한 줄이라)</summary>
     private void ShowSfxWarnings(SfxRunOutcome o)
