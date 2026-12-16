@@ -33,7 +33,7 @@ public class SfxFlowTests
     private static AppSettings Review(bool llm) => new()
     {
         EnableTranslate = true, TranslateBubbleOnly = true, SfxMode = "Review", EnableAutoColor = false,
-        TranslateEngine = llm ? "DeepSeek" : "Google", TranslateGlossary = "ドン=쾅", TranslateNotes = "메모",
+        TranslateMode = llm ? "Paid" : "Free", TranslateGlossary = "ドン=쾅", TranslateNotes = "메모",
     };
 
     [Fact]

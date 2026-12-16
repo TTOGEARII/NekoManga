@@ -543,6 +543,8 @@ public partial class MainWindow
             var done = failed == 0 && untranslated == 0
                 ? Loc.F($"전부 완료다냥! 총 {_rows.Count}장 (ﾉ´ヮ`)ﾉ*:･ﾟ✧")
                 : Loc.F($"완료 — 성공 {_rows.Count - failed}장 / 실패 {failed}장") + (untranslated > 0 ? Loc.F($" · 그 가운데 {untranslated}장은 번역에 실패해 검열 제거만 저장했다냥") : "");
+            // 무료 돌려쓰기가 쓴 서비스·빠진 서비스
+            if (runner.TranslatorNote is { } rotated) done += " · " + rotated;
             TxtStatus.Text = done;
             // 화 전체 검수 (설정에서 켰을 때만): 끝난 장 전부를 한 화로 봄, [멈추기]로 그만두면 아래 catch로 감
             if (s.EnableTranslate && s.TranslateChapterReview && !s.UsesTranslatedEdition)   // 번역본 가져오기는 번역기 글이 없음

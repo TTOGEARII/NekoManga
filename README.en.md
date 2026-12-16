@@ -8,8 +8,8 @@ Drag in your images and click one button.
 ## Features
 
 - 💬 **Translation and lettering** — Reads Japanese or Chinese speech bubbles, translates them, erases the original text, and letters the translation in its place.
-  - Translators: Google (free) · DeepL · DeepSeek · Grok
-  - A glossary keeps names and other fixed terms consistent. DeepSeek and Grok also support a translation guide (honorifics, tone) and whole-chapter review.
+  - Three translation methods: Local LLM (Ollama, on your own GPU) · Free LLM (OpenRouter, Groq, Gemini, NVIDIA and Google Translate in order, moving on when one is unavailable — free models only) · Paid LLM (DeepSeek, Grok, DeepL). Out of the box it uses Google Translate with no key.
+  - A glossary keeps names and other fixed terms consistent. LLM translators also support a translation guide (honorifics, tone) and whole-chapter review.
   - If the same manga already has a translated edition, NekoManga can take that edition's speech bubbles instead of translating (for example, the Korean edition's bubbles onto an uncensored edition).
 - 🙈 **Censorship removal** — Finds bars and mosaics and removes them. You can correct the detected areas before removal.
   - Restoration: Basic (fast) · Regeneration (SDXL) · Custom ComfyUI workflow

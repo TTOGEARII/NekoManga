@@ -35,6 +35,8 @@ internal static class RuntimeTestHelpers
     private static readonly Dictionary<string, string> ValidAlternates = new()
     {
         [nameof(AppSettings.TranslateEngine)] = "DeepSeek",
+        [nameof(AppSettings.TranslateMode)] = "Paid",        // Local|Free|Paid — 번역기 세 갈래
+        [nameof(AppSettings.PaidEngine)] = "Grok",           // DeepSeek|Grok|DeepL
         [nameof(AppSettings.OcrEngine)] = "Hayai",           // NarSmall|Hayai — 그 밖은 NarSmall로 돌아온다(글자 읽기 엔진)
         [nameof(AppSettings.TranslateHonorifics)] = "Drop",   // Keep|Natural|Drop — 번역 지침(2026-11-27)
         [nameof(AppSettings.TranslateTone)] = "Literal",       // Natural|Literal
@@ -70,6 +72,9 @@ internal static class RuntimeTestHelpers
                 long l => l + 1,
                 double d => d * 0.75 + 0.001,
                 string => ValidAlternates.TryGetValue(p.Name, out var alt) ? alt : $"{p.Name} 값 テスト",
+                // 무료 서비스 목록: 차례를 뒤집고 줄마다 켬·키·모델을 채움
+                NekoManga.Core.Engine.FreeServiceList list => new NekoManga.Core.Engine.FreeServiceList(list.AsEnumerable().Reverse()
+                    .Select(f => f with { Enabled = !f.Enabled, ApiKey = f.Id + "-key", Model = f.Id + "-model" })),
                 _ => throw new NotSupportedException($"{p.Name}: {p.PropertyType.Name} 형식의 설정에 넣을 값을 만드는 규칙이 없어요."),
             };
             p.SetValue(s, next);

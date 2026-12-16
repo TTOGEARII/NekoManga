@@ -592,27 +592,94 @@
                     <StackPanel>
                         <Border Style="{StaticResource SideCard}">
                             <StackPanel>
-                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="번역 엔진"/></Border>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="번역 방식"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <WrapPanel>
+                                        <RadioButton x:Name="RbModeLocal" GroupName="TranslateMode" Content="로컬 LLM" Margin="0,0,20,0" Checked="TranslateMode_Changed"
+                                                     ToolTip="내 그래픽카드로 돌린다냥 (Ollama). 대사가 밖으로 안 나가고 무료다냥"/>
+                                        <RadioButton x:Name="RbModeFree" GroupName="TranslateMode" Content="무료 LLM" Margin="0,0,20,0" Checked="TranslateMode_Changed"
+                                                     ToolTip="무료 서비스를 차례로 쓰고, 막히면 다음 서비스로 넘어간다냥"/>
+                                        <RadioButton x:Name="RbModePaid" GroupName="TranslateMode" Content="유료 LLM" Checked="TranslateMode_Changed"
+                                                     ToolTip="API 키를 넣은 유료 번역기 하나로 돌린다냥"/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="TxtModeNote" Style="{StaticResource SetHint}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="CardLocal" Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="로컬 LLM (Ollama)"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <DockPanel Style="{StaticResource SetRow}">
+                                        <TextBlock Text="Ollama 주소" Style="{StaticResource SetLabel}"/>
+                                        <TextBox x:Name="TxtOllamaEndpoint" MaxWidth="400" HorizontalAlignment="Left" MinWidth="340"/>
+                                    </DockPanel>
+                                    <DockPanel Style="{StaticResource SetRow}">
+                                        <TextBlock Text="Ollama 모델" Style="{StaticResource SetLabel}"/>
+                                        <ComboBox x:Name="CmbOllamaModel" MinWidth="240" HorizontalAlignment="Left"
+                                                  ToolTip="[연결 확인]을 누르면 설치된 모델이 목록에 뜬다냥. 목록에서 고른다냥"/>
+                                    </DockPanel>
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <ui:Button x:Name="BtnLocalCheck" Content="연결 확인" Click="BtnLocalCheck_Click" Padding="12,5"/>
+                                        <ui:Button Content="Ollama 받기 ↗" Tag="Ollama" Click="BtnKeyPage_Click" Padding="12,5" Margin="8,0,0,0"/>
+                                        <TextBlock x:Name="TxtLocalCheck" Style="{StaticResource HintText}" VerticalAlignment="Center" Margin="12,0,0,0" Visibility="Collapsed"/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="TxtVramAdvice" Style="{StaticResource SetHint}" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                    <TextBlock Style="{StaticResource SetHint}" Text="Ollama를 깔고 모델을 받아 둬야 한다냥 (예: ollama pull gemma4:e4b)"/>
+                                    <TextBlock Style="{StaticResource SetHint}" Text="번역하는 동안 그래픽카드 메모리를 거의 다 쓴다냥 — 재생성·채색과 같이 쓰기 어렵다냥"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="CardFree" Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="무료 LLM (위에서부터 차례로)"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <StackPanel x:Name="PanelFreeRows"/>
+                                    <Border Height="1" Background="{DynamicResource NekoStroke}" Opacity="0.35" Margin="0,12,12,8"/>
+                                    <DockPanel Margin="0,0,12,0">
+                                        <ui:Button x:Name="BtnFreeCheck" DockPanel.Dock="Right" Content="연결 확인" Click="BtnFreeCheck_Click" Padding="12,5" Margin="12,0,0,0"
+                                                   ToolTip="켜 둔 서비스마다 짧은 글 하나를 번역시켜 본다냥 (서비스마다 요청 한 번)"/>
+                                        <ui:Button x:Name="BtnFreeSort" DockPanel.Dock="Right" Content="빠른 순서로 정렬" Click="BtnFreeSort_Click" Padding="12,5" Margin="12,0,0,0"
+                                                   ToolTip="켜 둔 서비스를 응답이 빠른 것부터 놓는다냥. 아직 안 잰 서비스는 먼저 연결 확인을 한다냥"/>
+                                        <CheckBox x:Name="ChkFreeFallbackLocal" VerticalAlignment="Center" Content="다 막히면 로컬 LLM(Ollama)으로 메운다냥"
+                                                  ToolTip="무료 서비스가 끝내 못 옮긴 줄을 내 PC의 Ollama로 옮긴다냥. Ollama가 켜져 있어야 한다냥"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="TxtFreeCheck" Style="{StaticResource SetHint}" Visibility="Collapsed"/>
+                                    <TextBlock Style="{StaticResource SetHint}" Text="대사가 그 서비스의 서버로 나간다냥.&#10;· 성인 원고는 거절되거나 계정이 막힐 수 있다냥."/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border x:Name="CardPaid" Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="유료 LLM"/></Border>
                                 <StackPanel Style="{StaticResource SideBody}">
                                     <ComboBox x:Name="CmbTranslator" MinWidth="300" HorizontalAlignment="Left"
                                               SelectionChanged="CmbTranslator_SelectionChanged">
-                                        <ComboBoxItem Content="Google (무료, 키 불필요)" Tag="Google"/>
-                                        <ComboBoxItem Content="DeepL (API 키 필요)" Tag="DeepL"/>
                                         <ComboBoxItem Content="DeepSeek (AI 번역 · API 키 필요)" Tag="DeepSeek"/>
                                         <ComboBoxItem Content="Grok / xAI (AI 번역 · API 키 필요)" Tag="Grok"/>
+                                        <ComboBoxItem Content="DeepL (API 키 필요)" Tag="DeepL"/>
                                     </ComboBox>
 
                                     <StackPanel x:Name="PanelDeepL">
                                         <DockPanel Style="{StaticResource SetRow}" Margin="0,8,0,0">
                                             <TextBlock Text="DeepL API 키" Style="{StaticResource SetLabel}"/>
-                                            <TextBox x:Name="TxtDeepLKey" MaxWidth="400" HorizontalAlignment="Left" MinWidth="340" ToolTip="deepl.com 무료 키(…:fx)도 된다냥 (월 50만 자)."/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:PasswordBox x:Name="TxtDeepLKey" Width="340" PlaceholderText="API 키 붙여 넣기" ToolTip="deepl.com 무료 키(…:fx)도 된다냥 (월 50만 자)."/>
+                                                <ui:Button Content="키 받기 ↗" Tag="DeepL" Click="BtnKeyPage_Click" Padding="10,4" Margin="8,0,0,0"/>
+                                            </StackPanel>
                                         </DockPanel>
                                     </StackPanel>
 
                                     <StackPanel x:Name="PanelDeepSeek">
                                         <DockPanel Style="{StaticResource SetRow}" Margin="0,8,0,0">
                                             <TextBlock Text="DeepSeek 키" Style="{StaticResource SetLabel}"/>
-                                            <TextBox x:Name="TxtDeepSeekKey" MaxWidth="400" HorizontalAlignment="Left" MinWidth="340" ToolTip="platform.deepseek.com에서 키를 받는다냥.&#10;· 번역은 deepseek-flash면 충분하고, 정교한 의역은 deepseek-v4-pro다냥."/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:PasswordBox x:Name="TxtDeepSeekKey" Width="340" PlaceholderText="API 키 붙여 넣기" ToolTip="platform.deepseek.com에서 키를 받는다냥.&#10;· 번역은 deepseek-flash면 충분하고, 정교한 의역은 deepseek-v4-pro다냥."/>
+                                                <ui:Button Content="키 받기 ↗" Tag="DeepSeek" Click="BtnKeyPage_Click" Padding="10,4" Margin="8,0,0,0"/>
+                                            </StackPanel>
                                         </DockPanel>
                                         <DockPanel Style="{StaticResource SetRow}">
                                             <TextBlock Text="모델" Style="{StaticResource SetLabel}"/>
@@ -627,7 +694,10 @@
                                     <StackPanel x:Name="PanelGrok">
                                         <DockPanel Style="{StaticResource SetRow}" Margin="0,8,0,0">
                                             <TextBlock Text="Grok(xAI) 키" Style="{StaticResource SetLabel}"/>
-                                            <TextBox x:Name="TxtGrokKey" MaxWidth="400" HorizontalAlignment="Left" MinWidth="340" ToolTip="console.x.ai에서 키를 받는다냥.&#10;· 번역은 grok-4.3이면 충분하고, 최고 품질은 grok-4.7이다냥."/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:PasswordBox x:Name="TxtGrokKey" Width="340" PlaceholderText="API 키 붙여 넣기" ToolTip="console.x.ai에서 키를 받는다냥.&#10;· 번역은 grok-4.3이면 충분하고, 최고 품질은 grok-4.7이다냥."/>
+                                                <ui:Button Content="키 받기 ↗" Tag="Grok" Click="BtnKeyPage_Click" Padding="10,4" Margin="8,0,0,0"/>
+                                            </StackPanel>
                                         </DockPanel>
                                         <DockPanel Style="{StaticResource SetRow}">
                                             <TextBlock Text="모델" Style="{StaticResource SetLabel}"/>
@@ -639,6 +709,11 @@
                                             </ComboBox>
                                         </DockPanel>
                                     </StackPanel>
+                                    <WrapPanel x:Name="PanelPaidCheck" Margin="0,8,0,0">
+                                        <ui:Button x:Name="BtnPaidCheck" Content="연결 확인" Click="BtnPaidCheck_Click" Padding="12,5"
+                                                   ToolTip="고른 서비스에 짧은 글 하나를 번역시켜 본다냥 (요청 한 번)"/>
+                                        <TextBlock x:Name="TxtPaidCheck" Style="{StaticResource HintText}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0" Visibility="Collapsed"/>
+                                    </WrapPanel>
                                     <TextBlock Style="{StaticResource SetHint}" Text="DeepSeek·Grok은 문맥을 아는 AI 번역이라 말투가 자연스럽다냥 (유료 API, 보통 저렴)."/>
                                 </StackPanel>
                             </StackPanel>
@@ -737,9 +812,9 @@
                                 <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="번역 용어집 · 문맥"/></Border>
                                 <StackPanel Style="{StaticResource SideBody}">
                                     <TextBox x:Name="TxtGlossary" AcceptsReturn="True" TextWrapping="NoWrap" MinHeight="72" MaxHeight="160" VerticalScrollBarVisibility="Auto"
-                                             ToolTip="한 줄에 하나, 원문=번역 (예: ミク=미쿠). #으로 시작하면 설명 줄이다냥. DeepSeek·Grok에는 지시문으로 넣고, Google·DeepL에는 원문의 낱말을 바꿔 보낸다냥. 효과음에도 먼저 쓴다냥"/>
+                                             ToolTip="한 줄에 하나, 원문=번역 (예: ミク=미쿠). #으로 시작하면 설명 줄이다냥. LLM 번역기에는 지시문으로 넣고, Google·DeepL에는 원문의 낱말을 바꿔 보낸다냥. 효과음에도 먼저 쓴다냥"/>
                                     <CheckBox x:Name="ChkCarryContext" Margin="0,8,0,0" Foreground="{DynamicResource NekoText}"
-                                              Content="앞 페이지 대사를 문맥으로 같이 보낸다냥 (DeepSeek·Grok)"
+                                              Content="앞 페이지 대사를 문맥으로 같이 보낸다냥 (LLM 번역기)"
                                               ToolTip="최근 30줄의 원문→번역을 참고용으로 같이 보낸다냥. 인물의 말투·호칭이 페이지 사이에 흔들리지 않는다냥. Google·DeepL은 쓰지 않는다냥"/>
                                     <!-- 고친 번역 지키기 (번역기와 무관) -->
                                     <CheckBox x:Name="ChkKeepEdited" Margin="0,8,0,0" Foreground="{DynamicResource NekoText}"
@@ -747,7 +822,7 @@
                                               ToolTip="결과 창이나 번역 표로 고친 글은 같은 원고를 다시 돌려도 새 번역으로 덮지 않는다냥. 끄면 전부 새로 번역한다냥"/>
                                     <!-- 화 전체 검수 (시험 중, 기본 끔): 작업이 끝나면 한 번 더 물음. 메인 창 [📑 번역 표] 메뉴로 따로도 돌릴 수 있음 -->
                                     <CheckBox x:Name="ChkChapterReview" Margin="0,8,0,0" Foreground="{DynamicResource NekoText}"
-                                              Content="작업이 끝나면 화 전체를 검수한다냥 (DeepSeek·Grok, 시험 중)"
+                                              Content="작업이 끝나면 화 전체를 검수한다냥 (LLM 번역기, 시험 중)"
                                               ToolTip="끝난 장들의 원문과 번역을 번역기에 통째로 한 번 더 보낸다냥. 이름·용어 표기와 말투가 쪽마다 흔들린 줄만 고치고, 고친 줄은 결과 창에 ↻로 표시된다냥. 메인 창의 [📑 번역 표]에서 따로 돌릴 수도 있다냥"/>
                                     <TextBlock Style="{StaticResource SetHint}" Text="인물 이름·고정 표현을 용어집에 적으면 번역이 흔들리지 않는다냥. 한 줄에 하나, 원문=번역."/>
                                 </StackPanel>
@@ -758,11 +833,11 @@
                         <!-- 쪽 그림 보내기(TranslateSendImage)는 선택 기능이라 기본 끔 (사용자 결정) -->
                         <Border Style="{StaticResource SideCard}">
                             <StackPanel>
-                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="번역 지침 (DeepSeek·Grok)"/></Border>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="번역 지침 (LLM 번역기)"/></Border>
                                 <StackPanel Style="{StaticResource SideBody}">
                                     <DockPanel Style="{StaticResource SetRow}" Margin="0,3,12,3">
                                         <TextBlock Text="이름 뒤 호칭" Style="{StaticResource SetLabel}"/>
-                                        <ComboBox x:Name="CmbHonorifics" MinWidth="260" HorizontalAlignment="Left" ToolTip="원문의 ~ちゃん·~くん·~さん 같은 호칭을 번역문에서 어떻게 할지다냥. DeepSeek·Grok에만 쓴다냥">
+                                        <ComboBox x:Name="CmbHonorifics" MinWidth="260" HorizontalAlignment="Left" ToolTip="원문의 ~ちゃん·~くん·~さん 같은 호칭을 번역문에서 어떻게 할지다냥. LLM 번역기에만 쓴다냥">
                                             <ComboBoxItem Tag="Keep" Content="그대로 둔다냥 (~짱·~군)"/>
                                             <ComboBoxItem Tag="Natural" Content="자연스럽게 바꾼다냥"/>
                                             <ComboBoxItem Tag="Drop" Content="뺀다냥 (이름만)"/>
@@ -1261,7 +1336,7 @@
                                     <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,3,0,0" Text="• 검열 감지 — Aletheia Lens(Mask R-CNN): 막대·모자이크를 찾는다냥.&#10;· 전용 모델(YOLO-seg)이 흰 막대선을 보완한다냥."/>
                                     <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,3,0,0" Text="• 기본 검열 제거 — Aletheia Lens(DeepCreamPy): 찾은 자리를 주변에 맞춰 채운다냥.&#10;· '재생성'은 SDXL, '커스텀'은 내 워크플로다냥."/>
                                     <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,3,0,0" Text="• 글자 지움 — LaMa(만화·애니 학습판): 지운 글자 자리를 메운다냥."/>
-                                    <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,3,0,0" Text="• 번역 — Google(무료) / DeepL / DeepSeek / Grok 중 고른다냥."/>
+                                    <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,3,0,0" Text="• 번역 — Google(무료) / DeepL / DeepSeek / Grok / Ollama / NVIDIA 중 고른다냥."/>
                                     <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,3,0,0" Text="• 자동 채색 — SDXL + ControlNet 2단: 원고 선을 따라 컬러로 그린다냥.&#10;· WD14 태거가 프롬프트를 만든다냥."/>
                                     <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,3,0,4" Text="• 식자 — 내장 렌더러: 번역문을 말풍선에 외곽선과 함께 그린다냥."/>
                                 </StackPanel>

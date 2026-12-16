@@ -146,9 +146,9 @@ public partial class MainWindow
     {
         // 결과 창이 열려 있으면 안 함: 창이 제 블록을 들고 있어 검수 뒤에 창이 저장하면 고침이 말없이 사라짐
         if (OwnedWindows.OfType<ResultWindow>().Any()) return Loc.T("화 전체 검수: 결과 창이 열려 있어 하지 않았다냥 — 창을 닫고 [📑 번역 표]에서 돌려 줘냥");
-        // 지시문을 받는 번역기(DeepSeek·Grok)만 가능, 아니면 다른 번역기로 넘기지 않고 알림
+        // 지시문을 받는 LLM 번역기만 가능, 아니면 다른 번역기로 넘기지 않고 알림
         if (TranslatorFactory.Create(settings) is not IChatModel model)
-            return Loc.T("화 전체 검수는 DeepSeek·Grok 번역기로만 된다냥 — 설정 → 번역에서 번역기와 API 키를 확인해 줘냥");
+            return Loc.T("화 전체 검수는 LLM 번역기로만 된다냥 — 설정 → 번역에서 번역 방식과 API 키를 확인해 줘냥");
         var status = new Progress<string>(t => TxtStatus.Text = t);
         ChapterReview.Report r;
         _chapterReviewing = true;   // 도는 동안 결과 창을 못 열게 함 (OpenResultFor), 사용자 고침과 검수 고침이 서로 덮지 않게

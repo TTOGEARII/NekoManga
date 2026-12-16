@@ -94,7 +94,7 @@ public class TranslatorsTests
 
         Assert.IsType(expectedType, TranslatorFactory.Create(s));
         // 진행 상태에 보이는 엔진 이름도 실제로 쓰는 번역기와 같아야 한다
-        Assert.Equal(expectedLabelHead, TranslatorFactory.EngineLabel(s).Split(' ')[0]);
+        Assert.Contains(expectedLabelHead, TranslatorFactory.EngineLabel(s));
     }
 
     [Theory]
@@ -113,10 +113,11 @@ public class TranslatorsTests
 
     [Theory]
     // 모델을 비워 두면 기본 모델, 적어 두면 앞뒤 공백을 뗀 그 이름
-    [InlineData("DeepSeek", "", "DeepSeek " + TranslatorFactory.DeepSeekDefaultModel)]
-    [InlineData("DeepSeek", "  deepseek-pro  ", "DeepSeek deepseek-pro")]
-    [InlineData("Grok", "   ", "Grok " + TranslatorFactory.GrokDefaultModel)]
-    [InlineData("Grok", "grok-4.7", "Grok grok-4.7")]
+    [InlineData("DeepSeek", "", "유료 LLM · DeepSeek " + TranslatorFactory.DeepSeekDefaultModel)]
+    [InlineData("DeepSeek", "  deepseek-pro  ", "유료 LLM · DeepSeek deepseek-pro")]
+    [InlineData("Grok", "   ", "유료 LLM · Grok " + TranslatorFactory.GrokDefaultModel)]
+    [InlineData("Grok", "grok-4.7", "유료 LLM · Grok grok-4.7")]
+    [InlineData("DeepL", "", "유료 LLM · DeepL")]
     public void EngineLabel_ModelSetting_ShowsTrimmedOrDefaultModel(string engine, string model, string expected)
     {
         var s = Settings(engine, engine, "key");
@@ -287,11 +288,15 @@ public class TranslatorsTests
     }
 
     /// <summary>엔진과, 키를 넣을 엔진(keyOwner)을 정한 설정. 설정 파일은 읽지 않는다.</summary>
-    private static AppSettings Settings(string engine, string keyOwner, string key) => new()
+    private static AppSettings Settings(string engine, string keyOwner, string key)
     {
-        TranslateEngine = engine,
-        DeepLApiKey = keyOwner == "DeepL" ? key : "",
-        DeepSeekApiKey = keyOwner == "DeepSeek" ? key : "",
-        GrokApiKey = keyOwner == "Grok" ? key : "",
-    };
+        var s = new AppSettings
+        {
+            DeepLApiKey = keyOwner == "DeepL" ? key : "",
+            DeepSeekApiKey = keyOwner == "DeepSeek" ? key : "",
+            GrokApiKey = keyOwner == "Grok" ? key : "",
+        };
+        s.ApplyLegacyEngine(engine);   // 옛 '번역기 하나' 값을 번역 방식으로 (이관과 같은 규칙)
+        return s;
+    }
 }

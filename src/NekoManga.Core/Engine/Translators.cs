@@ -162,7 +162,7 @@ public class DeepLTranslator(string apiKey) : PlainTranslator
 }
 
 /// <summary>지시문과 글을 보내면 글로 답하는 모델 (OpenAI 호환 chat). 번역 말고 화 전체 검수(<see cref="Pipeline.ChapterReview"/>) 같은 일에 씀</summary>
-/// <remarks><see cref="LlmTranslator"/>(DeepSeek·Grok)만 구현함. Google·DeepL을 고르면 이 일을 못 한다고 화면이 알림. 못 답하면 던짐 (반쯤 받은 답은 안 돌려줌)</remarks>
+/// <remarks>LLM 번역기(<see cref="LlmTranslator"/>·<see cref="RotatingTranslator"/>)만 구현함. Google·DeepL을 고르면 이 일을 못 한다고 화면이 알림. 못 답하면 던짐 (반쯤 받은 답은 안 돌려줌)</remarks>
 public interface IChatModel
 {
     /// <summary>지시문과 글을 보내 답의 본문을 받음</summary>
@@ -173,13 +173,130 @@ public interface IChatModel
     Task<string> AskAsync(string system, string user, int maxTokens, CancellationToken ct);
 }
 
-/// <summary>OpenAI 호환 chat API를 쓰는 LLM 번역기 (DeepSeek·Grok 등). 한 쪽의 풍선을 번호로 묶어 한 번에 번역하고 번호로 되돌림</summary>
+/// <summary>OpenAI 호환 chat API를 쓰는 LLM 번역기 (DeepSeek·Grok·Ollama·무료 서비스). 한 쪽의 풍선을 번호로 묶어 한 번에 번역하고 번호로 되돌림</summary>
 /// <remarks>추론 모델은 추론 토큰도 max_tokens에 들어가서 상한이 작으면 추론만 하다 끊겨(finish_reason=length) 본문이 빔 → 원문이 그대로 들어감.
 /// 대책: ① DeepSeek은 thinking을 끔 ② 상한을 넉넉히 ③ 그래도 비면 상한을 키워 한 번 더 ④ 끝내 못 받은 줄은 Google로 메움</remarks>
 /// <param name="engineName">화면에 보일 엔진 이름</param>
 /// <param name="disableThinking">true면 thinking을 끄는 파라미터를 같이 보냄</param>
-public class LlmTranslator(string endpoint, string apiKey, string model, string engineName, bool disableThinking = false) : ITranslator, IChatModel
+/// <param name="timeout">요청 제한 시간. null이면 번역 150초·화 전체 검수 300초</param>
+/// <param name="local">true면 내 PC에서 도는 서버 (Ollama). 연결·HTTP 오류의 안내가 달라짐</param>
+public class LlmTranslator(string endpoint, string apiKey, string model, string engineName, bool disableThinking = false, TimeSpan? timeout = null, bool local = false) : ITranslator, IChatModel
 {
+    /// <summary>번역 요청의 제한 시간</summary>
+    internal TimeSpan RequestTimeout => timeout ?? Http.Timeout;
+    /// <summary>429 뒤 다시 보내기 전에 쉬는 시간. null이면 서버가 알려 준 시간(Retry-After)이나 기본값 (시험에서는 0)</summary>
+    internal TimeSpan? RateLimitWait { get; init; }
+    /// <summary>true면 못 준 줄을 Google로 안 메우고 비워 돌려줌, 제한 시간도 던짐 (무료 돌려쓰기가 다음 서비스로 넘김)</summary>
+    internal bool NoFill { get; init; }
+    /// <summary>true면 연결 확인용: 답 상한을 작게 잡고, 한도·연결 실패·제한 시간에 다시 보내지 않음 (요청 한 번으로 가름)</summary>
+    internal bool Probe { get; init; }
+    /// <summary>연결 확인 요청의 답 상한</summary>
+    internal const int ProbeMaxTokens = 1024;
+    /// <summary>요청 본문에 더 넣을 값 (서비스마다 다른 추론 끄기 등). 400이 오면 이 번역기는 그 뒤로 안 넣음</summary>
+    internal JsonObject? ExtraBody { get; init; }
+    private bool _extraRefused;
+    /// <summary>돌려쓰기 안에서 429 뒤 한 번 다시 보내기 전에 쉬는 시간의 상한 (길게 쉬는 것은 돌려쓰기가 맡음)</summary>
+    internal static readonly TimeSpan RotationResendCap = TimeSpan.FromSeconds(5);
+    /// <summary>429를 받고 다시 보내는 횟수</summary>
+    private const int RateLimitRetries = 2;
+    /// <summary>제한 시간을 따로 준 번역기의 HttpClient (제한 시간마다 하나)</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<TimeSpan, HttpClient> TimedHttp = new();
+
+    /// <summary>요청을 보냄. 키가 비면 Authorization 없이 보내고, 429면 잠깐 쉬고 다시 보냄 (두 번까지)</summary>
+    /// <param name="body">요청 본문</param>
+    /// <param name="shared">제한 시간을 따로 안 줬을 때 쓸 HttpClient</param>
+    /// <returns>응답 (429가 끝까지 이어지면 그 응답)</returns>
+    private async Task<HttpResponseMessage> PostAsync(JsonObject body, HttpClient shared, CancellationToken ct)
+    {
+        var http = timeout is { } limit ? TimedHttp.GetOrAdd(limit, t => new HttpClient { Timeout = t }) : shared;
+        var json = body.ToJsonString();
+        for (int tries = 0; ; tries++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
+            // 키 없는 서버(Ollama)에는 Authorization을 안 붙임
+            if (!string.IsNullOrWhiteSpace(apiKey)) req.Headers.Add("Authorization", $"Bearer {apiKey}");
+            req.Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+            var resp = SendOverride != null ? await SendOverride(req, ct) : await http.SendAsync(req, ct);
+            // 돌려쓰기 안(NoFill)에서는 한 번만 짧게 다시 보냄, 연결 확인은 안 보냄
+            if ((int)resp.StatusCode != 429 || tries >= (Probe ? 0 : NoFill ? 1 : RateLimitRetries)) return resp;
+            // 요청이 잦다고 막힘: 서버가 알려 준 시간(30초까지)이나 5초·10초 쉬고 다시
+            var wait = RateLimitWait ?? resp.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(5 * (tries + 1));
+            resp.Dispose();
+            var cap = NoFill ? RotationResendCap : TimeSpan.FromSeconds(30);
+            if (wait > cap) wait = cap;
+            if (wait > TimeSpan.Zero) await Task.Delay(wait, ct);
+        }
+    }
+
+    /// <summary>HTTP 오류의 화면 글을 만들고 실패 갈래(<see cref="LlmFailKind"/>)를 닮</summary>
+    /// <param name="status">HTTP 상태 코드</param>
+    /// <param name="body">응답 본문 (내용 거절인지 봄)</param>
+    /// <returns>던질 예외</returns>
+    /// <param name="retryAfter">서버가 알려 준 기다릴 시간 (Retry-After)</param>
+    private InvalidOperationException HttpError(int status, string? body = null, TimeSpan? retryAfter = null)
+    {
+        var kind = LlmRefusal.IsContentBlock(status, body) ? LlmFailKind.Refusal
+            : LlmRefusal.IsModelMissing(status, body) ? LlmFailKind.ModelMissing : LlmFailure.KindOf(status, body);
+        return LlmFailure.TagRetry(LlmFailure.Tag(Plain(), kind), retryAfter);
+
+        InvalidOperationException Plain()
+        {
+            // 다시 보내도 막힌 429
+            if (status == 429) return new(Loc.F($"{engineName}가 요청이 너무 잦다고 막았다냥 (HTTP 429) — 잠시 뒤에 다시 해 줘냥."));
+            // 받기만 하고 답은 아직 없음 (NVIDIA)
+            if (status == 202) return new(Loc.F($"{engineName}가 아직 답을 준비하지 못했다냥 (HTTP 202) — 잠시 뒤에 다시 해 줘냥."));
+            // 무료 한도·크레딧이 바닥남
+            if (status == 402) return new(Loc.F($"{engineName}의 무료 한도나 크레딧이 다 됐다냥 (HTTP 402)."));
+            // 내 PC의 서버는 키가 없음. 모델을 안 받았을 때가 흔함
+            if (local) return new(Loc.F($"{engineName} 오류 (HTTP {status}) — 모델을 받아 뒀는지 확인해 줘냥 (ollama pull {model})."));
+            // 고른 모델이 그 서비스에 없음 (목록이 바뀌었거나 이름을 잘못 적음)
+            if (kind == LlmFailKind.ModelMissing) return new(Loc.F($"{engineName}에 {model} 모델이 없다냥 — 설정에서 다시 골라 줘냥."));
+            return new(Loc.F($"{engineName} 오류 (HTTP {status}) — 설정의 API 키를 확인해 줘냥."));
+        }
+    }
+
+    /// <summary>응답을 읽어 답의 본문과 끝난 까닭을 꺼냄. 202나 본문의 error(choices 없음)는 그 서비스의 실패로 던짐</summary>
+    /// <param name="status">HTTP 상태 코드 (성공 계열)</param>
+    /// <param name="text">응답 본문</param>
+    /// <returns>답의 본문과 finish_reason. 내용 거절이면 본문이 빔</returns>
+    private (string Content, string Finish) ReadAnswer(int status, string text)
+    {
+        if (status == 202) throw HttpError(202);
+        var root = JsonNode.Parse(text);
+        if (LlmRefusal.BodyError(root) is { } err)
+        {
+            // 내용 거절은 빈 답으로 (줄이 다른 번역기로 넘어감), 나머지는 그 코드의 오류로
+            if (err.Refusal) return ("", "content_filter");
+            throw HttpError(err.Status, text);
+        }
+        var choice = root?["choices"]?[0];
+        // 본문(content)만 읽음: 생각 칸(reasoning·reasoning_content)은 안 쓰고, 본문 머리에 섞인 생각 블록은 뗌
+        return (StripThinking(choice?["message"]?["content"]?.GetValue<string>() ?? ""), choice?["finish_reason"]?.GetValue<string>() ?? "");
+    }
+
+    private static readonly Regex LeadingThought = new(@"^\s*<(think|thought)>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>답 머리의 생각 블록(&lt;thought&gt;…&lt;/thought&gt;·&lt;think&gt;…&lt;/think&gt;)을 뗌</summary>
+    /// <returns>남은 답. 블록이 안 닫혔거나 남는 것이 없으면 "" (빈 답으로 다룸)</returns>
+    internal static string StripThinking(string content)
+    {
+        var m = LeadingThought.Match(content ?? "");
+        if (!m.Success) return content ?? "";
+        int end = content!.IndexOf($"</{m.Groups[1].Value}>", m.Length, StringComparison.OrdinalIgnoreCase);
+        return end < 0 ? "" : content[(end + m.Groups[1].Length + 3)..].Trim();
+    }
+
+    /// <summary>요청 본문에 서비스별 값을 더함 (거절당한 뒤로는 안 더함)</summary>
+    private JsonObject WithExtra(JsonObject body)
+    {
+        if (ExtraBody != null && !_extraRefused)
+            foreach (var (k, v) in ExtraBody) body[k] = v?.DeepClone();
+        return body;
+    }
+
+    /// <summary>내 PC의 서버에 연결이 안 될 때의 화면 글</summary>
+    private static InvalidOperationException ServerDown(Exception inner) =>
+        new(Loc.T("Ollama 서버가 꺼져 있다냥 — Ollama를 실행한 뒤 다시 해 줘냥."), inner);
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(150) };
     /// <summary>화 전체 검수용 (한 화를 한 번에 보내서 답이 늦음, 제한 시간 300초)</summary>
     private static readonly HttpClient LongHttp = new() { Timeout = TimeSpan.FromSeconds(300) };
@@ -211,32 +328,36 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
         var sys = BuildSystemPrompt(srcName, tgtName, options);
 
         // 본문은 수백 토큰이지만 추론 모델은 추론 토큰도 쓰므로 넉넉히 잡고, 모자라면 키워서 한 번 더
-        int maxTokens = Math.Clamp(1024 + nonEmpty.Count * 200, 2048, 8192);
+        int maxTokens = Probe ? ProbeMaxTokens : Math.Clamp(1024 + nonEmpty.Count * 200, 2048, 8192);
         bool thinkingOff = disableThinking;
         string[] parsed = new string[nonEmpty.Count];
+        bool timedOut = false;
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            var body = BuildRequestBody(model, sys, numbered, maxTokens, thinkingOff, options.PageImage);
+            bool extraSent = ExtraBody != null && !_extraRefused;
+            var body = WithExtra(BuildRequestBody(model, sys, numbered, maxTokens, thinkingOff, options.PageImage));
 
             HttpResponseMessage resp;
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
-                req.Headers.Add("Authorization", $"Bearer {apiKey}");
-                req.Content = new StringContent(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
-                resp = await Http.SendAsync(req, ct);
+                resp = await PostAsync(body, Http, ct);
             }
-            catch (HttpRequestException) when (attempt == 0)
+            catch (HttpRequestException) when (attempt == 0 && !Probe)
             {
                 // 일시적 네트워크 오류면 잠깐 쉬고 한 번 더
-                await Task.Delay(2000, ct);
+                await Task.Delay(ResendWait, ct);
                 continue;
+            }
+            catch (HttpRequestException ex) when (local)   // 다시 보내도 연결이 안 됨: 서버가 꺼져 있음
+            {
+                throw ServerDown(ex);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
                 // HttpClient 타임아웃은 취소 예외로 와서 사용자 취소와 구분이 안 됨 (그대로 던지면 러너가 '멈춤'으로 보고 작업 전체가 조용히 끝남)
-                // 한 번 더 보내고, 또 넘기면 이 쪽은 Google로 메움
-                if (attempt == 0) continue;
+                // 한 번 더 보내고, 또 넘기면 이 쪽은 Google로 메움 (연결 확인은 한 번에 가름)
+                if (attempt == 0 && !Probe && !NoFill) continue;
+                timedOut = true;
                 break;
             }
             using var _ = resp;
@@ -244,24 +365,25 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
             if (!resp.IsSuccessStatusCode)
             {
                 // thinking 파라미터를 모르는 모델이면 그것 없이 한 번 더
-                if (thinkingOff && (int)resp.StatusCode == 400) { thinkingOff = false; continue; }
+                bool retriable = (int)resp.StatusCode == 400 && !LlmRefusal.IsModelMissing(400, text);   // 모델이 없다는 답에는 다시 안 보냄
+                if (thinkingOff && retriable) { thinkingOff = false; continue; }
+                // 서비스별 값을 모르는 모델이면 그것 없이 한 번 더 (내용 거절은 아님)
+                if (extraSent && retriable && !LlmRefusal.IsContentBlock(400, text)) { _extraRefused = true; continue; }
                 // 그림을 못 받는 모델임. 그림 없이 몰래 다시 보내지 않음 (고른 대로 안 된 걸 사용자가 알아야 함)
                 if (options.PageImage != null && (int)resp.StatusCode == 400)
                     throw new InvalidOperationException(Loc.F($"{engineName}가 쪽 그림을 받지 못했다냥 (HTTP 400) — 그림을 읽는 모델이 아니면 설정 → 번역 지침에서 '쪽 그림도 같이 보낸다'를 꺼 줘냥."));
-                throw new InvalidOperationException(Loc.F($"{engineName} 오류 (HTTP {(int)resp.StatusCode}) — 설정의 API 키를 확인해 줘냥."));
+                throw HttpError((int)resp.StatusCode, text, LlmFailure.RetryAfterOf(resp));
             }
 
-            var choice = JsonNode.Parse(text)?["choices"]?[0];
-            var content = choice?["message"]?["content"]?.GetValue<string>() ?? "";
-            var finish = choice?["finish_reason"]?.GetValue<string>() ?? "";
-            parsed = ParseNumbered(content, nonEmpty.Count);
+            var (content, finish) = ReadAnswer((int)resp.StatusCode, text);
+            parsed =ParseNumbered(content, nonEmpty.Count);
             // NEKO_TRANSLATE_DBG=<파일>이면 보낸 지시문·글과 받은 답을 그대로 적음 (프롬프트 고칠 때 확인용)
             if (Environment.GetEnvironmentVariable("NEKO_TRANSLATE_DBG") is { Length: > 0 } dbg)
                 try { File.AppendAllText(dbg, $"=== {engineName} {model} (attempt {attempt}, finish {finish})\n--- system\n{sys}\n--- user\n{numbered}\n--- answer\n{content}\n\n"); } catch { }   // loc:none
             int got = parsed.Count(p => !string.IsNullOrWhiteSpace(p));
             if (got == nonEmpty.Count) break;
             // 추론만 하다 끊겼으면 상한을 키워 한 번 더 (최대 32k, 모델이 거부하면 400 → 예외)
-            if (finish == "length" && maxTokens < 32768) { maxTokens = Math.Min(32768, maxTokens * 4); continue; }
+            if (finish == "length" && maxTokens < 32768 && !Probe) { maxTokens = Math.Min(32768, maxTokens * 4); continue; }
             break;
         }
 
@@ -273,7 +395,10 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
             if (string.IsNullOrWhiteSpace(parsed[k])) missing.Add(k);
             else result[nonEmpty[k].i] = parsed[k];
         }
-        if (missing.Count > 0)
+        // 돌려쓰기 안에서는 못 준 줄을 비워 돌려줌 (제한 시간으로 한 줄도 못 받았으면 던짐)
+        if (NoFill && timedOut && missing.Count == nonEmpty.Count)
+            throw LlmFailure.Tag(new TimeoutException(Loc.F($"{engineName}의 답이 너무 늦다냥 — 잠시 뒤에 다시 해 줘냥.")), LlmFailKind.Limit);
+        if (missing.Count > 0 && !NoFill)
         {
             IReadOnlyList<string> fb = Array.Empty<string>();
             try { fb = await new GoogleTranslator().TranslateAsync(missing.Select(k => nonEmpty[k].t).ToList(), sourceLang, targetLang, options, ct); }
@@ -301,20 +426,22 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
         bool thinkingOff = disableThinking, resent = false, grown = false;
         while (true)
         {
-            var body = BuildRequestBody(model, system, user, maxTokens, thinkingOff, null);
+            bool extraSent = ExtraBody != null && !_extraRefused;
+            var body = WithExtra(BuildRequestBody(model, system, user, maxTokens, thinkingOff, null));
             HttpResponseMessage resp;
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
-                req.Headers.Add("Authorization", $"Bearer {apiKey}");
-                req.Content = new StringContent(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
-                resp = SendOverride != null ? await SendOverride(req, ct) : await LongHttp.SendAsync(req, ct);
+                resp = await PostAsync(body, LongHttp, ct);
             }
             catch (HttpRequestException) when (!resent)   // 네트워크 오류는 한 번만 다시 보냄
             {
                 resent = true;
                 await Task.Delay(ResendWait, ct);
                 continue;
+            }
+            catch (HttpRequestException ex) when (local)   // 다시 보내도 연결이 안 됨: 서버가 꺼져 있음
+            {
+                throw ServerDown(ex);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)   // HttpClient 제한 시간 (사용자 취소 아님)
             {
@@ -324,12 +451,12 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
             var text = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
             {
-                if (thinkingOff && (int)resp.StatusCode == 400) { thinkingOff = false; continue; }   // thinking을 모르는 모델이면 끄고 다시
-                throw new InvalidOperationException(Loc.F($"{engineName} 오류 (HTTP {(int)resp.StatusCode}) — 설정의 API 키를 확인해 줘냥."));
+                bool retriable = (int)resp.StatusCode == 400 && !LlmRefusal.IsModelMissing(400, text);   // 모델이 없다는 답에는 다시 안 보냄
+                if (thinkingOff && retriable) { thinkingOff = false; continue; }   // thinking을 모르는 모델이면 끄고 다시
+                if (extraSent && retriable && !LlmRefusal.IsContentBlock(400, text)) { _extraRefused = true; continue; }   // 서비스별 값도 같음
+                throw HttpError((int)resp.StatusCode, text, LlmFailure.RetryAfterOf(resp));
             }
-            var choice = JsonNode.Parse(text)?["choices"]?[0];
-            var content = choice?["message"]?["content"]?.GetValue<string>() ?? "";
-            var finish = choice?["finish_reason"]?.GetValue<string>() ?? "";
+            var (content, finish) = ReadAnswer((int)resp.StatusCode, text);
             if (Environment.GetEnvironmentVariable("NEKO_TRANSLATE_DBG") is { Length: > 0 } dbg)
                 try { File.AppendAllText(dbg, $"=== {engineName} {model} (ask, max {maxTokens}, finish {finish})\n--- system\n{system}\n--- user\n{user}\n--- answer\n{content}\n\n"); } catch { }   // loc:none
             // 답이 길이로 끊김: 상한을 한 번 키워 다시 묻고, 또 끊기면 던짐
@@ -537,44 +664,111 @@ public static class TranslatorFactory
     public const string GrokEndpoint = "https://api.x.ai/v1/chat/completions";
     /// <summary>번역엔 저비용 모델로 충분 (더 좋은 품질은 grok-4.7)</summary>
     public const string GrokDefaultModel = "grok-4.3";
+    /// <summary>Ollama의 OpenAI 호환 주소 (내 PC)</summary>
+    public const string OllamaDefaultEndpoint = "http://localhost:11434/v1/chat/completions";
+    public const string OllamaDefaultModel = "gemma4:e4b";
+    /// <summary>내 그래픽카드로 도는 모델은 느려서 넉넉히 기다림</summary>
+    public static readonly TimeSpan OllamaTimeout = TimeSpan.FromMinutes(10);
+    /// <summary>쓸 Ollama 주소를 돌려줌 (비면 기본 주소)</summary>
+    internal static string OllamaEndpointInUse(AppSettings s) => Model(s.OllamaEndpoint, OllamaDefaultEndpoint);
 
-    /// <summary>설정에 따라 번역기를 만듦. 고른 번역기의 키가 없으면 Google</summary>
+    /// <summary>쓸 Ollama 모델 이름 (비면 기본 모델)</summary>
+    public static string OllamaModelInUse(AppSettings s) => Model(s.OllamaModel, OllamaDefaultModel);
+
+    /// <summary>설정에 따라 번역기를 만듦 (방식: 로컬·무료·유료). 유료의 키가 없거나 무료에 쓸 LLM이 없으면 Google</summary>
     /// <returns>번역기</returns>
-    public static ITranslator Create(AppSettings s) => s.TranslateEngine switch
+    public static ITranslator Create(AppSettings s) => s.EngineInUse switch
     {
-        "DeepL" when !string.IsNullOrWhiteSpace(s.DeepLApiKey) => new DeepLTranslator(s.DeepLApiKey),
+        "DeepL" => new DeepLTranslator(s.DeepLApiKey),
         // DeepSeek은 thinking을 끔 (켜면 추론 토큰이 max_tokens를 먹어 본문이 빔)
-        "DeepSeek" when !string.IsNullOrWhiteSpace(s.DeepSeekApiKey) =>
-            new LlmTranslator(DeepSeekEndpoint, s.DeepSeekApiKey,
-                Model(s.DeepSeekModel, DeepSeekDefaultModel), "DeepSeek", disableThinking: true),
-        "Grok" when !string.IsNullOrWhiteSpace(s.GrokApiKey) =>
-            new LlmTranslator(GrokEndpoint, s.GrokApiKey,
-                Model(s.GrokModel, GrokDefaultModel), "Grok"),
+        "DeepSeek" or "Grok" => ForPaidLlm(s, s.EngineInUse)!,
+        "Ollama" => Ollama(s, noFill: false),
+        "Free" => Rotating(s),
         _ => new GoogleTranslator(),
     };
 
-    /// <summary>설정으로 만들 번역기가 LLM인지</summary>
-    /// <returns>DeepSeek·Grok에 키가 있으면 true</returns>
-    public static bool IsLlm(AppSettings s) => s.TranslateEngine switch
+    /// <summary>유료 LLM 번역기 (DeepSeek·Grok)</summary>
+    /// <param name="engine">"DeepSeek" | "Grok"</param>
+    /// <param name="send">보내는 자리를 바꿔 끼우는 시험용 이음새</param>
+    /// <param name="check">true면 연결 확인용 (다시 보내기 전에 안 쉬고 못 준 줄을 Google로 안 메움)</param>
+    /// <returns>LLM이 아닌 번역기 이름이면 null</returns>
+    internal static LlmTranslator? ForPaidLlm(AppSettings s, string engine, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? send = null, bool check = false) => engine switch
     {
-        "DeepSeek" => !string.IsNullOrWhiteSpace(s.DeepSeekApiKey),
-        "Grok" => !string.IsNullOrWhiteSpace(s.GrokApiKey),
-        _ => false,
+        "DeepSeek" => new LlmTranslator(DeepSeekEndpoint, s.DeepSeekApiKey.Trim(), Model(s.DeepSeekModel, DeepSeekDefaultModel), "DeepSeek", disableThinking: true, timeout: check ? ProbeTimeout : null)
+        { SendOverride = send, NoFill = check, Probe = check },
+        "Grok" => new LlmTranslator(GrokEndpoint, s.GrokApiKey.Trim(), Model(s.GrokModel, GrokDefaultModel), "Grok", timeout: check ? ProbeTimeout : null)
+        { SendOverride = send, NoFill = check, Probe = check },
+        _ => null,
     };
+
+    /// <summary>연결 확인 요청의 제한 시간</summary>
+    internal static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>Ollama 연결 확인의 제한 시간 (모델을 처음 올리는 데 걸려 더 기다림)</summary>
+    internal static readonly TimeSpan OllamaProbeTimeout = TimeSpan.FromSeconds(90);
+
+    /// <summary>Ollama 번역기 (키가 없고 느려서 오래 기다림)</summary>
+    /// <param name="noFill">true면 못 준 줄을 Google로 안 메움 (돌려쓰기의 메우기용)</param>
+    private static LlmTranslator Ollama(AppSettings s, bool noFill) =>
+        new(OllamaEndpointInUse(s), "", OllamaModelInUse(s), "Ollama", timeout: OllamaTimeout, local: true) { NoFill = noFill };
+
+    /// <summary>연결 확인용 Ollama 번역기 (요청 한 번으로 가름)</summary>
+    /// <param name="send">보내는 자리를 바꿔 끼우는 시험용 이음새</param>
+    internal static LlmTranslator OllamaProbe(AppSettings s, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? send) =>
+        new(OllamaEndpointInUse(s), "", OllamaModelInUse(s), "Ollama", timeout: OllamaProbeTimeout, local: true) { NoFill = true, Probe = true, SendOverride = send };
+
+    /// <summary>무료 서비스 하나의 번역기 (LLM은 못 준 줄을 비워 돌려주는 것, Google은 Google 번역)</summary>
+    /// <param name="send">보내는 자리를 바꿔 끼우는 시험용 이음새</param>
+    /// <param name="quick">true면 연결 확인용 (제한 시간 30초, 요청 한 번으로 가름)</param>
+    internal static ITranslator ForFreeService(FreeLlmService f, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? send = null, bool quick = false)
+    {
+        var e = FreeLlmCatalog.Find(f.Id);
+        if (e is not { IsLlm: true }) return new GoogleTranslator();
+        // 무료 방식은 무료 모델로만 보냄: 아니면 보내지 않는 자리로 (사용자 결정)
+        if (FreeLlmCatalog.NotFreeNote(f) is { } notFree) return new BlockedTranslator(notFree);
+        return new LlmTranslator(e.Endpoint, f.ApiKey.Trim(), FreeLlmCatalog.ModelInUse(f), e.Name, timeout: quick ? ProbeTimeout : null)
+        {
+            NoFill = true, SendOverride = send, Probe = quick,
+            ExtraBody = e.ReasoningEffort.Length > 0 ? new JsonObject { ["reasoning_effort"] = e.ReasoningEffort } : null,
+        };
+    }
+
+    /// <summary>무료 방식의 돌려쓰기 번역기 (쓸 수 있는 서비스를 목록 차례로, 고르면 Ollama로 메우기)</summary>
+    private static RotatingTranslator Rotating(AppSettings s) =>
+        new(FreeLlmCatalog.Usable(s).Select(f => new RotatingSlot(f.Id, FreeLlmCatalog.Find(f.Id)!.Name, ForFreeService(f))).ToList(),
+            s.FreeFallbackLocal ? Ollama(s, noFill: true) : null);
+
+    /// <summary>설정으로 만들 번역기가 LLM인지 (<see cref="AppSettings.UsesLlmTranslator"/>)</summary>
+    public static bool IsLlm(AppSettings s) => s.UsesLlmTranslator;
+
+    /// <summary>만든 번역기가 지시문을 받는 LLM인지 (효과음 표시 부탁·쪽 그림 보내기가 봄)</summary>
+    public static bool IsLlm(ITranslator translator) => translator is LlmTranslator or RotatingTranslator;
 
     /// <summary>설정한 모델 이름을 돌려줌 (비면 기본 모델)</summary>
     private static string Model(string configured, string fallback) =>
         string.IsNullOrWhiteSpace(configured) ? fallback : configured.Trim();
 
     /// <summary>진행 줄에 보일 엔진 이름을 만듦 (키가 없어 Google로 떨어지면 Google)</summary>
-    /// <returns>엔진 이름 (DeepSeek·Grok은 모델 이름도 붙음)</returns>
-    public static string EngineLabel(AppSettings s) => s.TranslateEngine switch
+    /// <returns>방식 · 번역기 (로컬·유료는 모델 이름도, 무료는 첫 서비스와 나머지 수). 유료의 키가 없으면 Google 번역</returns>
+    public static string EngineLabel(AppSettings s) => s.EngineInUse switch
     {
-        "DeepL" when !string.IsNullOrWhiteSpace(s.DeepLApiKey) => "DeepL",
-        "DeepSeek" when !string.IsNullOrWhiteSpace(s.DeepSeekApiKey) => "DeepSeek " + Model(s.DeepSeekModel, DeepSeekDefaultModel),
-        "Grok" when !string.IsNullOrWhiteSpace(s.GrokApiKey) => "Grok " + Model(s.GrokModel, GrokDefaultModel),
-        _ => "Google",
+        "DeepL" => PaidLabel("DeepL"),
+        "DeepSeek" => PaidLabel("DeepSeek " + Model(s.DeepSeekModel, DeepSeekDefaultModel)),
+        "Grok" => PaidLabel("Grok " + Model(s.GrokModel, GrokDefaultModel)),
+        "Ollama" => LocalLabel(OllamaModelInUse(s)),
+        // 무료 방식에서 쓸 수 있는 것이 Google뿐일 때도 방식 이름을 붙임
+        _ when s.TranslateMode == "Free" && FreeLlmCatalog.Usable(s) is { Count: > 0 } usable => FreeLabel(usable),
+        _ => Loc.T("Google 번역"),
     };
+
+    private static string PaidLabel(string name) => Loc.F($"유료 LLM · {name}");
+    private static string LocalLabel(string model) => Loc.F($"로컬 LLM · {model}");
+
+    /// <summary>무료 방식의 이름 (첫 서비스 + 나머지 수)</summary>
+    private static string FreeLabel(IReadOnlyList<FreeLlmService> usable)
+    {
+        var first = Loc.T(FreeLlmCatalog.Find(usable[0].Id)!.Name);
+        return usable.Count == 1 ? Loc.F($"무료 LLM · {first}") : Loc.F($"무료 LLM · {first} 외 {usable.Count - 1}곳");
+    }
 }
 
 /// <summary>설정의 언어 코드가 어느 언어인지 판정하는 곳 (판정은 여기 한 군데서만)</summary>

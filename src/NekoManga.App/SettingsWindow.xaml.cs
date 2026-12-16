@@ -99,7 +99,6 @@ public partial class SettingsWindow
         TxtAdvXdog.Text = s.ScribbleXdogThreshold.ToString();
         TxtAdvIpaEnd.Text = s.IpaEndAt.ToString(CultureInfo.InvariantCulture);
 
-        SelectComboByTag(CmbTranslator, s.TranslateEngine);
         SelectComboByTag(CmbSource, s.TranslateSource);
         SelectComboByTag(CmbOcrEngine, s.OcrEngine);
         SelectComboByTag(CmbTarget, s.TranslateTarget);
@@ -139,12 +138,13 @@ public partial class SettingsWindow
         TxtLetterLineSp.Text = s.LetterLineSpacing.ToString(CultureInfo.InvariantCulture);
         TxtLetterWordSp.Text = s.LetterWordSpacing.ToString(CultureInfo.InvariantCulture);
         ChkLetterItalic.IsChecked = s.LetterItalic;
-        TxtDeepLKey.Text = s.DeepLApiKey;
-        TxtDeepSeekKey.Text = s.DeepSeekApiKey;
+        TxtDeepLKey.Password = s.DeepLApiKey;
+        TxtDeepSeekKey.Password = s.DeepSeekApiKey;
         SetComboText(CmbDeepSeekModel, s.DeepSeekModel, TranslatorFactory.DeepSeekDefaultModel);
-        TxtGrokKey.Text = s.GrokApiKey;
+        TxtGrokKey.Password = s.GrokApiKey;
         SetComboText(CmbGrokModel, s.GrokModel, TranslatorFactory.GrokDefaultModel);
-        UpdateTranslatorPanels();
+        TxtOllamaEndpoint.Text = string.IsNullOrWhiteSpace(s.OllamaEndpoint) ? TranslatorFactory.OllamaDefaultEndpoint : s.OllamaEndpoint;
+        LoadTranslator(s);
 
         TxtRuntimeRoot.Text = s.RuntimeRoot;
         TxtOutputRoot.Text = s.OutputRoot;
@@ -254,7 +254,7 @@ public partial class SettingsWindow
         s.ScribbleXdogThreshold = ParseI(TxtAdvXdog.Text, s.ScribbleXdogThreshold, 1, 128);
         s.IpaEndAt = ParseD(TxtAdvIpaEnd.Text, s.IpaEndAt, 0, 1);
 
-        s.TranslateEngine = ComboTag(CmbTranslator, s.TranslateEngine);
+        SaveTranslator(s);
         s.TranslateSource = ComboTag(CmbSource, s.TranslateSource);
         s.OcrEngine = ComboTag(CmbOcrEngine, s.OcrEngine);
         s.TranslateTarget = ComboTag(CmbTarget, s.TranslateTarget);
@@ -278,11 +278,12 @@ public partial class SettingsWindow
         s.TranslateNotes = TxtTranslateNotes.Text.Replace("\r\n", "\n").Trim();
         s.TranslateSendImage = ChkSendImage.IsChecked == true;
         SaveTextRegen(s);
-        s.DeepLApiKey = TxtDeepLKey.Text.Trim();
-        s.DeepSeekApiKey = TxtDeepSeekKey.Text.Trim();
+        s.DeepLApiKey = TxtDeepLKey.Password.Trim();
+        s.DeepSeekApiKey = TxtDeepSeekKey.Password.Trim();
         s.DeepSeekModel = (CmbDeepSeekModel.Text ?? "").Trim();
-        s.GrokApiKey = TxtGrokKey.Text.Trim();
+        s.GrokApiKey = TxtGrokKey.Password.Trim();
         s.GrokModel = (CmbGrokModel.Text ?? "").Trim();
+        s.OllamaEndpoint = TxtOllamaEndpoint.Text.Trim();
 
         if (!string.IsNullOrWhiteSpace(CmbLetterFont.Text)) s.LetterFontFamily = CmbLetterFont.Text.Trim();
         s.LetterBold = ChkLetterBold.IsChecked == true;
@@ -414,6 +415,7 @@ public partial class SettingsWindow
         RefreshDecensorUi();
         RefreshTrainStatus();
         RefreshCodexCard();   // 카드 글은 코드가 채움 (도는 로그인의 진행 글도 지금 상태로 다시 그림)
+        BuildFreeRows(dropResults: true);   // 무료 서비스 줄의 이름·안내·단추 글 (지난 확인 결과는 옛 언어라 버림)
         // 켜거나 끄는 중(두 버튼 다 비활성)이 아닐 때만 상태를 다시 물음 → [켜기]가 다시 눌리는 것 방지
         if (BtnEngineStart.IsEnabled || BtnEngineStop.IsEnabled) _ = RefreshEngineStateAsync();
     }
@@ -469,14 +471,22 @@ public partial class SettingsWindow
         TxtOcrEngineNote.Visibility = chinese ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>선택한 엔진의 키 입력란만 보임</summary>
+    /// <summary>고른 번역 방식의 카드만, 유료 카드에서는 고른 번역기의 키 입력란만 보임</summary>
     private void UpdateTranslatorPanels()
     {
-        if (PanelDeepL == null) return; // InitializeComponent 전 호출 방지
-        var engine = ComboTag(CmbTranslator, "Google");
+        if (PanelGrok == null || CardPaid == null) return; // InitializeComponent 전 호출 방지
+        var mode = TranslateModeChosen();
+        CardLocal.Visibility = mode == "Local" ? Visibility.Visible : Visibility.Collapsed;
+        CardFree.Visibility = mode == "Free" ? Visibility.Visible : Visibility.Collapsed;
+        CardPaid.Visibility = mode == "Paid" ? Visibility.Visible : Visibility.Collapsed;
+        var engine = ComboTag(CmbTranslator, "DeepSeek");
         PanelDeepL.Visibility = engine == "DeepL" ? Visibility.Visible : Visibility.Collapsed;
         PanelDeepSeek.Visibility = engine == "DeepSeek" ? Visibility.Visible : Visibility.Collapsed;
         PanelGrok.Visibility = engine == "Grok" ? Visibility.Visible : Visibility.Collapsed;
+        // DeepL은 연결 확인이 없음, 번역기를 바꾸면 지난 결과를 지움
+        PanelPaidCheck.Visibility = engine == "DeepL" ? Visibility.Collapsed : Visibility.Visible;
+        ClearCheck(TxtPaidCheck);
+        ShowModeNote(mode);
     }
 
     /// <summary>결과물 저장 폴더 고르기</summary>

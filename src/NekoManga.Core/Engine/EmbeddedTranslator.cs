@@ -476,10 +476,12 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         if (blocks.Count > 0 && !eraseOnly)
         {
             status?.Report(Loc.F($"번역 중이다냥 ({blocks.Count}개 말풍선 · {engine})"));
-            var translator = TranslatorOverride ?? TranslatorFactory.Create(settings);
+            var translator = JobTranslator();
+            // 돌려쓰기가 서비스를 빼면 진행 줄에 알림
+            if (translator is RotatingTranslator rotating) rotating.Notify = note => status?.Report(note);
             // 쪽 그림(옵션, 기본 끔)은 지우기 전 원고로 만들고, 그림을 못 쓰는 번역기(Google·DeepL)에는 안 만듦
-            byte[]? pageImage = settings.TranslateSendImage && translator is LlmTranslator ? PageJpeg(img) : null;
-            marking = MarksSfx(settings, translator is LlmTranslator || TranslatorOverride != null);
+            byte[]? pageImage = settings.TranslateSendImage && TranslatorFactory.IsLlm(translator) ? PageJpeg(img) : null;
+            marking = MarksSfx(settings, TranslatorFactory.IsLlm(translator) || TranslatorOverride != null);
             var request = TranslateBlocksAsync(translator, blocks, roles, Glossary.Parse(settings.TranslateGlossary), ContextBefore(_spoken, at, ContextLines), new Size(img.Width, img.Height), pageImage, marks, sfxTags, requestCts.Token);
             _ = request.ContinueWith(_ => requestClock.Stop(), TaskContinuationOptions.ExecuteSynchronously);
             if (OverlapsTranslation(roles))
@@ -745,7 +747,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                         lateCts.CancelAfter(TimeSpan.FromSeconds(LateBlocks.WaitSeconds));
                         try
                         {
-                            var extra = TranslatorOverride ?? TranslatorFactory.Create(settings);
+                            var extra = JobTranslator();
                             var boxes = lateList.Select(l => RectOf(l.Box)).ToList();
                             var opts = DialogueOptions(settings, Glossary.Parse(settings.TranslateGlossary), ContextBefore(_spoken, at, ContextLines), boxes, new Size(img.Width, img.Height), null);
                             lateTr = await WaitShowingSeconds(TranslateLateAsync(extra, [.. lateList.Select(l => l.Text)], boxes, opts, settings.TranslateSource, settings.TranslateTarget,
@@ -1062,6 +1064,14 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
 
     /// <summary>번역기를 바꿔 끼우는 확인용 이음새 (글자 지우기만 볼 때 가짜 번역기를 꽂음). null이면 설정대로 <see cref="TranslatorFactory.Create"/></summary>
     internal ITranslator? TranslatorOverride { get; set; }
+
+    /// <summary>이 작업의 번역기. 한 번 만들어 쪽마다 같이 씀 (돌려쓰기가 막힌 서비스를 작업 동안 기억함)</summary>
+    private ITranslator? _jobTranslator;
+    private ITranslator JobTranslator() => TranslatorOverride ?? (_jobTranslator ??= TranslatorFactory.Create(settings));
+
+    /// <summary>작업이 끝난 뒤 번역기가 남긴 요약 (무료 돌려쓰기가 쓴 서비스·빠진 서비스)</summary>
+    /// <returns>알릴 것이 없으면 null</returns>
+    public string? TranslationSummary() => (_jobTranslator as ITranslationReport)?.Summary();
 
     /// <summary>번역 요청을 글자 지우기와 나란히 보내도 되는지 (블록이 전부 대사일 때만)</summary>
     /// <remarks>효과음은 번역이 비면 지우지 않으므로 번역을 먼저 받아야 지울 블록이 정해짐</remarks>

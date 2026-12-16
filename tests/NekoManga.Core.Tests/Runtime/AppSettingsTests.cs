@@ -158,6 +158,8 @@ public class AppSettingsTests
     [InlineData(nameof(AppSettings.TranslateEngine), "DeepL")]
     [InlineData(nameof(AppSettings.TranslateEngine), "DeepSeek")]
     [InlineData(nameof(AppSettings.TranslateEngine), "Grok")]
+    [InlineData(nameof(AppSettings.TranslateEngine), "Ollama")]
+    [InlineData(nameof(AppSettings.TranslateEngine), "Nvidia")]
     [InlineData(nameof(AppSettings.OcrEngine), "Hayai")]
     [InlineData(nameof(AppSettings.TranslateHonorifics), "Natural")]
     [InlineData(nameof(AppSettings.TranslateHonorifics), "Drop")]

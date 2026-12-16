@@ -57,6 +57,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <summary>표지에서 새로 뽑은 캐릭터 색 태그를 받는 곳 (러너 스레드에서 부름)</summary>
     /// <remarks>러너가 설정 사본으로 돌 때 씀: 사본을 저장하면 그사이 사용자가 바꾼 설정을 옛 값으로 덮음</remarks>
     public Action<string>? ColorRefTagsCached { get; set; }
+    /// <summary>마지막 작업의 번역기 요약 (무료 돌려쓰기가 쓴 서비스·빠진 서비스). 없으면 null</summary>
+    public string? TranslatorNote { get; private set; }
     /// <summary>시험용: 작업 폴더를 %AppData% 대신 이 폴더 아래에 만듦 (사용자 폴더를 안 건드리게)</summary>
     internal string? WorkRootOverride { get; set; }
     /// <summary>시험용: 가장 최근에 준비한 작업의 폴더 경로 (중간 그림을 처음 쓸 때 생겨서 아무 단계도 안 돌면 없음)</summary>
@@ -207,6 +209,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                     progress.Report(new(pg.File, Loc.T("끝나기 전에 멈춰 검열 제거만 저장했다냥") + WarnSuffix(pg), 100, Done: true, DecensorOnly: true));
             // 미리 읽던 다음 쪽이 남았으면 (멈춤·실패) 끝나기를 기다려 치움: 이 뒤에 모델이 내려감
             if (cx.Translator != null) await cx.Translator.DropPrefetchedAsync();
+            TranslatorNote = cx.Translator?.TranslationSummary();
             await DropSfxAheadAsync(cx);
             foreach (var pg in pages) pg.DisposeMats();
             lock (_waiting) _waiting.Clear();

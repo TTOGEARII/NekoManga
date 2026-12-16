@@ -352,7 +352,15 @@ public class AppSettings
     public double IpaEndAt { get; set; } = 0.9;
 
     // ── 번역 (내장 엔진: CTD + 글자 읽기(manga-ocr-nar-small · Hayai OCR) + LaMa) ────────────────
-    /// <summary>"Google"(무료, 기본) | "DeepL" | "DeepSeek" | "Grok" (뒤 셋은 API 키 필요)</summary>
+    /// <summary>번역 방식: "Local"(내 PC의 Ollama) | "Free"(무료 서비스를 차례로, 기본) | "Paid"(유료 번역기 하나) (사용자 결정)</summary>
+    public string TranslateMode { get; set; } = "Free";
+    /// <summary>유료 방식의 번역기: "DeepSeek" | "Grok" | "DeepL" (키가 없으면 Google로 감)</summary>
+    public string PaidEngine { get; set; } = "DeepSeek";
+    /// <summary>무료 방식이 차례로 쓰는 서비스 목록 (막히면 다음 것으로). 기본은 Google만 켬</summary>
+    public Engine.FreeServiceList FreeServices { get; set; } = Engine.FreeLlmCatalog.Defaults();
+    /// <summary>무료 서비스가 다 못 옮긴 줄을 Ollama로 메움 (기본 끔)</summary>
+    public bool FreeFallbackLocal { get; set; }
+    /// <summary>(옛 칸) 번역기 하나 고르기. 방식 칸이 없는 옛 파일을 읽을 때만 방식으로 옮김 (<see cref="ApplyLegacyEngine"/>), 코드는 더 안 읽음</summary>
     public string TranslateEngine { get; set; } = "Google";
     /// <summary>글자 읽기(OCR) 엔진: "NarSmall"(기본) | "Hayai"</summary>
     /// <remarks>
@@ -372,6 +380,14 @@ public class AppSettings
     public string GrokApiKey { get; set; } = "";
     /// <summary>비우면 기본 모델(grok-4-fast)</summary>
     public string GrokModel { get; set; } = "";
+    /// <summary>Ollama(내 그래픽카드로 도는 LLM)의 chat 주소. 비우면 기본 주소</summary>
+    public string OllamaEndpoint { get; set; } = Engine.TranslatorFactory.OllamaDefaultEndpoint;
+    /// <summary>Ollama 모델 이름. 비우면 기본 모델 (키는 안 씀)</summary>
+    public string OllamaModel { get; set; } = Engine.TranslatorFactory.OllamaDefaultModel;
+    /// <summary>(옛 칸) NVIDIA 키. 읽으면 무료 목록의 NVIDIA 줄로 옮기고 비움 (읽기만 하고 저장은 안 함)</summary>
+    public string NvidiaApiKey { internal get; set; } = "";
+    /// <summary>(옛 칸) NVIDIA 모델 이름. 키와 같이 옮기고 비움</summary>
+    public string NvidiaModel { internal get; set; } = "";
 
     // ── 식자 (말풍선에 그리는 번역문. BT의 lettering 설정에서 핵심만) ──
     /// <summary>글꼴 이름. 설치 안 된 이름이면 GDI+가 기본 글꼴로 대체함</summary>
@@ -460,7 +476,7 @@ public class AppSettings
     public int SettingsVersion { get; set; } = 0;
 
     /// <summary>지금 앱의 설정 판. 기본값을 바꾸고 옛 파일의 값을 옮겨야 할 때 1 올리고 MigrateLegacy에 그 판의 규칙을 더한다. 1 = v1.15.1(1단계 CN 강도의 옛 기본값 0·0.5 → 0.25).</summary>
-    public const int CurrentSettingsVersion = 2;   // 2 = 글자 자리 다시 그리기의 기본값 (프롬프트·ControlNet 강도·끝·샘플러·스텝)
+    public const int CurrentSettingsVersion = 3;   // 2 = 글자 자리 다시 그리기의 기본값 (프롬프트·ControlNet 강도·끝·샘플러·스텝), 3 = 번역기 세 갈래 (옛 TranslateEngine을 방식으로)
 
     [JsonIgnore]
     public static string DataDir =>
@@ -483,10 +499,15 @@ public class AppSettings
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    /// <summary>얕은 복사 (문자열·숫자뿐이라 충분)</summary>
+    /// <summary>얕은 복사 (문자열·숫자는 그대로, 무료 서비스 목록만 따로 복사)</summary>
     /// <returns>복사본</returns>
     /// <remarks>결과 창이 '이 페이지만' 재생성 프롬프트·수치를 바꿔 쓸 때 전역 설정을 안 건드리려고 씀</remarks>
-    public AppSettings ShallowClone() => (AppSettings)MemberwiseClone();
+    public AppSettings ShallowClone()
+    {
+        var copy = (AppSettings)MemberwiseClone();
+        copy.FreeServices = FreeServices.Clone();
+        return copy;
+    }
 
     /// <summary>마지막 Load가 설정 파일을 못 읽었을 때의 처리 내용. 문제가 없었으면 null</summary>
     /// <remarks>백업에서 되살렸는지·기본값으로 시작했는지·못 읽은 파일을 어디 남겼는지를 담음. 앱이 시작하면서 한 번 알림 (App.OnStartup)</remarks>
@@ -554,7 +575,8 @@ public class AppSettings
                 var s = JsonSerializer.Deserialize<AppSettings>(text, JsonOpts);
                 if (s == null) return null;   // 내용이 null 한 낱말이면 설정이 아님
                 s.MigrateLegacy(hadCumTags: text.Contains("\"" + nameof(RegenBodyTagsCum) + "\"", StringComparison.Ordinal),
-                    hadFemaleTags: text.Contains("\"" + nameof(RegenBodyTagsFemale) + "\"", StringComparison.Ordinal));
+                    hadFemaleTags: text.Contains("\"" + nameof(RegenBodyTagsFemale) + "\"", StringComparison.Ordinal),
+                    hadMode: text.Contains("\"" + nameof(TranslateMode) + "\"", StringComparison.Ordinal));
                 return s;
             }
             catch (IOException ex) when ((ex.HResult & 0xFFFF) is 32 or 33)
@@ -569,14 +591,21 @@ public class AppSettings
     /// <summary>옛 설정값을 내장 엔진 형식으로 바꾸고 유효값·범위로 맞춤 (v0.1.x BallonsTranslator 시절 값 포함)</summary>
     /// <param name="hadCumTags">읽은 json에 사정 태그 칸(RegenBodyTagsCum)이 있었는가 — 없었으면 그 칸이 생기기 전의 설정이다.</param>
     /// <param name="hadFemaleTags">읽은 json에 여성 태그 칸이 있었는가(없으면 기본값이 들어와 있다 — 사용자가 뺀 것이 아니다).</param>
-    private void MigrateLegacy(bool hadCumTags = true, bool hadFemaleTags = true)
+    /// <param name="hadMode">읽은 json에 번역 방식 칸이 있었는가 (없으면 옛 TranslateEngine에서 옮김)</param>
+    private void MigrateLegacy(bool hadCumTags = true, bool hadFemaleTags = true, bool hadMode = true)
     {
         TranslateSource = TranslateSource switch { "日本語" => "ja", "English" => "en", "简体中文" => "zh", _ => TranslateSource };
         // 중국어는 꼬리표가 붙어도 "zh" 하나로
         if (Engine.LangCode.IsChinese(TranslateSource)) TranslateSource = "zh";
         TranslateTarget = TranslateTarget switch { "한국어" => "ko", "English" => "en", _ => TranslateTarget };   // loc:none
-        // Papago 등 옛 BT 엔진은 Google로 (DeepSeek·Grok은 유효)
-        if (TranslateEngine is not ("Google" or "DeepL" or "DeepSeek" or "Grok")) TranslateEngine = "Google";
+        // Papago 등 옛 BT 엔진은 Google로 (DeepSeek·Grok·Ollama·Nvidia는 유효)
+        if (TranslateEngine is not ("Google" or "DeepL" or "DeepSeek" or "Grok" or "Ollama" or "Nvidia")) TranslateEngine = "Google";
+        // 번역기 세 갈래: 모르는 값은 기본으로, 목록은 손보고, 방식 칸이 없던 옛 파일은 고른 번역기에서 옮김 (설정 판 3)
+        if (TranslateMode is not ("Local" or "Free" or "Paid")) TranslateMode = "Free";
+        if (PaidEngine is not ("DeepSeek" or "Grok" or "DeepL")) PaidEngine = "DeepSeek";
+        FreeServices = Engine.FreeLlmCatalog.Normalize(FreeServices);
+        if (SettingsVersion < 3 && !hadMode) ApplyLegacyEngine(TranslateEngine);
+        MoveNvidiaKey();
         if (TranslateHonorifics is not ("Keep" or "Natural" or "Drop")) TranslateHonorifics = "Keep";   // 모르는 값은 전의 번역과 같은 쪽으로
         if (TranslateTone is not ("Natural" or "Literal")) TranslateTone = "Natural";
         if (SfxMode is not ("Keep" or "Replace" or "Review")) SfxMode = "Keep";   // 모르는 값은 끔 (효과음을 그대로 둠)
@@ -726,6 +755,49 @@ public class AppSettings
     public string ComfyRoot =>
         !string.IsNullOrWhiteSpace(LinkedComfyRoot) ? LinkedComfyRoot
         : Path.Combine(RuntimeRoot, "ComfyUI_windows_portable");
+
+    /// <summary>옛 '번역기 하나 고르기' 값을 번역 방식으로 옮김 (키·모델 칸은 그대로 둠)</summary>
+    /// <param name="engine">옛 TranslateEngine 값</param>
+    internal void ApplyLegacyEngine(string engine)
+    {
+        TranslateEngine = engine;
+        TranslateMode = engine switch { "Ollama" => "Local", "DeepL" or "DeepSeek" or "Grok" => "Paid", _ => "Free" };
+        if (TranslateMode == "Paid") PaidEngine = engine;
+        // NVIDIA를 쓰던 설정은 무료 목록의 NVIDIA를 켬 (Google은 뒤에 그대로)
+        if (engine == "Nvidia" && FreeServices.FirstOrDefault(f => f.Id == "Nvidia") is { } nv) nv.Enabled = true;
+        MoveNvidiaKey();
+    }
+
+    /// <summary>옛 NVIDIA 키·모델 칸을 무료 목록의 NVIDIA 줄로 옮기고 비움 (그 줄에 이미 키가 있으면 안 덮음)</summary>
+    private void MoveNvidiaKey()
+    {
+        if (FreeServices.FirstOrDefault(f => f.Id == "Nvidia") is { } nv)
+        {
+            if (!string.IsNullOrWhiteSpace(NvidiaApiKey) && string.IsNullOrWhiteSpace(nv.ApiKey)) nv.ApiKey = NvidiaApiKey.Trim();
+            if (!string.IsNullOrWhiteSpace(NvidiaModel) && string.IsNullOrWhiteSpace(nv.Model)) nv.Model = NvidiaModel.Trim();
+        }
+        NvidiaApiKey = ""; NvidiaModel = "";
+    }
+
+    /// <summary>이 설정의 번역기가 지시문을 받는 LLM인지 (번역 지침·앞 쪽 문맥·화 전체 검수·늦은 블록이 봄)</summary>
+    /// <remarks>로컬은 늘, 유료는 DeepSeek·Grok에 키가 있을 때, 무료는 쓸 수 있는 LLM 서비스가 하나라도 있을 때</remarks>
+    [JsonIgnore]
+    public bool UsesLlmTranslator => EngineInUse is not ("Google" or "DeepL");
+
+    /// <summary>이 설정이 실제로 쓰는 번역기: "Ollama" | "DeepSeek" | "Grok" | "DeepL" | "Free"(무료 돌려쓰기) | "Google"(키가 없거나 무료에 Google뿐)</summary>
+    [JsonIgnore]
+    public string EngineInUse => TranslateMode switch
+    {
+        "Local" => "Ollama",
+        "Paid" => PaidEngine switch
+        {
+            "DeepL" when !string.IsNullOrWhiteSpace(DeepLApiKey) => "DeepL",
+            "DeepSeek" when !string.IsNullOrWhiteSpace(DeepSeekApiKey) => "DeepSeek",
+            "Grok" when !string.IsNullOrWhiteSpace(GrokApiKey) => "Grok",
+            _ => "Google",
+        },
+        _ => Engine.FreeLlmCatalog.Usable(this).Any(f => f.Id != Engine.FreeLlmCatalog.GoogleId) ? "Free" : "Google",
+    };
 
     /// <summary>글자 자리 다시 그리기가 실제로 쓰는 체크포인트. 글자용 칸이 비었으면 재생성 것</summary>
     [JsonIgnore]
