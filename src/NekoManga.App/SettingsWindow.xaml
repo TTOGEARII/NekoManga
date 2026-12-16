@@ -686,11 +686,49 @@
                                                   ToolTip="그림 위의 소리 글(풍선 밖 효과음)을 어떻게 할지다냥. '지우고 덮기'는 시험 중이라 결과를 보고 쓰라냥 — 원문을 지우고 그 자리에 굵은 글씨로 번역을 넣는다냥. 번역은 용어집 → 내장 의성어 사전 → 번역기 순이다냥">
                                             <ComboBoxItem Tag="Keep" Content="그대로 둔다냥 (번역하지 않음)"/>
                                             <ComboBoxItem Tag="Replace" Content="지우고 번역으로 덮는다냥 (시험 중)"/>
+                                            <ComboBoxItem Tag="Review" Content="Carrot 방식 — 효과음 창에서 골라 번역한다냥 (시험 중)"/>
                                             <ComboBoxItem Tag="Dialogue" Content="대사처럼 번역한다냥 (풍선 밖 글도 전부)"/>
                                         </ComboBox>
                                     </DockPanel>
                                     <TextBlock Style="{StaticResource SetHint}"
                                                Text="원본 언어는 일본어와 중국어(일본 만화의 중국어 번역본)다냥.&#10;· 감지→인식→번역→지우기 전부 내장 AI다냥."/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- ChatGPT 계정 (효과음 Carrot 방식의 Codex — SettingsWindow.Codex.cs) -->
+                        <Border Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="ChatGPT 계정"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap"
+                                               Text="풍선 밖 효과음을 Carrot 방식으로 옮길 때 쓰는 Codex 계정이다냥. ChatGPT 구독으로 로그인한다냥."/>
+                                    <DockPanel Margin="0,8,0,0">
+                                        <Ellipse x:Name="DotCodex" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,6,0" Fill="{DynamicResource NekoHint}"/>
+                                        <TextBlock x:Name="TxtCodexPlan" DockPanel.Dock="Right" Style="{StaticResource HintText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        <TextBlock x:Name="TxtCodexStatus" Foreground="{DynamicResource NekoText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <ui:Button x:Name="BtnCodexAccount" Click="BtnCodexAccount_Click" Padding="12,5"/>
+                                        <ui:Button x:Name="BtnCodexCancel" Content="취소" Click="BtnCodexCancel_Click" Padding="12,5" Margin="8,0,0,0" Visibility="Collapsed"/>
+                                    </WrapPanel>
+                                    <ProgressBar x:Name="BarCodex" Height="4" Margin="0,8,0,0" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="TxtCodexProgress" Style="{StaticResource HintText}" Margin="0,4,0,0" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="TxtCodexPanel" Foreground="{DynamicResource NekoPink}" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                    <StackPanel x:Name="PnlCodexModels" Margin="0,6,0,0" Visibility="Collapsed">
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="Codex 모델" Style="{StaticResource SetLabel}"/>
+                                            <ComboBox x:Name="CmbCodexModel" MinWidth="220" HorizontalAlignment="Left" SelectionChanged="CmbCodexModel_SelectionChanged"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="추론 강도" Style="{StaticResource SetLabel}"/>
+                                            <ComboBox x:Name="CmbCodexEffort" MinWidth="140" HorizontalAlignment="Left"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="TxtCodexModelWarn" Style="{StaticResource HintText}" TextWrapping="Wrap" Visibility="Collapsed"
+                                                   Text="고른 모델이 지금 계정 목록에 없다냥. 고른 값은 그대로 둔다냥 — 다시 로그인하거나 쓸 모델을 골라 줘냥."/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="ChkSfxSendMask" Content="보내기 전 가리기" Margin="0,10,0,0" Foreground="{DynamicResource NekoText}"
+                                              ToolTip="Codex로 그림을 보내는 작업을 시작할 때 보낼 쪽마다 가릴 곳을 확인한다냥.&#10;· 가린 자리는 보내는 사본에서만 흰색이 되고 원고는 그대로다냥&#10;· 가린 자리와 겹친 효과음은 보내지 않고 남긴다냥"/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

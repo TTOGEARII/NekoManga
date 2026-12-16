@@ -88,8 +88,12 @@ public partial class App : Application
             LogCrash("치명적", e.ExceptionObject as Exception);   // loc:none
             // 죽는 길엔 ProcessExit가 안 와서 띄운 엔진을 여기서 끔 (안 끄면 다음 앱이 끝날 때까지 남음)
             if (e.IsTerminating)
+            {
                 try { NekoManga.Core.Comfy.ComfyServer.AppExiting(); }
                 catch { }
+                try { NekoManga.Core.Codex.CodexServer.AppExiting(); }
+                catch { }
+            }
         };
     }
 

@@ -1,0 +1,148 @@
+<ui:FluentWindow x:Class="NekoManga.App.SfxReviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="효과음 번역 실행" Width="1320" Height="880" MinWidth="960" MinHeight="620"
+        WindowStartupLocation="CenterOwner" ExtendsContentIntoTitleBar="True"
+        WindowBackdropType="None" WindowCornerPreference="Round"
+        Background="{DynamicResource NekoBg}" PreviewKeyDown="Window_PreviewKeyDown">
+    <ui:FluentWindow.Resources>
+        <!-- 쪽 목록 항목: 검토 창과 같은 옅은 반전 (WPF-UI 기본 선택색이 글자를 삼킴) -->
+        <Style TargetType="ListBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource NekoText}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource NekoCardHover}"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                            <DockPanel>
+                                <Rectangle x:Name="Mark" DockPanel.Dock="Left" Width="3" Margin="0,0,8,0" Fill="{DynamicResource NekoStroke}" Visibility="Hidden"/>
+                                <ContentPresenter/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#18808080"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#20808080"/>
+                                <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </ui:FluentWindow.Resources>
+    <Grid>
+        <Rectangle Fill="{DynamicResource MangaDots}" IsHitTestVisible="False"/>
+        <DockPanel>
+            <ui:TitleBar DockPanel.Dock="Top" Title="효과음 번역 실행">
+                <ui:TitleBar.Icon>
+                    <ui:ImageIcon Source="{DynamicResource NekoLogo}"/>
+                </ui:TitleBar.Icon>
+            </ui:TitleBar>
+
+            <!-- 아래: 실행 칸과 단추 (바닥부터 자리 잡아 창이 작아도 안 잘림) -->
+            <Border DockPanel.Dock="Bottom" Padding="16,10" BorderBrush="{DynamicResource NekoStroke}" BorderThickness="0,2,0,0">
+                <DockPanel>
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <ui:Button x:Name="BtnStart" Content="검토 완료" Appearance="Primary" FontWeight="Bold" Click="BtnStart_Click" Padding="16,6"/>
+                        <ui:Button x:Name="BtnCancel" Content="취소" Click="BtnCancel_Click" Padding="16,6" Margin="10,0,0,0"/>
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                        <WrapPanel x:Name="PnlRunOptions" VerticalAlignment="Center">
+                            <TextBlock Text="결과 형태" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}" Margin="0,0,8,0"/>
+                            <RadioButton MinWidth="0" x:Name="RbText" Content="텍스트" IsChecked="True" GroupName="sfxOutput" Margin="0,0,10,0" VerticalAlignment="Center"
+                                         Foreground="{DynamicResource NekoText}"/>
+                            <RadioButton MinWidth="0" x:Name="RbImage" Content="효과음 이미지" GroupName="sfxOutput" Margin="0,0,20,0" VerticalAlignment="Center" IsEnabled="False"
+                                         Foreground="{DynamicResource NekoText}" ToolTipService.ShowOnDisabled="True"
+                                         ToolTip="효과음을 그림으로 새로 그리는 기능은 아직 준비 중이다냥."/>
+                            <ui:ToggleSwitch x:Name="SwErase" Content="원문 지우기" Margin="0,0,20,0" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}"
+                                             ToolTip="번역한 효과음의 원문 글자를 작업 끝에 지운다냥.&#10;· 못 지운 효과음은 원문 위에 번역을 얹은 채 남는다냥"/>
+                            <CheckBox x:Name="ChkSaveDefault" Content="다음 번역의 기본값으로 저장" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}"/>
+                        </WrapPanel>
+                        <TextBlock x:Name="TxtBlocked" Foreground="{DynamicResource NekoHint}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- 위: 보기 스위치·요약·한꺼번에 고르기 -->
+            <Border DockPanel.Dock="Top" Padding="16,8" BorderBrush="{DynamicResource NekoStroke}" BorderThickness="0,0,0,2">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:Button x:Name="BtnAll" Content="전체 선택" Click="BtnAll_Click" Padding="12,4"/>
+                        <ui:Button x:Name="BtnNone" Content="전체 해제" Click="BtnNone_Click" Padding="12,4" Margin="8,0,0,0"/>
+                        <ui:Button x:Name="BtnReset" Content="초기화" Click="BtnReset_Click" Padding="12,4" Margin="8,0,0,0" ToolTipService.ShowOnDisabled="True"
+                                   ToolTip="이 화에서 지우거나 뺀 효과음 후보를 다시 보인다냥.&#10;· 고친 상자와 번역 결과는 그대로다냥"/>
+                    </StackPanel>
+                    <WrapPanel x:Name="PnlView" VerticalAlignment="Center">
+                        <ui:ToggleSwitch x:Name="SwAllPages" Content="전체 페이지 표시" Margin="0,0,20,0" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}"
+                                         Click="SwAllPages_Click"/>
+                        <ui:ToggleSwitch x:Name="SwShowResult" Content="번역문 표시" Margin="0,0,24,0" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}"
+                                         Click="SwShowResult_Click"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="TxtSummary" Foreground="{DynamicResource NekoText}" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="TxtSelected" Foreground="{DynamicResource NekoHint}" FontSize="11"/>
+                        </StackPanel>
+                    </WrapPanel>
+                </DockPanel>
+            </Border>
+            <TextBlock x:Name="TxtError" DockPanel.Dock="Top" Margin="16,6,16,0" Foreground="#E5484D" TextWrapping="Wrap" Visibility="Collapsed"/>
+
+            <!-- 왼쪽: 쪽 목록 -->
+            <ListBox x:Name="LstPages" DockPanel.Dock="Left" Width="250" Margin="16,8,0,8" SelectionChanged="LstPages_Changed"
+                     Background="{DynamicResource NekoCard}" BorderBrush="{DynamicResource NekoStroke}" BorderThickness="2" Padding="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel Opacity="{Binding RowOpacity}">
+                            <Border DockPanel.Dock="Left" Width="48" Height="66" Margin="0,0,8,0" Background="#20808080">
+                                <Image Source="{Binding Thumb}" Stretch="Uniform"/>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Name}" Foreground="{DynamicResource NekoText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding CountText}" Foreground="{DynamicResource NekoHint}" FontSize="11" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <!-- 오른쪽: 미리보기와 후보 상자 -->
+            <Border Background="{DynamicResource NekoCanvas}" Margin="16,8,16,8" ClipToBounds="True"
+                    BorderBrush="{DynamicResource NekoStroke}" BorderThickness="2">
+                <Grid>
+                    <Rectangle Fill="{DynamicResource MangaGrid}" IsHitTestVisible="False"/>
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="12,8,12,0">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Width="15" Height="10" BorderBrush="#E5484D" BorderThickness="2" Background="#30E5484D" VerticalAlignment="Center"/>
+                                <TextBlock Text="포함" Foreground="{DynamicResource NekoText}" Margin="5,0,12,0" VerticalAlignment="Center"/>
+                                <Border Width="15" Height="10" BorderBrush="#8B8D98" BorderThickness="2" Background="#248B8D98" VerticalAlignment="Center"/>
+                                <TextBlock Text="제외" Foreground="{DynamicResource NekoText}" Margin="5,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock x:Name="TxtPageName" Foreground="{DynamicResource NekoText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <Grid x:Name="Viewport" Margin="24" SizeChanged="Viewport_SizeChanged">
+                            <TextBlock x:Name="TxtEmpty" Text="대기 중인 효과음이 없다냥." HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource NekoHint}" FontSize="15" Visibility="Collapsed"/>
+                            <TextBlock x:Name="TxtNoPreview" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"
+                                       Foreground="{DynamicResource NekoHint}" Visibility="Collapsed"/>
+                            <Grid x:Name="ImageHost" HorizontalAlignment="Center" VerticalAlignment="Center" Background="Transparent" Cursor="Cross"
+                                  MouseLeftButtonDown="Host_MouseDown" MouseMove="Host_MouseMove" MouseLeftButtonUp="Host_MouseUp" LostMouseCapture="Host_LostCapture">
+                                <Image x:Name="ImgView" Stretch="Fill" SnapsToDevicePixels="True"/>
+                                <Canvas x:Name="Boxes" IsHitTestVisible="False"/>
+                            </Grid>
+                        </Grid>
+                    </DockPanel>
+                </Grid>
+            </Border>
+        </DockPanel>
+    </Grid>
+</ui:FluentWindow>

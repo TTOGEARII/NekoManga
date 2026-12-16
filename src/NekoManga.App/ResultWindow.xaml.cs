@@ -146,6 +146,7 @@ public partial class ResultWindow
         PnlSexAll.Visibility = RegenMode && s.RegenTagsBySex ? Visibility.Visible : Visibility.Collapsed;
         PnlRegen.Visibility = RegenMode ? Visibility.Visible : Visibility.Collapsed;   // CmbEngine_Changed는 창이 뜨기 전에는 아무것도 하지 않는다 — 재생성 칸은 여기서 편다(값은 LoadPage가 채운다)
         CmbLFont.Text = s.LetterFontFamily;
+        _sfxFont = s.LetterFontFamily;   // 글꼴로 그리는 효과음 블록의 글꼴 (쪽을 읽는 스레드가 씀)
         ChkLBold.IsChecked = s.LetterBold;
         TxtLSize.Text = s.LetterSizeScale.ToString(System.Globalization.CultureInfo.InvariantCulture);
         TxtLColor.Text = s.LetterColorHex;
@@ -431,6 +432,7 @@ public partial class ResultWindow
         _redoCts?.Cancel();   // 다시 렌더링 중 닫으면 러너를 멈춘다 — 취소 없이 Dispose만 하면 닫힌 창 뒤에서 끝까지 돌아 결과물을 덮었다(하네스 실측, 최종 검수)
         _redoCts?.Dispose(); _redoCts = null;
         ResetRetouch();   // base를 빌려 쓰므로 base보다 먼저 놓음
+        DropSfx();
         _baseImg?.Dispose();
         DropLetterLive();
         ResetMaskState(null);

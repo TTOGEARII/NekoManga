@@ -80,6 +80,7 @@ public partial class MainWindow
         UiText.Apply(this);   // XAML 글을 화면 언어로 (창이 뜨기 전에)
         Loc.Changed += OnLanguageChanged;
         FileList.ItemsSource = _rows;
+        _rows.CollectionChanged += (_, _) => RefreshSfxLauncher();   // 효과음 번역 런처의 보임·배지
 
         var s = App.Settings;
         SwColor.IsChecked = s.EnableAutoColor;
@@ -585,6 +586,7 @@ public partial class MainWindow
             BtnStop.IsEnabled = false;
             RefreshWaitingUi();
             RefreshEditedUi();   // 작업 도중 끝난 장의 마스크를 고쳐 둔 것이 있으면 이제 한꺼번에 돌릴 수 있다
+            RefreshSfxLauncher();   // 번역이 새로 찾은 효과음 후보 수
             jobDone.TrySetResult();
         }
     }
@@ -831,6 +833,8 @@ public partial class MainWindow
         if (_updating) { TxtStatus.Text = Loc.T("업데이트를 받는 중이다냥 — 곧 앱이 다시 시작된다냥"); return; }
         // 화 전체 검수 중엔 열지 않음 (목록 더블클릭은 단추를 꺼도 여기로 옴, 창에서 고친 것과 검수의 고침이 서로 덮음)
         if (_chapterReviewing) { TxtStatus.Text = Loc.T("화 전체 검수 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
+        // 효과음 번역 중에도 열지 않음 (창의 저장과 번역이 쓰는 결과물·기록이 서로 덮음)
+        if (_sfxRunning || _sfxOpening) { TxtStatus.Text = Loc.T("효과음 번역 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
 
         // 창 안에서 ◀ ▶로 넘겨 보게 목록 전체를 넘김 (결과물 경로 = .neko 사이드카 위치도 함께)
         var pages = _rows.Select(r => new ResultWindow.PageRef(r.ViewPath, OutPathOf(r), r.Path)).ToList();
@@ -865,6 +869,7 @@ public partial class MainWindow
         // 창에서 [고친 장 모두 다시 렌더링]을 눌렀으면 여기서 돌린다(창은 닫혔고 진행은 행이 보여 준다). 그냥 닫았으면 고쳐 둔 장 수만 버튼에 다시 센다
         if (win.RerenderEditedRequested) _ = RerenderEditedAsync(win.RerenderEditedPages);
         else RefreshEditedUi();
+        RefreshSfxLauncher();   // 창에서 대사 블록을 고치면 숨던 효과음 후보가 달라짐
     }
 
     /// <summary>[결과 보기·수정] 단추</summary>
@@ -879,6 +884,7 @@ public partial class MainWindow
     private void BtnSettings_Click(object sender, RoutedEventArgs e)
     {
         new SettingsWindow { Owner = this }.ShowDialog();
+        RefreshSfxLauncher();   // 풍선 밖 효과음 방식이 바뀌었을 수 있음
         // 설정 창에서 토글·검열 모드·구성요소가 바뀌었을 수 있다
         var s = App.Settings;
         SwColor.IsChecked = s.EnableAutoColor;

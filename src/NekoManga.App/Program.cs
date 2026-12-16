@@ -24,6 +24,9 @@ public static class Program
         {
             try { NekoManga.Core.Comfy.ComfyServer.AppExiting(); }
             catch { }
+            // 하던 Codex 일이 있으면 stdin을 닫고 잠깐 기다린 뒤 끔 (codex.exe가 남지 않게)
+            try { NekoManga.Core.Codex.CodexServer.AppExiting(); }
+            catch { }
         };
 
         if (args.Contains("--demo-splash"))
@@ -53,6 +56,70 @@ public static class Program
             }
             catch (Exception ex) { log.WriteLine($"[{sw.Elapsed:mm\\:ss}] RUN FAIL: {ex}"); }
             log.Dispose();
+            return;
+        }
+
+        // Codex 진단 (효과음 Carrot 방식 C2) — 창 없음·설정 저장 없음, 결과는 JSON 한 줄(UTF-8)로 표준 출력에
+        //   --codex-status [--install]          설치(없으면 --install로 받음) → 띄우기 → account/read → model/list (메일 주소는 안 찍음)
+        //   --codex-sfx <그림> <x,y,w,h[,점수]>[;…]  0~1000 상자마다 효과음 번역 턴 — 보낸 크롭만 <그림>.FX001.crop.png로 남김 (표시한 쪽 그림은 안 남김)
+        //   늘 NEKO_CODEX_HOME(빈 시험 폴더 — 진짜 계정은 사용자가 허락한 자리만)·NEKO_SETTINGS 사본·NEKO_COMFY_STATE와 함께
+        if (args.Contains("--codex-status"))
+        {
+            PrintLine(CodexStatusAsync(NekoManga.Core.AppSettings.Load(), args.Contains("--install")).GetAwaiter().GetResult());
+            return;
+        }
+        //   --codex-sfx-images <그림> <x,y,w,h>[;…]  Codex 없이 보낼 그림 둘만 지어 원고 곁에 남김 (<그림>.FX001.crop.png·.page.png)
+        var imgIdx = Array.IndexOf(args, "--codex-sfx-images");
+        if (imgIdx >= 0 && imgIdx + 2 < args.Length)
+        {
+            using var page = NekoManga.Core.ImgIo.Read(args[imgIdx + 1]);
+            int n = 0;
+            foreach (var b in args[imgIdx + 2].Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var v = b.Split(',').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                var set = NekoManga.Core.Codex.SfxCodexImages.Build(page, new NekoManga.Core.Pipeline.SfxBox(v[0], v[1], v[2], v[3]));
+                string id = $"FX{++n:000}";
+                File.WriteAllBytes($"{args[imgIdx + 1]}.{id}.crop.png", set.CropPng);
+                File.WriteAllBytes($"{args[imgIdx + 1]}.{id}.page.png", set.PagePng);
+            }
+            return;
+        }
+        //   --sfx-erase <그림> <x,y,w,h>   내장 지우개(글자 감지 + LaMa)로 그 상자(0~1000) 안의 글자를 메워 상자 둘레 조각을 <그림>.erased.png로 남김 (창 없음·설정 저장 없음)
+        var eraseIdx = Array.IndexOf(args, "--sfx-erase");
+        if (eraseIdx >= 0 && eraseIdx + 2 < args.Length)
+        {
+            var v = args[eraseIdx + 2].Split(',').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            using var page = NekoManga.Core.ImgIo.Read(args[eraseIdx + 1], OpenCvSharp.ImreadModes.Color);
+            using var eraser = new NekoManga.Core.Pipeline.SfxOnnxEraser(NekoManga.Core.AppSettings.Load());
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            using var text = eraser.FindText(page);
+            long findMs = sw.ElapsedMilliseconds;
+            int x1 = Math.Max(0, (int)(v[0] * page.Width / 1000) - 8), y1 = Math.Max(0, (int)(v[1] * page.Height / 1000) - 8);
+            int x2 = Math.Min(page.Width, (int)((v[0] + v[2]) * page.Width / 1000) + 8), y2 = Math.Min(page.Height, (int)((v[1] + v[3]) * page.Height / 1000) + 8);
+            var at = new OpenCvSharp.Rect(x1, y1, x2 - x1, y2 - y1);
+            using var mask = new OpenCvSharp.Mat(page.Size(), OpenCvSharp.MatType.CV_8UC1, OpenCvSharp.Scalar.All(0));
+            using (var part = new OpenCvSharp.Mat(text, at).Clone())
+            using (var grow = OpenCvSharp.Cv2.GetStructuringElement(OpenCvSharp.MorphShapes.Ellipse, new OpenCvSharp.Size(3, 3)))
+            using (var slot = new OpenCvSharp.Mat(mask, at))
+            {
+                OpenCvSharp.Cv2.Dilate(part, part, grow, iterations: 2);
+                part.CopyTo(slot);
+            }
+            int textPixels = OpenCvSharp.Cv2.CountNonZero(mask);
+            using var erased = page.Clone();
+            sw.Restart();
+            eraser.Fill(erased, mask);
+            using var crop = new OpenCvSharp.Mat(erased, at);
+            NekoManga.Core.ImgIo.Write(args[eraseIdx + 1] + ".erased.png", crop);
+            using var before = new OpenCvSharp.Mat(page, at);
+            NekoManga.Core.ImgIo.Write(args[eraseIdx + 1] + ".before.png", before);
+            File.WriteAllText(args[eraseIdx + 1] + ".erase.json", System.Text.Json.JsonSerializer.Serialize(new { textPixels, findMs, fillMs = sw.ElapsedMilliseconds, rect = new[] { at.X, at.Y, at.Width, at.Height } }));
+            return;
+        }
+        var sfxIdx = Array.IndexOf(args, "--codex-sfx");
+        if (sfxIdx >= 0 && sfxIdx + 2 < args.Length)
+        {
+            PrintLine(CodexSfxAsync(NekoManga.Core.AppSettings.Load(), args[sfxIdx + 1], args[sfxIdx + 2]).GetAwaiter().GetResult());
             return;
         }
 
@@ -511,5 +578,90 @@ public static class Program
         };
         app.InitializeComponent();
         app.Run();
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions DiagJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>표준 출력에 UTF-8로 한 줄 (창 앱이라 콘솔 코드 페이지를 안 탐)</summary>
+    private static void PrintLine(string text)
+    {
+        using var w = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
+        w.WriteLine(text);
+    }
+
+    private static System.Text.Json.Nodes.JsonArray Strings(IEnumerable<string?> items) => new(items.Select(i => (System.Text.Json.Nodes.JsonNode?)i).ToArray());
+
+    /// <summary>--codex-status: 입력 설정·받을지 / 반환: 설치·계정·모델 목록 JSON (실패는 error 칸)</summary>
+    private static async Task<string> CodexStatusAsync(NekoManga.Core.AppSettings s, bool install)
+    {
+        var o = new System.Text.Json.Nodes.JsonObject();
+        try
+        {
+            var home = NekoManga.Core.Codex.CodexLaunch.Home();
+            o["home"] = home ?? "(없음 — 시험 실행 안전망)";
+            var exe = NekoManga.Core.Codex.CodexCli.FindExe(s.RuntimeRoot);
+            if (exe == null && install)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                exe = await NekoManga.Core.Codex.CodexCli.InstallAsync(s.RuntimeRoot, new Progress<NekoManga.Core.Runtime.InstallProgress>(), CancellationToken.None);
+                o["installSeconds"] = Math.Round(sw.Elapsed.TotalSeconds, 1);
+            }
+            o["installed"] = exe != null;
+            o["exe"] = exe;
+            if (exe == null || home == null) return o.ToJsonString(DiagJson);
+            var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+            await using var server = await NekoManga.Core.Codex.CodexServer.StartAsync(new(home, exe, version), CancellationToken.None);
+            var wait = TimeSpan.FromSeconds(30);
+            var read = await server.Rpc.RequestAsync("account/read", new System.Text.Json.Nodes.JsonObject { ["refreshToken"] = false }, wait, CancellationToken.None);
+            o["requiresOpenaiAuth"] = read.TryGetProperty("requiresOpenaiAuth", out var r) && r.ValueKind == System.Text.Json.JsonValueKind.True;
+            if (read.TryGetProperty("account", out var a) && a.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                o["accountType"] = a.TryGetProperty("type", out var t) ? t.ToString() : null;
+                o["plan"] = a.TryGetProperty("planType", out var pt) ? pt.ToString() : null;
+            }
+            else o["accountType"] = null;
+            try
+            {
+                var list = await server.Rpc.RequestAsync("model/list", new System.Text.Json.Nodes.JsonObject { ["limit"] = 100, ["includeHidden"] = false }, wait, CancellationToken.None);
+                o["models"] = Strings(list.TryGetProperty("data", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.Array
+                    ? d.EnumerateArray().Select(m => m.TryGetProperty("id", out var id) ? id.ToString() : null) : []);
+            }
+            catch (NekoManga.Core.Codex.CodexException ex) { o["modelListError"] = ex.Message; }
+        }
+        catch (Exception ex) { o["error"] = ex.GetType().Name + ": " + ex.Message; }
+        return o.ToJsonString(DiagJson);
+    }
+
+    /// <summary>--codex-sfx: 입력 설정·원고·상자들("x,y,w,h[,점수];…" 0~1000) / 반환: 번역 결과 JSON (보낸 크롭은 원고 곁에)</summary>
+    private static async Task<string> CodexSfxAsync(NekoManga.Core.AppSettings s, string image, string boxes)
+    {
+        var o = new System.Text.Json.Nodes.JsonObject();
+        try
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var targets = boxes.Split(';', StringSplitOptions.RemoveEmptyEntries).Select((b, i) =>
+            {
+                var v = b.Split(',').Select(x => double.Parse(x, inv)).ToArray();
+                return new NekoManga.Core.Codex.SfxCodexTarget($"FX{i + 1:000}", new NekoManga.Core.Pipeline.SfxBox(v[0], v[1], v[2], v[3]), v.Length > 4 ? v[4] : 1, null);
+            }).ToList();
+            using (var mat = NekoManga.Core.ImgIo.Read(image))
+                foreach (var t in targets) File.WriteAllBytes($"{image}.{t.RegionId}.crop.png", NekoManga.Core.Codex.SfxCodexImages.Build(mat, t.Box).CropPng);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            await using var session = await NekoManga.Core.Codex.SfxCodexSession.StartAsync(s, CancellationToken.None);
+            o["startSeconds"] = Math.Round(sw.Elapsed.TotalSeconds, 1);
+            o["startWarnings"] = Strings(session.StartWarnings);
+            var page = new NekoManga.Core.Codex.SfxCodexPage(image, Path.GetFileName(image), 0, NekoManga.Core.Codex.SfxCodexContext.From(s, [image], 0, _ => null));
+            sw.Restart();
+            var res = await session.TranslatePageAsync(page, targets, CancellationToken.None);
+            o["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 1);
+            o["items"] = new System.Text.Json.Nodes.JsonArray(res.Items.Select(i => (System.Text.Json.Nodes.JsonNode?)new System.Text.Json.Nodes.JsonObject
+            {
+                ["id"] = i.RegionId, ["verdict"] = i.Verdict, ["source"] = i.ConfirmedSource, ["translation"] = i.Translation, ["confidence"] = i.Confidence,
+            }).ToArray());
+            o["warnings"] = Strings(res.Warnings);
+            o["pending"] = Strings(res.PendingIds);
+        }
+        catch (Exception ex) { o["error"] = ex.GetType().Name + ": " + ex.Message; }
+        return o.ToJsonString(DiagJson);
     }
 }

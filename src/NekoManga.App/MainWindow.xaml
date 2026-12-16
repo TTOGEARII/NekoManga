@@ -83,7 +83,17 @@
                         <ui:ToggleSwitch x:Name="SwTranslate" HorizontalAlignment="Right"
                                          Checked="Feature_Changed" Unchecked="Feature_Changed"/>
                         <!-- 번역본에서 말풍선 가져오기, 왼쪽 클릭에도 메뉴가 열림 -->
-                        <ui:Button x:Name="BtnEdition" Content="📚" Click="BtnEdition_Click" Padding="8,1" Margin="0,6,0,0" HorizontalAlignment="Right" FontSize="12"
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                        <!-- 효과음 번역 실행 (풍선 밖 효과음이 Carrot 방식일 때만 보임 — MainWindow.Sfx.cs), 오른쪽 클릭 메뉴에 가리기 미리 편집 -->
+                        <ui:Button x:Name="BtnSfx" Content="🔊" Click="BtnSfx_Click" Padding="8,1" Margin="0,0,6,0" FontSize="12" Visibility="Collapsed" ToolTip="효과음 번역 실행">
+                            <ui:Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="효과음 번역 실행…" Click="BtnSfx_Click"/>
+                                    <MenuItem Header="보내기 전 가리기 미리 편집…" Click="SfxPrepareMask_Click"/>
+                                </ContextMenu>
+                            </ui:Button.ContextMenu>
+                        </ui:Button>
+                        <ui:Button x:Name="BtnEdition" Content="📚" Click="BtnEdition_Click" Padding="8,1" FontSize="12"
                                    ToolTip="이미 번역된 판이 있으면 그 판의 말풍선을 그림째 가져온다냥.&#10;· 무검열판을 목록에 올리고 번역본 폴더를 고르라냥">
                             <ui:Button.ContextMenu>
                                 <ContextMenu>
@@ -92,6 +102,7 @@
                                 </ContextMenu>
                             </ui:Button.ContextMenu>
                         </ui:Button>
+                        </StackPanel>
                     </StackPanel>
                     <StackPanel>
                         <TextBlock Style="{StaticResource CardTitle}" Text="💬 번역"/>

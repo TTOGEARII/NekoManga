@@ -104,6 +104,7 @@ public partial class SettingsWindow
         SelectComboByTag(CmbOcrEngine, s.OcrEngine);
         SelectComboByTag(CmbTarget, s.TranslateTarget);
         SelectComboByTag(CmbSfxMode, s.TranslateBubbleOnly ? s.SfxMode : "Dialogue");   // Dialogue = TranslateBubbleOnly 끔 (풍선 밖 글도 전부 대사로)
+        ChkSfxSendMask.IsChecked = s.SfxSendMask;
         TxtGlossary.Text = s.TranslateGlossary.Replace("\n", Environment.NewLine);
         ChkCarryContext.IsChecked = s.TranslateCarryContext;
         ChkKeepEdited.IsChecked = s.TranslateKeepEdited;
@@ -156,6 +157,7 @@ public partial class SettingsWindow
 
         if ((Application.Current as App)?.DemoSettings == true)
             SettingsTabs.SelectedIndex = 2; // 번역 탭 (UI 데모용)
+        InitCodexCard();
         Closing += (_, _) => { if (!_discardOnClose) Apply(); };
     }
 
@@ -259,6 +261,13 @@ public partial class SettingsWindow
         var sfx = ComboTag(CmbSfxMode, s.TranslateBubbleOnly ? s.SfxMode : "Dialogue");
         s.TranslateBubbleOnly = sfx != "Dialogue";
         if (sfx != "Dialogue") s.SfxMode = sfx;   // '대사처럼'이면 SfxMode는 이전 값 유지 (구분을 안 하니 뜻이 없음)
+        s.SfxSendMask = ChkSfxSendMask.IsChecked == true;
+        // Codex 모델·강도는 칸이 보일 때만 (로그인 전엔 저장값 그대로)
+        if (PnlCodexModels.Visibility == Visibility.Visible)
+        {
+            s.SfxCodexModel = ComboTag(CmbCodexModel, s.SfxCodexModel);
+            s.SfxCodexEffort = ComboTag(CmbCodexEffort, s.SfxCodexEffort);
+        }
         s.TranslateGlossary = TxtGlossary.Text.Replace("\r\n", "\n").Trim();
         s.TranslateCarryContext = ChkCarryContext.IsChecked == true;
         s.TranslateKeepEdited = ChkKeepEdited.IsChecked == true;
@@ -404,6 +413,7 @@ public partial class SettingsWindow
         TxtAboutVersion.Text = Loc.F($"버전 v{new UpdateService().CurrentVersion}");
         RefreshDecensorUi();
         RefreshTrainStatus();
+        RefreshCodexCard();   // 카드 글은 코드가 채움 (도는 로그인의 진행 글도 지금 상태로 다시 그림)
         // 켜거나 끄는 중(두 버튼 다 비활성)이 아닐 때만 상태를 다시 물음 → [켜기]가 다시 눌리는 것 방지
         if (BtnEngineStart.IsEnabled || BtnEngineStop.IsEnabled) _ = RefreshEngineStateAsync();
     }
@@ -412,6 +422,7 @@ public partial class SettingsWindow
     protected override void OnClosed(EventArgs e)
     {
         Loc.Changed -= OnLanguageChanged;   // 정적 이벤트라 안 떼면 닫힌 창이 남음
+        StopCodexCard();
         base.OnClosed(e);
     }
 
@@ -513,6 +524,8 @@ public partial class SettingsWindow
             // 언인스톨러가 앱을 먼저 끝내면 ProcessExit가 안 올 수 있어 엔진을 지금 끔
             // (남으면 python이 메모리를 쥐고 구성요소 폴더도 잠금)
             try { NekoManga.Core.Comfy.ComfyServer.AppExiting(force: true); }
+            catch { }
+            try { NekoManga.Core.Codex.CodexServer.AppExiting(); }
             catch { }
             Application.Current.Shutdown();
         }

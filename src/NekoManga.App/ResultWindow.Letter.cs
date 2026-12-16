@@ -221,7 +221,9 @@ public partial class ResultWindow
             var bs = LetterScaleNow(_sidecar, _baseImg);   // 원본 → 결과 좌표 (축별, 최종 식자와 같은 비율)
             try
             {
-                var live = TextRenderer.Render(LetterBase!, _letterBlocks, bs.X, bs.Y, LetterStyle(), out var sizes, out var layouts, _editBlock, LetterCommon());
+                using var draw = LetterDrawBase();   // 효과음이 있으면 그 위에 그림 (풍선은 LetterBase로 잼)
+                var live = TextRenderer.Render(LetterBase!, _letterBlocks, bs.X, bs.Y, LetterStyle(), out var sizes, out var layouts, _editBlock, LetterCommon(), draw);
+                _sfx?.ApplyLayers(live);   // 효과음 생성 그림은 대사 위
                 _letterLive?.Dispose();
                 (_letterLive, _drawnSizes, _liveLayouts, _letterStale) = (live, sizes, layouts, false);
             }

@@ -57,8 +57,30 @@ public partial class ResultWindow
     private bool _retouchTextAgain;               // 만드는 사이 또 부름
     private System.Windows.Threading.DispatcherTimer? _retouchTextTimer;
 
-    /// <summary>식자의 바탕 (손질이 있으면 손질을 얹은 그림)</summary>
-    private Mat? LetterBase => _retouch?.View ?? _baseImg;
+    private Mat? _patched;                        // base에 효과음 패치를 얹은 그림 (효과음이 없으면 null)
+    private SfxOverlay? _sfx;                     // 이 쪽의 효과음 지운 조각·생성 그림 (없으면 null)
+
+    /// <summary>식자의 재는 바탕 (손질이 있으면 손질을 얹은 그림, 효과음 패치는 안 얹음 — 풍선 재기·어두움 판정)</summary>
+    private Mat? LetterBase => _retouch?.Measure ?? _baseImg;
+
+    /// <summary>식자를 그릴 바탕 (효과음 지운 조각·손질을 얹은 그림, 호출자가 해제) — 생성 그림은 식자 뒤에 얹음</summary>
+    /// <returns>그릴 바탕, 효과음이 없으면 null (LetterBase에 그림)</returns>
+    private Mat? LetterDrawBase()
+    {
+        if (_sfx == null || (_retouch?.View ?? _patched ?? _baseImg) is not { } under) return null;
+        return under.Clone();
+    }
+
+    /// <summary>손질 레이어를 만듦 (효과음이 있으면 패치를 얹은 그림이 바탕, 재는 그림은 패치 없는 base)</summary>
+    /// <param name="layer">불러온 레이어 (BGRA, 넘겨받음), 없으면 빈 레이어</param>
+    private RetouchLayer NewRetouch(Mat? layer) => new(_patched ?? _baseImg!, layer, _patched != null ? _baseImg : null);
+
+    /// <summary>이 쪽의 효과음 그림을 놓음 (손질을 놓은 뒤에 불러야 함 — 손질이 패치 든 그림을 빌려 씀)</summary>
+    private void DropSfx()
+    {
+        _patched?.Dispose(); _patched = null;
+        _sfx?.Dispose(); _sfx = null;
+    }
 
     /// <summary>지금 고른 도구</summary>
     private RTool Tool => RbRClone.IsChecked == true ? RTool.Clone : RbRFill.IsChecked == true ? RTool.Fill : RbRLasso.IsChecked == true ? RTool.Lasso
@@ -107,7 +129,7 @@ public partial class ResultWindow
     {
         if (_retouch != null) return true;
         if (_baseImg == null || _baseImg.Empty() || _baseImg.Type() != MatType.CV_8UC3) return false;
-        _retouch = new RetouchLayer(_baseImg);
+        _retouch = NewRetouch(null);
         _retouchBmp = null;
         return true;
     }
@@ -174,8 +196,11 @@ public partial class ResultWindow
         int ver = _retouchTextVer;
         try
         {
-            // 그리는 사이 붓질이 바꾸므로 지금 값을 떠서 넘김
+            // 그리는 사이 붓질이 바꾸므로 지금 값을 떠서 넘김 (효과음이 있으면 재는 그림·그리는 그림도)
             var under = layer.View.Clone();
+            var measure = ReferenceEquals(layer.Measure, layer.View) ? null : layer.Measure.Clone();
+            var draw = LetterDrawBase();
+            var top = _sfx?.CloneLayers();   // 쪽을 넘겨 놓아도 쓰게 떠 둠
             var blocks = _letterBlocks.ToList();
             var bs = LetterScaleNow(_sidecar, _baseImg);
             var style = LetterStyle();
@@ -183,8 +208,14 @@ public partial class ResultWindow
             var text = await Task.Run(() =>
             {
                 using (under)
-                using (var lettered = TextRenderer.Render(under, blocks, bs.X, bs.Y, style, out _, out _, -1, common))
-                    return TextLayer(lettered, under);
+                using (measure)
+                using (draw)
+                using (top)
+                using (var lettered = TextRenderer.Render(measure ?? under, blocks, bs.X, bs.Y, style, out _, out _, -1, common, draw))
+                {
+                    top?.ApplyLayers(lettered);   // 효과음 생성 그림은 대사 위
+                    return TextLayer(lettered, under);   // 바탕과 다른 픽셀 = 대사 + 효과음 생성 그림
+                }
             });
             if (_closed || !ReferenceEquals(layer, _retouch)) return;   // 쪽을 넘겼거나 창을 닫음
             ImgLetter.Source = text;
