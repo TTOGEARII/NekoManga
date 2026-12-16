@@ -6,6 +6,35 @@ namespace NekoManga.Core.Tests;
 /// <summary>ComponentInstaller의 설치 여부 판정과 zip 풀기 — 내려받지 않고 임시 폴더의 파일 존재와 임시 폴더에서 만든 zip으로 본다.</summary>
 public class ComponentInstallerTests
 {
+    [Theory]
+    [InlineData("Review", true, true, "", true)]
+    [InlineData("Keep", true, true, "", false)]
+    [InlineData("Replace", true, true, "", false)]
+    [InlineData("Review", false, true, "", false)]             // 대사처럼
+    [InlineData("Review", true, false, "", false)]             // 번역 끔
+    [InlineData("Review", true, true, @"C:\edition", false)]   // 번역본 가져오기
+    public void IsWanted_KoharuOnlyForTheCarrotFlow(string mode, bool bubbleOnly, bool translate, string edition, bool expected)
+    {
+        using var t = new TempDir();
+        var installer = new ComponentInstaller(new AppSettings
+        {
+            RuntimeRoot = t.At("rt"), SfxMode = mode, TranslateBubbleOnly = bubbleOnly, EnableTranslate = translate, TranslatedEditionDir = edition,
+        });
+
+        Assert.Equal(expected, installer.IsWanted(ComponentCatalog.ModelKoharuLayout));
+    }
+
+    [Fact]
+    public void MissingEngine_NeverAsksForKoharu_TheJobDownloadsIt()
+    {
+        // 앱을 켤 때 준비 창을 띄우지 않음 — Carrot 방식 작업의 준비가 묻지 않고 받음 (detect-7)
+        using var t = new TempDir();
+        var installer = new ComponentInstaller(new AppSettings { RuntimeRoot = t.At("rt"), SfxMode = "Review" });
+
+        Assert.DoesNotContain(ComponentCatalog.ModelKoharuLayout, installer.MissingEngine());
+        Assert.Contains(ComponentCatalog.ModelKoharuLayout, installer.Missing());
+    }
+
     [Fact]
     public void Missing_EmptyRuntimeRoot_ListsWholeCatalogInInstallOrder()
     {

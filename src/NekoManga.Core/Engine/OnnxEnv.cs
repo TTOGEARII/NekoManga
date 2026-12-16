@@ -48,6 +48,20 @@ public sealed class OnnxEnv(AppSettings settings) : IDisposable
     /// <summary>모델 파일이 있는지</summary>
     public bool ModelExists(string fileName) => File.Exists(ModelPath(fileName));
 
+    /// <summary>CPU 세션의 스레드 수 (Koharu만 Carrot처럼 min(8, 논리 코어), 나머지는 0 = ORT 기본)</summary>
+    /// <param name="fileName">세션 이름 (융합 끈 이름도 됨)</param>
+    internal static int CpuThreadsFor(string fileName) =>
+        PlainName(fileName) == KoharuLayout.ModelFile ? Math.Max(1, Math.Min(8, Environment.ProcessorCount)) : 0;
+
+    /// <summary>CPU 세션을 만듦 (정한 스레드 수가 없으면 전과 같은 기본 세션)</summary>
+    private static InferenceSession CpuSession(string path, string fileName)
+    {
+        int threads = CpuThreadsFor(fileName);
+        if (threads <= 0) return new InferenceSession(path);
+        using var opt = new SessionOptions { IntraOpNumThreads = threads };   // ORT가 세션 생성 때 복사하므로 바로 해제해도 됨
+        return new InferenceSession(path, opt);
+    }
+
     /// <summary>세션 캐시 키 (CPU 전용은 따로)</summary>
     private static string Key(string fileName, bool cpuOnly) => cpuOnly ? fileName + "|cpu" : fileName;
 
@@ -146,17 +160,17 @@ public sealed class OnnxEnv(AppSettings settings) : IDisposable
             bool gpu = false;
             if (cpuOnly)
             {
-                session = new InferenceSession(path);
+                session = CpuSession(path, fileName);
                 ep = "CPU(pinned)";
             }
             else if (Environment.GetEnvironmentVariable("NEKO_FORCE_CPU") == "1")
             {
-                session = new InferenceSession(path);
+                session = CpuSession(path, fileName);
                 ep = "CPU(forced)";
             }
             else if (!GpuAllowed || _demoted.Contains(fileName))
             {
-                session = new InferenceSession(path);
+                session = CpuSession(path, fileName);
                 ep = _demoted.Contains(fileName) ? "CPU(GPU 실행 실패 뒤)" : "CPU(설정 — ComfyUI와 VRAM을 다투지 않게)";   // loc:none
             }
             else
@@ -205,7 +219,7 @@ public sealed class OnnxEnv(AppSettings settings) : IDisposable
                 if (session == null)
                 {
                     // DirectML 불가 환경(원격 세션·구형 GPU 등)이면 CPU로
-                    session = new InferenceSession(path);
+                    session = CpuSession(path, fileName);
                     ep = "CPU(fallback: " + string.Join(" | ", errors) + ")";
                 }
             }

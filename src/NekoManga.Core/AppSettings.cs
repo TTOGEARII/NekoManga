@@ -16,12 +16,20 @@ public class AppSettings
     /// 번역기가 폭주하기 쉽고 식자해도 그림을 가림. 풍선 판정만으론 안 거름 (테두리 안 닫힌 풍선이 많아 대사가 빠짐)
     /// </remarks>
     public bool TranslateBubbleOnly { get; set; } = true;
-    /// <summary>풍선 밖 효과음 처리 (시험 중): "Keep"(기본, 그대로) | "Replace"(LaMa로 지우고 번역으로 덮음)</summary>
+    /// <summary>풍선 밖 효과음 처리 (시험 중): "Keep"(기본, 그대로) | "Replace"(LaMa로 지우고 번역으로 덮음) | "Review"(Carrot 방식 — 효과음 자리를 찾아 효과음 기록에 남기고, 대사 길은 '대사처럼'에서 그 자리를 뺌)</summary>
     /// <remarks>
     /// Replace는 용어집 → 의성어 사전 → 번역기 순으로 번역하고 굵게 쓰며, 높이가 폭의 1.5배를 넘으면 세로로 쌓음 (TextBlockInfo.Sfx)
     /// TranslateBubbleOnly가 꺼져 있으면 효과음을 안 가르니 뜻이 없음. CarrotMangaTranslator 참고
     /// </remarks>
     public string SfxMode { get; set; } = "Keep";
+    /// <summary>효과음 Carrot 방식의 Codex 번역 모델 (Carrot codex.model 기본값)</summary>
+    public string SfxCodexModel { get; set; } = "gpt-5.6-sol";
+    /// <summary>효과음 Carrot 방식의 Codex 추론 강도: "none" | "low"(기본) | "medium" | "high" | "xhigh" | "max" | "ultra"</summary>
+    public string SfxCodexEffort { get; set; } = "low";
+    /// <summary>효과음 창의 '원문 지우기' 기본값 (창에서 '다음 번역의 기본값으로 저장'을 켜고 시작하면 바뀜)</summary>
+    public bool SfxEraseSourceDefault { get; set; }
+    /// <summary>보내기 전 가리기 — Codex로 그림을 보내는 작업을 시작할 때 쪽마다 가릴 곳을 확인함 (가린 자리는 보내는 사본에서만 흰색)</summary>
+    public bool SfxSendMask { get; set; }
     /// <summary>번역 용어집. 한 줄에 하나 "원문=번역" (탭 구분도 됨, #은 주석)</summary>
     /// <remarks>DeepSeek·Grok에는 지시문으로, Google·DeepL에는 원문 용어를 번역어로 바꿔 보냄. 효과음에도 먼저 씀</remarks>
     public string TranslateGlossary { get; set; } = "";
@@ -466,6 +474,9 @@ public class AppSettings
     private static string SettingsPath =>
         Environment.GetEnvironmentVariable("NEKO_SETTINGS") is { Length: > 0 } ov ? ov : Path.Combine(DataDir, "settings.json");
 
+    /// <summary>설정 파일 곁의 파일 자리 (설정 사본으로 도는 시험은 사본 곁 — 사용자 폴더를 안 건드림)</summary>
+    public static string SidePath(string name) => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(SettingsPath))!, name);
+
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         WriteIndented = true,
@@ -568,7 +579,9 @@ public class AppSettings
         if (TranslateEngine is not ("Google" or "DeepL" or "DeepSeek" or "Grok")) TranslateEngine = "Google";
         if (TranslateHonorifics is not ("Keep" or "Natural" or "Drop")) TranslateHonorifics = "Keep";   // 모르는 값은 전의 번역과 같은 쪽으로
         if (TranslateTone is not ("Natural" or "Literal")) TranslateTone = "Natural";
-        if (SfxMode is not ("Keep" or "Replace")) SfxMode = "Keep";   // 모르는 값은 끔 (효과음을 그대로 둠)
+        if (SfxMode is not ("Keep" or "Replace" or "Review")) SfxMode = "Keep";   // 모르는 값은 끔 (효과음을 그대로 둠)
+        if (SfxCodexModel is null || !System.Text.RegularExpressions.Regex.IsMatch(SfxCodexModel, @"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}\z")) SfxCodexModel = "gpt-5.6-sol";
+        if (SfxCodexEffort is not ("none" or "low" or "medium" or "high" or "xhigh" or "max" or "ultra")) SfxCodexEffort = "low";
         if (OcrEngine is not ("NarSmall" or "Hayai" or "MangaOcr")) OcrEngine = "NarSmall";
         // 옛 '강력'(SDXL+LoRA)·DeepCream 모드는 2026-10-19 폐기 — 둘 다 기본(내장 LaMa)으로 돌린다
         // ComfyLama(엔진 LaMa)는 2026-11-12 사용자 선택으로 삭제 — 기본으로. '이전 방식' 감지 엔진(DecensorEngine)도 같이 삭제(옛 json의 키는 무시된다)
@@ -734,6 +747,13 @@ public class AppSettings
     /// <summary>이 작업이 번역 대신 번역본에서 말풍선을 가져오는지</summary>
     [JsonIgnore]
     public bool UsesTranslatedEdition => EnableTranslate && TranslatedEditionDir.Trim().Length > 0;
+    /// <summary>이 작업이 효과음 Carrot 방식을 쓰는지 — 쪽마다 효과음 자리를 찾아 효과음 기록에 남기고, 대사 길은 '대사처럼'에서 그 자리와 겹친 블록을 뺌</summary>
+    /// <remarks>번역본 가져오기 작업에서는 안 돎</remarks>
+    [JsonIgnore]
+    public bool SfxFlowInUse => EnableTranslate && TranslateBubbleOnly && SfxMode == "Review" && !UsesTranslatedEdition;
+    /// <summary>이 작업만: 효과음 기록이 있어도 효과음 자리를 다시 찾아 새로 지음 (FX001부터, 결정·결과 블록은 비우고 지운 조각은 남김)</summary>
+    [JsonIgnore]
+    public bool SfxRefind { get; set; }
     /// <summary>이 설정의 작업이 ComfyUI를 쓰는지 (채색 · 재생성/커스텀 검열 제거 · 글자 자리 다시 그리기)</summary>
     /// <remarks>내장 AI의 GPU 자동 규칙(OnnxEnv)과 시작 전 확인이 같이 봄</remarks>
     [JsonIgnore]

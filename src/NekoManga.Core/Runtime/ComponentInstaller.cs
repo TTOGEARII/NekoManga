@@ -70,16 +70,16 @@ public class ComponentInstaller(AppSettings settings)
         : ComponentCatalog.All.Where(c => c.HasDeps && File.Exists(Resolve(c.Probe)) && !File.Exists(DepsMarker(c))).ToList();
 
     /// <summary>받을 대상인지 봄</summary>
-    /// <returns>채색 전용은 채색을 켰을 때만, OCR 모델은 쓰는 엔진 것만 true</returns>
-    public bool IsWanted(Component c) => (!c.ColorOnly || settings.InstallColor) && (c.Ocr == null || c.Ocr == settings.OcrEngineInUse);
+    /// <returns>채색 전용은 채색을 켰을 때만, OCR 모델은 쓰는 엔진 것만, 효과음 자리 찾기 모델은 Carrot 방식일 때만 true</returns>
+    public bool IsWanted(Component c) => (!c.ColorOnly || settings.InstallColor) && (c.Ocr == null || c.Ocr == settings.OcrEngineInUse) && (!c.SfxOnly || settings.SfxFlowInUse);
 
     /// <summary>설치 안 된 구성요소 전부</summary>
     public IReadOnlyList<Component> Missing() =>
         ComponentCatalog.All.Where(c => !IsInstalled(c)).ToList();
 
-    /// <summary>내장 기능에 필요한데 빠진 구성요소 (고르지 않은 글자 읽기 엔진의 모델은 뺌)</summary>
+    /// <summary>내장 기능에 필요한데 빠진 구성요소 (고르지 않은 글자 읽기 엔진의 모델은 뺌, 효과음 자리 찾기 모델은 작업이 받아서 뺌)</summary>
     public IReadOnlyList<Component> MissingEngine() =>
-        ComponentCatalog.EngineComponents.Where(c => IsWanted(c) && !IsInstalled(c)).ToList();
+        ComponentCatalog.EngineComponents.Where(c => IsWanted(c) && !c.SfxOnly && !IsInstalled(c)).ToList();
 
     /// <summary>자동 감지일 때 그래픽카드 종류를 묻는 함수 (시험에서 nvidia-smi 대신 넣음)</summary>
     internal Func<string> DetectVendor = () => SystemCheck.DetectVendor().Vendor;
@@ -279,6 +279,9 @@ public class ComponentInstaller(AppSettings settings)
 
     /// <summary>서버가 주지 않겠다고 한 것(HTTP 오류·파일 대신 웹 페이지). 다시 보내도 같아서 이어받기를 안 함</summary>
     private sealed class DownloadRejectedException(string message) : HttpRequestException(message);
+
+    /// <summary>구성요소 체계 밖의 묶음 받기 입구 (Codex 실행 파일) — DownloadAsync와 같음</summary>
+    internal Task DownloadFileAsync(Component c, string dest, IProgress<InstallProgress> progress, CancellationToken ct) => DownloadAsync(c, dest, progress, ct);
 
     /// <summary>파일을 받아 dest에 둠 (끊기면 이어받고, 해시가 있으면 확인)</summary>
     /// <param name="dest">최종 저장 경로 (받는 동안은 .part)</param>

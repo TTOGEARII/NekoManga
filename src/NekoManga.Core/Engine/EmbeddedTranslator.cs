@@ -317,10 +317,11 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="previous">이 원고를 전에 돌린 결과의 블록 (있으면). 사용자가 고친 글은 새 번역으로 덮지 않음 (<see cref="TextBlockInfo.CarryEdits"/>)</param>
     /// <param name="eraseFor">글만 다시 지울 때 넘기는 식자 블록 (이때는 번역기를 안 부르고 돌려주는 블록은 빔). 지울 블록은 이것이 정함 (<see cref="LetteredAs"/>)</param>
     /// <param name="order">이 쪽의 차례 (0부터). 번역이 쪽 차례대로 돌지 않아 앞 쪽 문맥을 차례가 앞인 쪽에서 고르려고 받음</param>
+    /// <param name="sfxRegions">효과음 자리 (쪽을 0~1000으로 잰 값, Carrot 방식) — 겹친 블록은 원문 그대로 둠. null이면 거르지 않음</param>
     /// <returns>글자 지운 그림 경로·블록·다시 그릴 자리 마스크 (<see cref="PageTranslation"/>)</returns>
     public async Task<PageTranslation> TranslatePageAsync(
         string imagePath, string workDir, IProgress<string>? status, CancellationToken ct, string? stem = null,
-        string? nextImagePath = null, IReadOnlyList<TextBlockInfo>? previous = null, IReadOnlyList<TextBlockInfo>? eraseFor = null, int? order = null)
+        string? nextImagePath = null, IReadOnlyList<TextBlockInfo>? previous = null, IReadOnlyList<TextBlockInfo>? eraseFor = null, int? order = null, IReadOnlyList<Rect2d>? sfxRegions = null)
     {
         bool eraseOnly = eraseFor != null;
         int at = order ?? _calls;   // 이 쪽의 차례 (안 주면 부른 순서)
@@ -352,6 +353,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         // 풍선 판정만으론 대사가 빠져서 두 조건을 같이 검 (테두리가 안 닫힌 풍선이 많음)
         var roles = new List<BlockRole>(blocks.Count);
         int outsideBubble = 0, sfxCount = 0, titleKept = 0;
+        int sfxKept = 0;   // 효과음 자리와 겹쳐 원문으로 둔 블록 (Carrot 방식)
         // 그대로 둘 블록의 자리 (획이 옆 블록의 지우기 창에 걸려 지워지지 않게 마스크에서 뺌, ProtectStrokes)
         // 읽히지 않아 여기까지 못 온 갈라낸 손글씨 획도 그대로 둠
         var keptAsIs = detBlocks.Where(d => d.HandLettered && !blocks.Any(k => ReferenceEquals(k.Box, d)))
@@ -401,12 +403,15 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             var read = blocks;
             var asDrawn = await Task.Run(() => KeepAsDrawn(read, img.Width, img.Height, settings.TranslateBubbleOnly,
                 k => BubbleSolver.IsInBubble(img, textMask, new Rect(read[k].Box.X1, read[k].Box.Y1, read[k].Box.X2 - read[k].Box.X1, read[k].Box.Y2 - read[k].Box.Y1))), ct);
+            var sfxPx = sfxRegions == null ? null : SfxRegionsPx(sfxRegions, img.Width, img.Height);
             for (int k = 0; k < blocks.Count; k++)
             {
                 var (b, text) = blocks[k];
                 var rect = new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1);
                 // 그대로 둘 글이면 옆 블록 지우기에 안 걸리게 자리만 남김
                 if (asDrawn[k]) { titleKept++; keptAsIs.Add(rect); continue; }
+                // 효과음 자리와 겹친 블록은 원문 그대로 (번역·지우기·식자 안 함, 사용자 결정)
+                if (sfxPx != null && UnderSfx(rect, sfxPx)) { sfxKept++; keptAsIs.Add(rect); continue; }
                 // 효과음 꼴 = 글이 그렇게 생겼거나 갈라낸 손글씨 획 (OCR이 뭘로 읽었든)
                 bool looks = settings.TranslateBubbleOnly && (LooksLikeSfx(text) || b.HandLettered);
                 bool inBubble = !looks || await Task.Run(() => BubbleSolver.IsInBubble(img, textMask, rect), ct);   // 그림 분석은 효과음 꼴일 때만
@@ -431,6 +436,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             if (outsideBubble > 0) status?.Report(Loc.F($"풍선 밖 효과음 {outsideBubble}개는 번역하지 않는다냥"));
             if (sfxCount > 0) status?.Report(Loc.F($"효과음 {sfxCount}개는 지우고 번역으로 덮는다냥 (시험 중)"));
             if (titleKept > 0) status?.Report(Loc.F($"제목 글씨처럼 큰 글자·잘못 읽힌 글 {titleKept}개는 번역하지 않고 그대로 둔다냥"));
+            if (sfxKept > 0) status?.Report(Loc.F($"효과음 자리와 겹친 글 {sfxKept}개는 번역하지 않고 그대로 둔다냥"));
         }
         Lap($"풍선 밖 글 거르기({outsideBubble}블록 제외, 효과음 {sfxCount}, 그대로 {titleKept})");   // loc:none
 
@@ -1087,6 +1093,28 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="llm">번역기가 LLM인지</param>
     /// <returns>부탁하면 true</returns>
     internal static bool MarksSfx(AppSettings s, bool llm) => s.TranslateBubbleOnly && s.SfxMode == "Keep" && llm;
+
+    /// <summary>효과음 자리와 이만큼(교차 ÷ 블록 넓이) 겹친 블록은 대사에서 뺌 — 큰 상자에 반쯤 걸린 말풍선은 대사로 둠 (사용자 결정)</summary>
+    internal const double SfxBlockShare = 0.7;
+
+    /// <summary>0~1000 효과음 자리를 쪽 픽셀로 바꿈 (반올림 없음)</summary>
+    /// <returns>쪽 px 상자</returns>
+    internal static IReadOnlyList<Rect2d> SfxRegionsPx(IReadOnlyList<Rect2d> norm, int w, int h) =>
+        [.. norm.Select(r => new Rect2d(r.X * w / 1000, r.Y * h / 1000, r.Width * w / 1000, r.Height * h / 1000))];
+
+    /// <summary>블록이 효과음 자리 하나와 많이 겹치는지 (영역끼리 합치지 않음)</summary>
+    /// <returns>교차 ÷ 블록 넓이가 SfxBlockShare 이상인 자리가 있으면 true, 넓이 없는 블록은 false</returns>
+    internal static bool UnderSfx(Rect block, IReadOnlyList<Rect2d> regionsPx)
+    {
+        double area = (double)block.Width * block.Height;   // 넓이 없는 블록은 교차도 없어 아래에서 false
+        foreach (var r in regionsPx)
+        {
+            double iw = Math.Min(block.Right, r.X + r.Width) - Math.Max(block.X, r.X);
+            double ih = Math.Min(block.Bottom, r.Y + r.Height) - Math.Max(block.Y, r.Y);
+            if (iw > 0 && ih > 0 && iw * ih / area >= SfxBlockShare) return true;
+        }
+        return false;
+    }
 
     /// <summary>SizedToAsk: 맡길 블록 짧은 변 상한 (쪽 짧은 변 대비)</summary>
     internal const double AskMaxShare = 0.2;

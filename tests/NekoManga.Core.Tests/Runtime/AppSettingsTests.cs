@@ -133,6 +133,11 @@ public class AppSettingsTests
     [InlineData(nameof(AppSettings.GpuVendor), "\"intel\"")]
     [InlineData(nameof(AppSettings.DecensorReviewMode), "\"Batch\"")]
     [InlineData(nameof(AppSettings.LetterAlign), "\"Justify\"")]
+    [InlineData(nameof(AppSettings.SfxMode), "\"review\"")]               // 효과음 처리 — 대소문자가 다른 값은 모르는 값
+    [InlineData(nameof(AppSettings.SfxCodexModel), "\"gpt 5 sol\"")]     // 효과음 번역 모델 — 빈칸 든 이름은 모델 이름이 아님
+    [InlineData(nameof(AppSettings.SfxCodexModel), "\"\"")]
+    [InlineData(nameof(AppSettings.SfxCodexEffort), "\"extreme\"")]      // 모르는 추론 강도
+    [InlineData(nameof(AppSettings.SfxCodexEffort), "\"Low\"")]
     [InlineData(nameof(AppSettings.RegenSampler), "\"   \"")]             // 빈 샘플러 이름은 워크플로를 터뜨린다
     [InlineData(nameof(AppSettings.RegenInpaintControl), "\"Inpaint\"")]
     [InlineData(nameof(AppSettings.RegenScheduler), "\"\"")]
@@ -173,6 +178,11 @@ public class AppSettingsTests
     [InlineData(nameof(AppSettings.DecensorReviewMode), "Window")]
     [InlineData(nameof(AppSettings.LetterAlign), "Left")]
     [InlineData(nameof(AppSettings.LetterAlign), "Right")]
+    [InlineData(nameof(AppSettings.SfxMode), "Replace")]
+    [InlineData(nameof(AppSettings.SfxMode), "Review")]
+    [InlineData(nameof(AppSettings.SfxCodexModel), "gpt-6-astra")]
+    [InlineData(nameof(AppSettings.SfxCodexEffort), "medium")]
+    [InlineData(nameof(AppSettings.SfxCodexEffort), "ultra")]
     public void Load_DocumentedChoice_IsKept(string property, string choice)
     {
         using var t = new TempDir();
@@ -735,6 +745,7 @@ public class AppSettingsTests
         using var t = new TempDir();
         Assert.Equal("Keep", LoadJson(t, "{\"SfxMode\": \"Cover\"}").SfxMode);
         Assert.Equal("Replace", LoadJson(t, "{\"SfxMode\": \"Replace\"}").SfxMode);
+        Assert.Equal("Review", LoadJson(t, "{\"SfxMode\": \"Review\"}").SfxMode);
     }
 
     // ── 글자 지운 자리 다시 그리기(TextRegen, 2026-11-26) — 검열 재생성(Regen*)과 따로 두는 칸 ──

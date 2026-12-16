@@ -20,6 +20,7 @@ public class LateBlocksEnvTests
             Assert.False(LateBlocks.On(new AppSettings { EnableAutoColor = false, TextRegen = true }, llm: true));
             Assert.False(LateBlocks.On(new AppSettings { EnableAutoColor = false, SfxMode = "Replace" }, llm: true));
             Assert.False(LateBlocks.On(new AppSettings { EnableAutoColor = false, TranslateBubbleOnly = false }, llm: true));
+            Assert.False(LateBlocks.On(new AppSettings { EnableAutoColor = false, SfxMode = "Review" }, llm: true));   // Carrot 방식 — 늦은 블록 없음 ('대사처럼'과 같음)
         }
         finally { Environment.SetEnvironmentVariable("NEKO_LATE", was); }
     }

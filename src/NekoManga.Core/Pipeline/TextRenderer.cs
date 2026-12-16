@@ -32,16 +32,18 @@ public static class TextRenderer
         IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings? settings = null, double commonSize = 0)
     {
         using var mat = ImgIo.Read(imagePath, ImreadModes.Color);
-        // 이 원고의 손질 레이어가 있으면 얹고 식자함
-        RetouchSidecar.ApplyBeside(imagePath, sourceSizeRefPath, mat);
-        RenderBlocks(mat, Path.GetFileName(imagePath), sourceSizeRefPath, srcW, srcH, blocks, outPath, settings, commonSize);
+        // 이 원고의 손질·효과음이 있으면 얹고 식자함 (풍선은 효과음 없는 그림으로 잼, 생성 그림은 대사 위에)
+        using var under = LetterLayers.ApplyBeside(imagePath, sourceSizeRefPath, mat, settings?.LetterFontFamily);
+        RenderBlocks(mat, Path.GetFileName(imagePath), sourceSizeRefPath, srcW, srcH, blocks, outPath, settings, commonSize, under.Draw, under.Sfx is { } sfx ? sfx.ApplyLayers : null);
     }
 
     /// <summary>이미 읽은 그림에 식자해 저장함 (다시 디코드하지 않음)</summary>
-    /// <param name="mat">식자 전 그림 (BGR, 안 건드림)</param>
+    /// <param name="mat">식자 전 그림 (BGR, 안 건드림) — 풍선을 잼</param>
     /// <param name="imageName">그림을 못 읽었을 때(빈 Mat) 오류에 쓸 이름</param>
+    /// <param name="drawOn">글을 그릴 그림 (효과음 지운 조각을 얹은 것), null이면 mat</param>
+    /// <param name="onTop">대사를 그린 그림에 얹기 (효과음 생성 그림 — 저장 전), 없으면 null</param>
     public static void RenderBlocks(Mat mat, string imageName, string sourceSizeRefPath, int srcW, int srcH,
-        IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings? settings = null, double commonSize = 0)
+        IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings? settings = null, double commonSize = 0, Mat? drawOn = null, Action<Mat>? onTop = null)
     {
         settings ??= new AppSettings();
         if (mat.Empty())
@@ -51,7 +53,8 @@ public static class TextRenderer
         // 축별 비율, 결과 창 편집 미리보기와 같은 계산 (LetterScale.Resolve)
         var scale = LetterScale.Resolve(mat.Cols, mat.Rows, srcW, srcH, sourceSizeRefPath);
 
-        using var outMat = Render(mat, blocks, scale.X, scale.Y, settings, out _, commonSize: commonSize);
+        using var outMat = Render(mat, blocks, scale.X, scale.Y, settings, out _, out _, commonSize: commonSize, drawOn: drawOn);
+        onTop?.Invoke(outMat);
 
         // 저장 폴더는 ImgIo.Write가 만듦 (GetDirectoryName을 쓰면 파일 이름만 줄 때 ""라 던짐)
         if (!ImgIo.Write(outPath, outMat))
@@ -71,11 +74,14 @@ public static class TextRenderer
 
     /// <summary>위와 같고 블록마다의 글 자리·크기(layouts)도 돌려줌</summary>
     /// <param name="layouts">블록마다 글을 놓은 자리와 정한 크기 (결과 창이 선택 상자를 띄움)</param>
+    /// <param name="drawOn">글을 그릴 그림 (효과음 지운 조각을 얹은 것, img와 같은 크기), null이면 img — 풍선 재기·어두움 판정은 늘 img로</param>
+    /// <exception cref="ArgumentException">drawOn의 크기가 img와 다름</exception>
     public static Mat Render(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY, AppSettings settings,
-        out float[] drawnSizes, out List<BlockLayout> layouts, int skip = -1, double commonSize = 0)
+        out float[] drawnSizes, out List<BlockLayout> layouts, int skip = -1, double commonSize = 0, Mat? drawOn = null)
     {
+        if (drawOn != null && drawOn.Size() != img.Size()) throw new ArgumentException("drawOn must be the size of img", nameof(drawOn));   // loc:none
         blocks = WithSourceStyle(blocks, settings);   // 원문 굵기·글꼴 판정을 블록 속성으로 풀어 둠
-        using var bmp = ToBitmap(img);
+        using var bmp = ToBitmap(drawOn ?? img);
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -1312,7 +1318,7 @@ public static class TextRenderer
     public const float WordOverflowAllow = 1.3f;
 
     /// <summary>글꼴 이름을 FontFamily로 바꿈 (PC에 없으면 맑은 고딕, 그것도 없으면 기본 산세리프)</summary>
-    private static FontFamily ResolveFamily(string name) => TryFamily(name) ?? TryFamily("Malgun Gothic") ?? FontFamily.GenericSansSerif;
+    internal static FontFamily ResolveFamily(string name) => TryFamily(name) ?? TryFamily("Malgun Gothic") ?? FontFamily.GenericSansSerif;
 
     /// <summary>그 이름의 글꼴 (PC에 없으면 null, GDI+가 던지는 걸 잡음)</summary>
     private static FontFamily? TryFamily(string name)

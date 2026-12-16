@@ -77,7 +77,7 @@ public class OcrEngineChoiceTests
 
         foreach (var other in Engines)
             Assert.All(ModelsOf(other), c => Assert.Equal(other == engine, installer.IsWanted(c)));
-        Assert.All(ComponentCatalog.All.Where(c => c.Ocr == null), c => Assert.True(installer.IsWanted(c)));
+        Assert.All(ComponentCatalog.All.Where(c => c.Ocr == null && !c.SfxOnly), c => Assert.True(installer.IsWanted(c)));
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public class OcrEngineChoiceTests
 
         Assert.All(Pp, c => Assert.True(installer.IsWanted(c)));
         Assert.All(Nar.Concat(Hayai).Concat(Manga), c => Assert.False(installer.IsWanted(c)));   // 못 읽는 일본어 엔진의 모델은 받으라고 하지 않음
-        Assert.All(ComponentCatalog.All.Where(c => c.Ocr == null), c => Assert.True(installer.IsWanted(c)));
+        Assert.All(ComponentCatalog.All.Where(c => c.Ocr == null && !c.SfxOnly), c => Assert.True(installer.IsWanted(c)));
     }
 
     [Fact]

@@ -21,6 +21,7 @@ public sealed class RetouchLayer : IDisposable
     private enum Kind { None, Brush, Clone, Restore }
 
     private readonly Mat _base;   // 빌린 것 (해제 안 함)
+    private readonly Mat? _plain; // 효과음 패치 없는 바탕 (빌린 것, 없으면 Measure = View)
     private readonly int _w, _h;
     private readonly List<(Rect At, Mat Before)> _undo = [], _redo = [];
     private long _historyBytes;
@@ -41,6 +42,8 @@ public sealed class RetouchLayer : IDisposable
 
     /// <summary>base에 레이어를 얹은 그림 (BGR, 획 중엔 미리보기)</summary>
     public Mat View { get; }
+    /// <summary>패치 없는 바탕에 레이어를 얹은 그림 (식자의 풍선 재기용, 획 중엔 안 바뀜), 바탕이 하나면 View와 같은 Mat</summary>
+    public Mat Measure { get; }
     /// <summary>손질 레이어 (BGRA, base와 같은 크기)</summary>
     public Mat Layer { get; }
     /// <summary>획을 긋는 중인지</summary>
@@ -64,17 +67,26 @@ public sealed class RetouchLayer : IDisposable
     /// <summary>base 위의 손질 레이어를 만듦</summary>
     /// <param name="baseImg">식자 전 원고 (BGR, 빌림 — 이 객체보다 오래 살아야 함)</param>
     /// <param name="layer">레이어 (BGRA, 넘겨받음), null이면 빈 레이어</param>
+    /// <param name="plain">효과음 패치를 얹기 전 바탕 (BGR, base 크기, 빌림), null이면 Measure가 View와 같음</param>
     /// <exception cref="ArgumentException">크기·채널이 안 맞음</exception>
-    public RetouchLayer(Mat baseImg, Mat? layer = null)
+    public RetouchLayer(Mat baseImg, Mat? layer = null, Mat? plain = null)
     {
         if (baseImg.Empty() || baseImg.Type() != MatType.CV_8UC3) throw new ArgumentException("base must be 8-bit BGR", nameof(baseImg));   // loc:none
         if (layer != null && (layer.Type() != MatType.CV_8UC4 || layer.Size() != baseImg.Size()))
             throw new ArgumentException("layer must be BGRA of the base size", nameof(layer));   // loc:none
+        if (plain != null && (plain.Type() != MatType.CV_8UC3 || plain.Size() != baseImg.Size()))
+            throw new ArgumentException("plain must be 8-bit BGR of the base size", nameof(plain));   // loc:none
         _base = baseImg;
+        _plain = plain;
         (_w, _h) = (baseImg.Width, baseImg.Height);
         Layer = layer ?? new Mat(_h, _w, MatType.CV_8UC4, Scalar.All(0));
         View = baseImg.Clone();
         if (layer != null) Composite(View, Layer);
+        // 패치 없는 바탕이 따로 있으면 재는 그림도 따로 듦
+        Measure = View;
+        if (plain == null) return;
+        Measure = plain.Clone();
+        if (layer != null) Composite(Measure, Layer);
     }
 
     /// <summary>HasColor의 색 채널 차 하한·색 픽셀 몫 하한·줄여 볼 긴 변(px)</summary>
@@ -131,6 +143,34 @@ public sealed class RetouchLayer : IDisposable
         {
             byte* t = (byte*)target.Ptr(y).ToPointer() + at.X * 3, l = (byte*)layer.Ptr(y).ToPointer() + at.X * 4;
             for (int x = 0; x < at.Width; x++, t += 3, l += 4)
+            {
+                int a = l[3];
+                if (a == 0) continue;
+                if (a == 255) { t[0] = l[0]; t[1] = l[1]; t[2] = l[2]; continue; }
+                t[0] = Mix(t[0], l[0], a); t[1] = Mix(t[1], l[1], a); t[2] = Mix(t[2], l[2], a);
+            }
+        }
+    }
+
+    /// <summary>조각(x, y, w×h)이 그림(width×height) 안에 다 드는지 (덧셈이 넘치지 않게 뺄셈으로 견줌)</summary>
+    internal static bool Inside(int x, int y, int w, int h, int width, int height) =>
+        x >= 0 && y >= 0 && w >= 0 && h >= 0 && w <= width && h <= height && x <= width - w && y <= height - h;
+
+    /// <summary>작은 BGRA 조각을 그림의 그 자리에 얹음 (Composite와 같은 섞기)</summary>
+    /// <param name="targetBgr">얹을 그림 (BGR, 직접 고침)</param>
+    /// <param name="pieceBgra">조각 (BGRA)</param>
+    /// <param name="at">조각의 왼쪽 위 (그림 좌표)</param>
+    /// <exception cref="ArgumentException">채널이 틀리거나 조각이 그림 밖으로 나감</exception>
+    internal static unsafe void CompositeAt(Mat targetBgr, Mat pieceBgra, Point at)
+    {
+        if (targetBgr.Type() != MatType.CV_8UC3 || pieceBgra.Type() != MatType.CV_8UC4
+            || !Inside(at.X, at.Y, pieceBgra.Width, pieceBgra.Height, targetBgr.Width, targetBgr.Height))
+            throw new ArgumentException("piece (BGRA) must lie inside the target (BGR)");   // loc:none
+        int pw = pieceBgra.Width, ph = pieceBgra.Height;
+        for (int y = 0; y < ph; y++)
+        {
+            byte* t = (byte*)targetBgr.Ptr(at.Y + y).ToPointer() + at.X * 3, l = (byte*)pieceBgra.Ptr(y).ToPointer();
+            for (int x = 0; x < pw; x++, t += 3, l += 4)
             {
                 int a = l[3];
                 if (a == 0) continue;
@@ -438,13 +478,18 @@ public sealed class RetouchLayer : IDisposable
     /// <summary>조각이 쥔 바이트 수</summary>
     private static long Bytes(Mat m) => (long)m.Rows * m.Cols * m.ElemSize();
 
-    /// <summary>View의 그 자리를 base+레이어로 다시 씀</summary>
+    /// <summary>View의 그 자리를 base+레이어로 다시 씀 (재는 그림이 따로면 그것도)</summary>
     private void Recompose(Rect at)
     {
         using (var from = new Mat(_base, at))
         using (var to = new Mat(View, at))
             from.CopyTo(to);
         Composite(View, Layer, at);
+        if (_plain == null) return;
+        using (var from = new Mat(_plain, at))
+        using (var to = new Mat(Measure, at))
+            from.CopyTo(to);
+        Composite(Measure, Layer, at);
     }
 
     /// <summary>두 자리를 감싸는 자리 (빈 Rect는 없는 셈)</summary>
@@ -453,6 +498,7 @@ public sealed class RetouchLayer : IDisposable
     /// <summary>쥔 그림을 놓음 (base는 빌린 것이라 안 놓음)</summary>
     public void Dispose()
     {
+        if (!ReferenceEquals(Measure, View)) Measure.Dispose();
         View.Dispose();
         Layer.Dispose();
         _start?.Dispose();

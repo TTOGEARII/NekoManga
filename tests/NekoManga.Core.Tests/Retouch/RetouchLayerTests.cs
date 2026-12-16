@@ -443,4 +443,78 @@ public class RetouchLayerTests
 
         Assert.Throws<ArgumentException>(() => RetouchLayer.HasColor(gray));
     }
+
+    [Fact]
+    public void Measure_WithoutPlain_IsTheView()
+    {
+        using var b = Solid(60, 60, 200);
+        using var layer = new RetouchLayer(b);
+
+        Assert.Same(layer.View, layer.Measure);
+    }
+
+    [Fact]
+    public void Measure_WithPlain_FollowsStrokeUndoRedoPatchAndClear()
+    {
+        // 결과 창: 손질 탭 바탕은 효과음 패치를 얹은 그림(View), 식자의 풍선 재기는 패치 없는 바탕 + 손질(Measure)
+        using var patched = Solid(60, 60, 128);
+        using var plain = Solid(60, 60, 255);
+        using var layer = new RetouchLayer(patched, null, plain);
+
+        layer.BeginBrush(new RetouchBrush(3, 1, 1), Scalar.All(0));
+        layer.StrokeTo(new Point(10, 10));
+        layer.EndStroke();
+        Assert.Equal((0, 0), (Px(layer.View, 10, 10).Item0, Px(layer.Measure, 10, 10).Item0));
+        Assert.Equal((128, 255), (Px(layer.View, 40, 40).Item0, Px(layer.Measure, 40, 40).Item0));
+
+        layer.Undo();
+        Assert.Equal((128, 255), (Px(layer.View, 10, 10).Item0, Px(layer.Measure, 10, 10).Item0));
+        layer.Redo();
+        Assert.Equal((0, 0), (Px(layer.View, 10, 10).Item0, Px(layer.Measure, 10, 10).Item0));
+
+        using (var piece = Solid(5, 5, 50))
+        using (var alpha = new Mat(5, 5, MatType.CV_8UC1, Scalar.All(255)))
+            layer.ApplyPatch(piece, alpha, new Rect(30, 30, 5, 5));
+        Assert.Equal((50, 50), (Px(layer.View, 31, 31).Item0, Px(layer.Measure, 31, 31).Item0));
+
+        layer.Clear();
+        Assert.Equal((128, 255), (Px(layer.View, 31, 31).Item0, Px(layer.Measure, 31, 31).Item0));
+        Assert.Equal((128, 255), (Px(layer.View, 10, 10).Item0, Px(layer.Measure, 10, 10).Item0));
+        Assert.True(Same(layer.Measure, plain));
+    }
+
+    [Fact]
+    public void Ctor_LayerAndPlain_MeasureHasTheLayer()
+    {
+        using var patched = Solid(60, 60, 128);
+        using var plain = Solid(60, 60, 255);
+        var painted = new Mat(60, 60, MatType.CV_8UC4, Scalar.All(0));
+        painted.Rectangle(new Rect(5, 5, 4, 4), new Scalar(0, 0, 0, 255), -1);
+
+        using var layer = new RetouchLayer(patched, painted, plain);
+
+        Assert.Equal((0, 0), (Px(layer.View, 6, 6).Item0, Px(layer.Measure, 6, 6).Item0));
+        Assert.Equal((128, 255), (Px(layer.View, 20, 20).Item0, Px(layer.Measure, 20, 20).Item0));
+    }
+
+    [Fact]
+    public void Ctor_PlainOfAnotherSize_Throws()
+    {
+        using var patched = Solid(60, 60, 128);
+        using var plain = Solid(61, 60, 255);
+
+        Assert.Throws<ArgumentException>(() => new RetouchLayer(patched, null, plain).Dispose());
+    }
+
+    [Theory]
+    [InlineData(10, 10, 20, 20, 60, 60, true)]
+    [InlineData(40, 40, 20, 20, 60, 60, true)]                  // 오른쪽 아래 끝에 딱 맞음
+    [InlineData(41, 40, 20, 20, 60, 60, false)]
+    [InlineData(-1, 0, 20, 20, 60, 60, false)]
+    [InlineData(int.MaxValue - 5, 0, 30, 30, 120, 100, false)]  // 덧셈이 넘쳐 음수가 되면 안을 지나감 (기록을 손으로 고친 값)
+    [InlineData(0, int.MaxValue - 5, 30, 30, 120, 100, false)]
+    public void Inside_IsTheBoundsCheckWithoutOverflow(int x, int y, int w, int h, int width, int height, bool inside)
+    {
+        Assert.Equal(inside, RetouchLayer.Inside(x, y, w, h, width, height));
+    }
 }

@@ -39,7 +39,9 @@ internal static class RuntimeTestHelpers
         [nameof(AppSettings.TranslateHonorifics)] = "Drop",   // Keep|Natural|Drop — 번역 지침(2026-11-27)
         [nameof(AppSettings.TranslateTone)] = "Literal",       // Natural|Literal
         [nameof(AppSettings.LetterSizeMode)] = "Fit",          // Source|Fit — 원문 글자 크기에 맞추기(2026-11-27)
-        [nameof(AppSettings.SfxMode)] = "Replace",          // Keep|Replace — 그 밖은 Keep으로 돌아온다(효과음 시험 기능, 2026-11-26)
+        [nameof(AppSettings.SfxMode)] = "Replace",          // Keep|Replace|Review — 그 밖은 Keep으로 돌아온다(효과음 시험 기능, 2026-11-26)
+        [nameof(AppSettings.SfxCodexModel)] = "gpt-6-astra",   // 모델 이름 꼴(영숫자·._-)만 — 그 밖은 gpt-5.6-sol
+        [nameof(AppSettings.SfxCodexEffort)] = "medium",       // none|low|medium|high|xhigh|max|ultra — 그 밖은 low
         [nameof(AppSettings.DecensorMode)] = "ComfyRegen",
         [nameof(AppSettings.DecensorLegacyAssist)] = "WhiteMosaic",
         [nameof(AppSettings.DecensorAssistRepair)] = "Lama",

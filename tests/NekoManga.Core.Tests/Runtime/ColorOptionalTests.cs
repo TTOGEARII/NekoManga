@@ -27,8 +27,8 @@ public class ColorOptionalTests
         var s = new AppSettings { RuntimeRoot = t.At("rt") };
         var installer = new ComponentInstaller(s);
         Assert.True(s.InstallColor);   // 기본은 받는다
-        // (글자 읽기 모델은 고른 엔진에 따라 갈린다 — OcrEngineChoiceTests가 본다)
-        var notOcr = ComponentCatalog.All.Where(c => c.Ocr == null).ToList();
+        // (글자 읽기 모델은 고른 엔진에 따라 갈린다 — OcrEngineChoiceTests가 본다, 효과음 자리 찾기 모델은 Carrot 방식만 — ComponentInstallerTests)
+        var notOcr = ComponentCatalog.All.Where(c => c.Ocr == null && !c.SfxOnly).ToList();
         Assert.All(notOcr, c => Assert.True(installer.IsWanted(c)));
 
         s.InstallColor = false;

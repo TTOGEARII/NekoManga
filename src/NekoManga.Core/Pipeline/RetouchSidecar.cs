@@ -106,28 +106,19 @@ public sealed record RetouchSidecar(string Source, long SrcLen, int Width, int H
         }
     }
 
-    /// <summary><c>&lt;이름&gt;.base.png</c> 옆의 손질 레이어를 그림에 얹음</summary>
+    /// <summary><c>&lt;이름&gt;.base.png</c> 옆의 손질 레이어를 읽음</summary>
     /// <param name="basePath">식자 전 원고의 경로</param>
     /// <param name="source">원고 경로</param>
-    /// <param name="baseBgr">그 파일에서 읽은 그림 (BGR, 직접 고침)</param>
-    /// <returns>얹었으면 true (이름이 .base.png로 안 끝나면 false)</returns>
+    /// <param name="width">식자 전 원고의 너비</param>
+    /// <param name="height">식자 전 원고의 높이</param>
+    /// <returns>레이어 (BGRA, 호출자가 해제), 없거나 이름이 .base.png로 안 끝나면 null</returns>
     /// <exception cref="IOException">레이어가 있는데 쥐여 있어 못 읽음</exception>
-    internal static bool ApplyBeside(string basePath, string source, Mat baseBgr)
+    internal static Mat? LoadBeside(string basePath, string source, int width, int height)
     {
         var name = Path.GetFileName(basePath);
         var dir = Path.GetDirectoryName(basePath);
-        if (string.IsNullOrEmpty(dir) || !name.EndsWith(BaseTail, StringComparison.OrdinalIgnoreCase)) return false;
+        if (string.IsNullOrEmpty(dir) || !name.EndsWith(BaseTail, StringComparison.OrdinalIgnoreCase)) return null;
         var stem = name[..^BaseTail.Length];
-        return Apply(Path.Combine(dir, stem + PngTail), Path.Combine(dir, stem + JsonTail), source, baseBgr);
-    }
-
-    /// <summary>레이어를 읽어 그림에 얹음</summary>
-    private static bool Apply(string png, string json, string source, Mat baseBgr)
-    {
-        if (baseBgr.Empty() || baseBgr.Type() != MatType.CV_8UC3) return false;
-        using var layer = Load(png, json, source, baseBgr.Width, baseBgr.Height, LockRetries, LockWaitMs);
-        if (layer == null) return false;
-        RetouchLayer.Composite(baseBgr, layer);
-        return true;
+        return Load(Path.Combine(dir, stem + PngTail), Path.Combine(dir, stem + JsonTail), source, width, height, LockRetries, LockWaitMs);
     }
 }

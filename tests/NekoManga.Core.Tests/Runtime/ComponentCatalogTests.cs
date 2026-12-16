@@ -57,7 +57,7 @@ public class ComponentCatalogTests
     public void Sha256_WhenGiven_IsWellFormed()
     {
         // 남의 저장소에서 온 Aletheia 모델은 받은 뒤 해시로 확인한다
-        Assert.All(new[] { ComponentCatalog.ModelAletheiaDetector, ComponentCatalog.ModelAletheiaBar, ComponentCatalog.ModelAletheiaMosaic },
+        Assert.All(new[] { ComponentCatalog.ModelAletheiaDetector, ComponentCatalog.ModelAletheiaBar, ComponentCatalog.ModelAletheiaMosaic, ComponentCatalog.ModelKoharuLayout },
                    c => Assert.NotNull(c.Sha256));
         // 형식이 틀린 해시는 어떤 파일과도 맞지 않아 그 구성요소를 영영 설치할 수 없게 된다
         Assert.All(ComponentCatalog.All.Where(c => c.Sha256 != null),
@@ -148,6 +148,7 @@ public class ComponentCatalogTests
     [InlineData("model-aletheia-mrcnn", AletheiaDetector.ModelFile)]
     [InlineData("model-aletheia-bar", AletheiaInpainter.BarModelFile)]
     [InlineData("model-aletheia-mosaic", AletheiaInpainter.MosaicModelFile)]
+    [InlineData("model-koharu-layout", KoharuLayout.ModelFile)]
     public void EngineModel_InstalledWhereEngineLooks(string componentId, string engineFile)
     {
         var c = Assert.Single(ComponentCatalog.All, x => x.Id == componentId);
@@ -162,6 +163,22 @@ public class ComponentCatalogTests
 
         // 설치기가 쓴 자리 = 엔진이 읽는 자리 — 파일 이름 한쪽만 바꾸면 '설치됨'인데 엔진은 모델이 없다고 한다
         Assert.True(env.ModelExists(engineFile));
+    }
+
+    [Fact]
+    public void KoharuLayout_IsPinnedToTheCheckedRevision()
+    {
+        // Carrot과 같은 고정 판(revision) — 저장소가 바뀌어도 같은 파일을 받고, 받은 뒤 해시로 확인 (detect-7)
+        var c = ComponentCatalog.ModelKoharuLayout;
+        Assert.StartsWith("https://huggingface.co/erdeneetemp/koharu-layout-highres-onnx/resolve/a5818861f184f496c2e45063c9542ffb7abccd37/", c.Url);
+        Assert.DoesNotContain("/resolve/main/", c.Url);
+        Assert.Equal("b2f8807dfd00adc82233f4456e79a32fdc32d658ddb2a7a0182c523c638e52ea", c.Sha256);
+        Assert.Equal(174_648_069, c.ApproxBytes);
+        Assert.Equal(ComponentKind.File, c.Kind);
+        // Carrot 방식 작업이 받음 — 채색·글자 읽기 엔진과 상관없음
+        Assert.True(c.SfxOnly);
+        Assert.False(c.ColorOnly);
+        Assert.Null(c.Ocr);
     }
 
     [Fact]

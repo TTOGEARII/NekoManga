@@ -41,7 +41,12 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="Next">미리 읽어 두라고 알린 다음 쪽</param>
     /// <param name="EraseOnly">글만 다시 지우는 부름인지</param>
     /// <param name="Order">그 쪽의 차례 (이번 실행의 장 목록에서, 번역은 차례대로 돌지 않음). 다시 지우기는 -1</param>
-    internal sealed record TranslateCall(string Work, string WorkDir, string Key, IReadOnlyList<TextBlockInfo>? Previous, string? Next, bool EraseOnly, int Order = -1);
+    /// <param name="Sfx">대사에서 뺄 효과음 자리 (0~1000, Carrot 방식), 아니면 null</param>
+    internal sealed record TranslateCall(string Work, string WorkDir, string Key, IReadOnlyList<TextBlockInfo>? Previous, string? Next, bool EraseOnly, int Order = -1, IReadOnlyList<Rect2d>? Sfx = null);
+    /// <summary>시험용: 효과음 자리 찾기(Koharu)를 모델 없이 갈아 끼움 (원고 쪽 → 효과음 영역)</summary>
+    internal Func<Mat, KoharuManifest>? KoharuOverride { get; set; }
+    /// <summary>시험용: 구성요소 받기를 HTTP 없이 갈아 끼움 (효과음 자리 찾기 모델)</summary>
+    internal Func<Runtime.Component, IProgress<Runtime.InstallProgress>, CancellationToken, Task>? InstallOverride { get; set; }
     /// <summary>시험용: 번역본 가져오기의 글자 감지 대역 (쪽 → 블록·획 마스크)</summary>
     internal Func<Mat, (IReadOnlyList<Rect> Blocks, Mat TextMask)>? OverlayDetectOverride { get; set; }
     /// <summary>시험용: 번역본에서 말풍선을 가져올 때의 검열 감지를 모델 없이 갈아 끼움 (겹쳐 맞춘 번역본 쪽 → 검열 마스크, null이면 못 찾음)</summary>
@@ -102,6 +107,12 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         public EmbeddedTranslator? Translator;
         /// <summary>이번 실행이 번역을 하는지 (번역 엔진이 있거나 시험 대역이 있음)</summary>
         public bool Translate;
+        /// <summary>이번 실행이 효과음 Carrot 방식인지 (번역 + SfxFlowInUse, 다시 렌더링은 아님) — 쪽마다 효과음 자리를 찾아 기록하고 대사에서 뺌</summary>
+        public bool SfxFlow;
+        /// <summary>기록이 있어도 효과음 자리를 다시 찾는지 ('효과음 다시 찾기')</summary>
+        public bool SfxRefind;
+        /// <summary>효과음 자리 찾기 (흐름이고 시험 대역이 없을 때)</summary>
+        public KoharuLayout? Koharu;
         /// <summary>번역본 가져오기면 그 쪽들과 글자 감지기 (아니면 null)</summary>
         public EditionDonors? Donors;
         public Engine.TextDetector? OverlayDetector;
@@ -206,6 +217,37 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     internal static bool NeedsComfy(AppSettings s, bool needTranslator) =>
         s.UsesComfyApartFromTextRegen || (needTranslator && s.UsesTextRegen);
 
+    /// <summary>번역기에 줄 설정 — 효과음 Carrot 방식이면 '대사처럼'(풍선 밖 글도 대사) 사본 (사용자 결정)</summary>
+    /// <remarks>번역기 안의 판정(효과음 꼴 거르기·제목 규칙·효과음 표시 부탁·늦은 블록)이 '대사처럼'과 같아짐. 효과음 자리와 겹친 블록은 번역 부름에 넘긴 자리로 뺌</remarks>
+    /// <returns>흐름이면 TranslateBubbleOnly를 끈 사본, 아니면 그 설정 그대로</returns>
+    internal static AppSettings TranslatorSettings(AppSettings s)
+    {
+        if (!s.SfxFlowInUse) return s;
+        var copy = s.ShallowClone();
+        copy.TranslateBubbleOnly = false;
+        return copy;
+    }
+
+    /// <summary>효과음 자리 찾기 모델이 없으면 받음 (작업 준비 — 묻지 않음)</summary>
+    /// <exception cref="InvalidOperationException">못 받음 (다시 시작하면 이어받음)</exception>
+    /// <exception cref="OperationCanceledException">멈춤</exception>
+    private async Task EnsureKoharuAsync(IReadOnlyList<string> files, IProgress<PageProgress> progress, CancellationToken ct)
+    {
+        var model = Runtime.ComponentCatalog.ModelKoharuLayout;
+        var installer = new Runtime.ComponentInstaller(settings);
+        if (installer.IsInstalled(model)) return;
+        var got = new Relay<Runtime.InstallProgress>(p => Report(progress, files, Loc.F($"효과음 자리 찾기 모델 받는 중이다냥 — {p.Message}"), 5));
+        try { await (InstallOverride ?? ((c, p, t) => installer.InstallAsync(c, p, t)))(model, got, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { throw new InvalidOperationException(Loc.F($"효과음 자리 찾기 모델을 못 받았다냥 — 다시 시작하면 이어받는다냥: {ex.Message}"), ex); }
+    }
+
+    /// <summary>받은 자리에서 바로 알리는 진행 (Progress&lt;T&gt;처럼 다른 스레드로 미루지 않음)</summary>
+    private sealed class Relay<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
+
     /// <summary>이 러너의 내장 AI 환경 (시험이 봄)</summary>
     internal OnnxEnv Onnx => _onnx;
 
@@ -219,7 +261,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         (_textRegenFailStreak, _textRegenGaveUp) = (0, false);   // 글자 자리 다시 그리기의 '이어진 실패'는 작업마다 다시 셈
         // 번역본 가져오기는 번역 엔진 없이 글자 감지기만 씀
         bool overlay = needTranslator && settings.UsesTranslatedEdition;
-        var translator = needTranslator && !overlay && TranslatePageOverride == null ? new EmbeddedTranslator(settings, _onnx) : null;
+        var translator = needTranslator && !overlay && TranslatePageOverride == null ? new EmbeddedTranslator(TranslatorSettings(settings), _onnx) : null;
         var lama = new LamaInpainter(_onnx);
 
         bool comfyRegen = settings.EnableDecensor && settings.DecensorMode == "ComfyRegen";
@@ -261,12 +303,17 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         if (comfyRegen) CheckRegenModels();
         if (textRegen) CheckTextRegenModels();
         if (settings.EnableAutoColor && !colorCustom && MissingColorPart(settings) is { } missingColor) throw new FileNotFoundException(missingColor);
+        // 효과음 Carrot 방식: 효과음 자리 찾기 모델은 묻지 않고 받음 (끊기면 다음 작업이 이어받음)
+        if (needTranslator && settings.SfxFlowInUse) await EnsureKoharuAsync(files, progress, ct);
 
         var cx = new RunContext
         {
             Progress = progress,
             Translator = translator,
             Translate = needTranslator,
+            SfxFlow = needTranslator && settings.SfxFlowInUse,
+            SfxRefind = needTranslator && settings.SfxFlowInUse && settings.SfxRefind,
+            Koharu = needTranslator && settings.SfxFlowInUse && KoharuOverride == null ? new KoharuLayout(_onnx) : null,
             Donors = donors, OverlayDetector = overlayDetector, OverlayCensor = overlayCensor,
             Lama = lama,
             ComfyRegen = comfyRegen, ComfyCustom = comfyCustom,
@@ -576,14 +623,16 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
 
         // ── 식자(번역문 렌더) 및 최종 저장 ──
         var outPath = pg.OutPath;   // 작업 시작 때 정한 경로 (다시 계산 안 함, 1차의 마스크 사이드카와 같은 이름이어야 함)
+        var (sfxDraw, sfxWrite) = SfxRecordsFor(cx, pg);   // 얹을·쓸 효과음 기록 (쥐여 있으면 아무것도 쓰기 전에 그 장의 실패)
         // 옮긴 글은 base에만 있어 채색한 장처럼 적음 (다시 렌더링이 base에서 시작)
         colorized |= pg.Overlaid;
         ForgetStaleRecords(pg, colorized);   // 결과물을 쓰기 전에 — 쓴 뒤의 기록(FinishMaskSidecar)이 실패하거나 그 전에 꺼져도 옛 값(채색 여부·재생성 시드)이 새 결과물을 속이지 않게
-        if (blocks.Count > 0 || pg.Overlaid)
+        // 번역이 실패한 장은 효과음 후보가 있어도 식자 정보를 새로 쓰지 않음 (전의 식자 정보를 옆으로 치워 고친 글을 지킴)
+        if (blocks.Count > 0 || pg.Overlaid || (HasSfx(sfxDraw) && !pg.TranslateFailed))
         {
-            // 글을 옮긴 장도 블록 없이 식자 정보를 남김 (결과 창에서 손질하게)
+            // 글을 옮긴 장·효과음만 있는 장도 블록 없이 식자 정보를 남김 (결과 창에서 손질하고 효과음 창이 번역한 글을 얹게)
             if (blocks.Count > 0) progress.Report(new(name, Loc.T("식자 중이다냥"), 92));
-            LetterAndSave(work, file, blocks, outPath, settings, pg.LetterCommon, pg.SrcW, pg.SrcH, IsOurWorkPng(cx.WorkDir, work));
+            LetterAndSave(work, file, blocks, outPath, settings, pg.LetterCommon, pg.SrcW, pg.SrcH, IsOurWorkPng(cx.WorkDir, work), sfxDraw);
         }
         else if (work == file)
         {
@@ -622,6 +671,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         SaveResultOwner(cx, pg);
         DeleteOther(AsIsPathFor(outPath, file), outPath, file);   // 지난 실행의 '원본 그대로' 복사본이 남았으면 치움
         FinishMaskSidecar(cx, pg, colorized);   // 고친 마스크가 이 결과물에 반영됐다(표시를 지운다), 이 결과물이 채색된 그림인지·재생성이 쓴 시드도 적어 둔다
+        SaveSfxRecord(cx, pg, sfxWrite);   // 효과음 흐름이면 합친 기록을, 효과음 흐름이 아닌 번역이면 기록을 끔 (결과물·주인 기록 뒤, 끝 줄 앞)
 
         pg.FinalStage = Loc.T("완료");
         progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true, TranslateFailed: pg.TranslateFailed));
@@ -662,24 +712,46 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         var handOld = settings.TranslateKeepEdited ? null : EarlierBlocksOrNone(pg.OutPath, pg.File, settings.TranslateTarget);
         // 번역 응답을 기다리는 동안 다음 쪽을 미리 읽게 함
         string? next = NextToTranslate(cx, i);
-        PageTranslation tr;
-        try
+        // 번역(효과음 자리 찾기 포함)이 실패해도 검열을 지운 그림은 버리지 않고 번역 없이 저장함 (사용자 결정)
+        // 그 뒤는 번역을 끈 실행과 같음: 채색을 켰으면 채색하고 식자 없이 저장, 전의 식자 정보는 옆으로 치움 (SetStaleLetteringAside, 다음 번역 때 고친 글이 돌아옴)
+        // 검열을 지울 것이 없던 장은 남길 게 없으니 던져서 그 장의 실패로 둠 (전의 식자 정보를 못 읽은 실패도 이 앞에서 던져 그 장의 실패)
+        string Untranslated(Exception ex)
         {
-            tr = TranslatePageOverride != null
-                ? TranslatePageOverride(new TranslateCall(work, cx.WorkDir, pg.WorkKey, previous, next, false, i))
-                : await cx.Translator!.TranslatePageAsync(work, cx.WorkDir, status, cx.Ct, pg.WorkKey, next, previous, order: i);   // 쪽의 차례 (쪽마다 검토하면 번역이 차례대로 안 돌아, 앞 쪽 문맥을 차례로 고름)
-        }
-        catch (OperationCanceledException) when (cx.Ct.IsCancellationRequested) { throw; }   // 사용자 취소만 작업 전체를 멈춤
-        catch (Exception ex) when (censorRemoved)
-        {
-            // 번역이 실패해도 검열을 지운 그림은 버리지 않고 번역 없이 저장함 (사용자 결정)
-            // 그 뒤는 번역을 끈 실행과 같음: 채색을 켰으면 채색하고 식자 없이 저장, 전의 식자 정보는 옆으로 치움 (SetStaleLetteringAside, 다음 번역 때 고친 글이 돌아옴)
-            // 검열을 지울 것이 없던 장은 남길 게 없으니 던져서 그 장의 실패로 둠 (전의 식자 정보를 못 읽은 실패도 이 앞에서 던져 그 장의 실패)
             pg.Blocks = [];
             pg.TranslateFailed = true;
             Warn(cx, pg, Loc.F($"번역에 실패해 검열을 지운 그림을 번역 없이 저장했다냥 — {ex.Message}"));
             return work;
         }
+        // 효과음 Carrot 방식: 이 쪽의 효과음 자리 — 기록이 있으면 그대로, 없거나 '다시 찾기'면 원고에서 찾아 바로 기록 (번역 성공과 상관없이)
+        IReadOnlyList<Rect2d>? sfx = null;
+        if (cx.SfxFlow)
+        {
+            var (record, broken) = ReadSfxRecord(cx, pg);   // 쥐였거나 못 읽으면 던짐 = 그 장의 실패 (다시 찾아 덮으면 결정·결과를 잃음)
+            // 효과음 창에서 상자만 그려 둔 기록은 자리를 찾은 적이 없어 지금 찾음
+            bool drawnOnly = record is { EffectsFound: false } && !cx.SfxRefind;
+            if (record == null || cx.SfxRefind || drawnOnly)
+            {
+                KoharuManifest found;
+                try { found = await FindSfxAsync(cx, pg); }
+                catch (OperationCanceledException) when (cx.Ct.IsCancellationRequested) { throw; }
+                catch (Exception ex) when (censorRemoved) { return Untranslated(SfxFailure(ex)); }
+                catch (Exception ex) { throw SfxFailure(ex); }
+                record = drawnOnly ? SfxSidecar.Found(found, pg.File, record!) : SfxSidecar.Detected(found, pg.File, record);
+                // 깨진 기록은 덮지 않음 (지우면 다음 번역 때 새로 지음)
+                if (!broken) WriteSfxRecord(pg, record);
+            }
+            pg.SfxRecord = record;
+            sfx = record.SplitBoxes();
+        }
+        PageTranslation tr;
+        try
+        {
+            tr = TranslatePageOverride != null
+                ? TranslatePageOverride(new TranslateCall(work, cx.WorkDir, pg.WorkKey, previous, next, false, i, sfx))
+                : await cx.Translator!.TranslatePageAsync(work, cx.WorkDir, status, cx.Ct, pg.WorkKey, next, previous, order: i, sfxRegions: sfx);   // 쪽의 차례 (쪽마다 검토하면 번역이 차례대로 안 돌아, 앞 쪽 문맥을 차례로 고름)
+        }
+        catch (OperationCanceledException) when (cx.Ct.IsCancellationRequested) { throw; }   // 사용자 취소만 작업 전체를 멈춤
+        catch (Exception ex) when (censorRemoved) { return Untranslated(ex); }
         // 번역기가 읽은 그림은 원고이거나 크기가 같은 그림 (검열을 지운 것)이라 그 크기를 식자에 넘김 (원본을 크기만 보려고 다시 디코드하지 않게)
         (pg.SrcW, pg.SrcH) = (tr.Width, tr.Height);
         pg.Blocks = tr.Blocks;
@@ -826,6 +898,104 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         cx.Progress.Report(new(pg.File, message, -1));   // 진행률은 그대로 (-1 = 안 바꿈, 48%로 되돌리면 92%까지 간 행이 뒤로 감)
     }
 
+    /// <summary>효과음 흐름: 이 쪽의 기록을 읽음</summary>
+    /// <returns>(기록, 깨졌는지) — 없거나 남의 것이면 (null, false), 깨졌으면 경고하고 (null, true)</returns>
+    /// <exception cref="IOException">쥐였거나 못 읽음 (그 장의 실패)</exception>
+    private static (SfxSidecar? Record, bool Broken) ReadSfxRecord(RunContext cx, ReviewPage pg)
+    {
+        try { return (SfxSidecar.Load(pg.OutPath, pg.File), false); }
+        catch (InvalidDataException ex)
+        {
+            Warn(cx, pg, ex.Message);
+            return (null, true);
+        }
+    }
+
+    /// <summary>원고 쪽에서 효과음 자리를 찾음 (Koharu — 글을 지운 그림이 아니라 원고로)</summary>
+    /// <returns>효과음 영역 (쪽 px)</returns>
+    /// <exception cref="OperationCanceledException">멈춤 (실행 중이어도 끊음)</exception>
+    private async Task<KoharuManifest> FindSfxAsync(RunContext cx, ReviewPage pg)
+    {
+        cx.Progress.Report(new(pg.File, Loc.T("효과음 자리 찾는 중이다냥"), 55));
+        return await Task.Run(() =>
+        {
+            using var page = ImgIo.Read(pg.File, ImreadModes.Color);
+            if (page.Empty()) throw new InvalidDataException(Loc.F($"이미지를 읽지 못했다냥: {Path.GetFileName(pg.File)}"));
+            return KoharuOverride != null ? KoharuOverride(page) : cx.Koharu!.FindEffects(page, cx.Ct);
+        }, cx.Ct);
+    }
+
+    /// <summary>효과음 자리 찾기의 실패를 까닭이 보이게 감쌈</summary>
+    private static InvalidOperationException SfxFailure(Exception ex) => new(Loc.F($"효과음 자리 찾기가 실패했다냥: {ex.Message}"), ex);
+
+    /// <summary>효과음 흐름: 감지한 기록을 씀</summary>
+    /// <exception cref="IOException">못 씀 (그 장의 실패)</exception>
+    private static void WriteSfxRecord(ReviewPage pg, SfxSidecar record)
+    {
+        try { SfxSidecar.Write(pg.OutPath, record); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException(Loc.F($"효과음 기록을 저장하지 못했다냥: {ex.Message}"), ex);
+        }
+    }
+
+    /// <summary>이 쪽의 효과음 기록: 식자에 얹을 것과 작업 끝에 쓸 것</summary>
+    /// <remarks>효과음 흐름의 번역 = 번역 걸음이 읽거나 지은 기록을 얹고, 꺼져 있었으면 결과물 뒤에 켠 것을 씀 ·
+    /// 다시 렌더링 = 기록 파일이 있을 때만 읽어 얹음 (효과음을 안 쓴 쪽은 원고를 안 건드림) · 그 밖의 실행 = 아무것도 안 읽음 (식자가 없는 다시 렌더링은 얹을 효과음이 있는 쪽만 얹음).
+    /// 깨진 기록은 경고하고 얹지 않음 (기록은 그대로)</remarks>
+    /// <returns>(얹을 기록, 쓸 기록), 없으면 null</returns>
+    /// <exception cref="IOException">기록이 끝내 쥐여 있음 (그 장의 실패 — 아무것도 쓰기 전)</exception>
+    private static (SfxSidecar? Draw, SfxSidecar? Write) SfxRecordsFor(RunContext cx, ReviewPage pg)
+    {
+        // 효과음 흐름: 이번 실행은 Carrot 방식이라 효과음을 얹음 (Off는 결과물을 쓴 뒤에 끔 — 중간에 멈춘 쪽에 섞이지 않게)
+        if (pg.FromSource && cx.SfxFlow)
+            return pg.SfxRecord is { } r ? (r with { Off = false }, r.Off ? r with { Off = false } : null) : (null, null);
+        // 효과음 흐름이 아닌 번역·검열 제거만 한 실행은 안 읽음
+        if (pg.FromSource) return (null, null);
+        // 다시 렌더링은 기록이 없으면 안 읽음
+        if (!File.Exists(SfxSidecar.JsonPathFor(pg.OutPath))) return (null, null);
+        try
+        {
+            var r = SfxSidecar.Load(pg.OutPath, pg.File);
+            // 식자가 없는 다시 렌더링은 얹을 효과음이 있는 쪽만
+            return pg.Blocks.Count > 0 || pg.Overlaid || HasSfx(r) ? (r, null) : (null, null);
+        }
+        catch (InvalidDataException ex)
+        {
+            Warn(cx, pg, Loc.F($"효과음을 얹지 못했다냥: {ex.Message}"));
+            return (null, null);
+        }
+    }
+
+    /// <summary>얹을 것이 있는 켜진 효과음 기록인지 (대사가 없어도 식자 정보를 남길 쪽)</summary>
+    private static bool HasSfx(SfxSidecar? r) =>
+        r is { Off: false } && (r.Regions.Count > 0 || r.ManualRegions.Count > 0 || r.Blocks.Count > 0 || r.ErasePatches.Count > 0);
+
+    /// <summary>작업 끝에 효과음 기록을 고침: 효과음 흐름이면 꺼져 있던 기록을 켬, 효과음 흐름이 아닌 번역이면 있는 기록을 끔</summary>
+    /// <remarks>못 쓰면 경고만 남김 (결과물은 이미 맞게 쓰임)</remarks>
+    /// <param name="write">쓸 기록 (<see cref="SfxRecordsFor"/>), 없으면 null</param>
+    private static void SaveSfxRecord(RunContext cx, ReviewPage pg, SfxSidecar? write)
+    {
+        try
+        {
+            if (pg.FromSource && cx.SfxFlow) { if (write != null) SfxSidecar.Write(pg.OutPath, write); }
+            else if (pg.FromSource && cx.Translate) TurnSfxOff(pg);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cx.Ct.IsCancellationRequested)
+        {
+            Warn(cx, pg, Loc.F($"효과음 기록을 고치지 못했다냥: {ex.Message}"));
+        }
+    }
+
+    /// <summary>효과음 흐름이 아닌 번역이 다시 식자한 쪽의 기록을 끔 (그 뒤 어느 길로 식자해도 효과음을 안 얹음, 파일은 둠)</summary>
+    /// <exception cref="IOException">기록이 끝내 쥐여 있음</exception>
+    /// <exception cref="InvalidDataException">기록이 깨짐</exception>
+    private static void TurnSfxOff(ReviewPage pg)
+    {
+        if (!File.Exists(SfxSidecar.JsonPathFor(pg.OutPath))) return;   // 기록이 없으면 끌 것도 없음
+        if (SfxSidecar.Load(pg.OutPath, pg.File) is { Off: false } old) SfxSidecar.Write(pg.OutPath, old with { Off = true });
+    }
+
     /// <summary>모든 원고 행에 같은 진행 글을 알림</summary>
     private static void Report(IProgress<PageProgress> p, IReadOnlyList<string> files, string stage, double pct)
     {
@@ -850,13 +1020,14 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <remarks>식자 정보가 있어야 결과 창 식자 탭이 글꼴·색·번역문을 바꿔 다시 식자할 수 있음 (없으면 번역부터 다시 돌려야 함).
     /// 쪽마다 하던 헛일을 줄임: 원본 크기는 번역 걸음이 적어 둔 것을 쓰고 (0이면 원본에서 읽음), 작업 그림은 한 번만 디코드하고,
     /// 식자 전 원고는 이 작업이 쓴 png면 파일을 복사함 (바이트까지 같음). 작업 그림을 못 읽으면 그 장의 실패 (식자 정보도 안 남김).
-    /// 손질 레이어(<see cref="RetouchSidecar"/>)는 식자 앞에 얹음 (base 파일엔 안 굽음)</remarks>
+    /// 손질 레이어(<see cref="RetouchSidecar"/>)·효과음 지운 조각은 식자 앞에, 효과음 생성 그림(<see cref="SfxOverlay"/>)은 식자 뒤에 얹음 (base 파일엔 안 굽음)</remarks>
     /// <param name="commonSize">쪽 공통 글자 크기 (px)</param>
     /// <param name="srcW">원본 가로 (0이면 원본에서 읽음)</param>
     /// <param name="srcH">원본 세로 (0이면 원본에서 읽음)</param>
     /// <param name="workIsOurPng">작업 그림이 이 작업이 쓴 글자 지운 png인지 (<see cref="IsOurWorkPng"/>)</param>
+    /// <param name="sfx">얹을 효과음 기록 (<see cref="SfxRecordsFor"/>), 없으면 null</param>
     internal static void LetterAndSave(string work, string file, IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings settings, double commonSize,
-        int srcW, int srcH, bool workIsOurPng)
+        int srcW, int srcH, bool workIsOurPng, SfxSidecar? sfx = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
         using var baseImg = ImgIo.Read(work);
@@ -865,8 +1036,9 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             using var srcImg = ImgIo.Read(file);
             (srcW, srcH) = srcImg.Empty() ? (0, 0) : (srcImg.Width, srcImg.Height);
         }
-        // 손질 레이어를 먼저 읽음 (쥐여 있으면 아무것도 쓰기 전에 던짐)
+        // 손질 레이어·효과음 그림을 먼저 읽음 (쥐여 있으면 아무것도 쓰기 전에 던짐)
         using var retouch = baseImg.Empty() ? null : RetouchSidecar.Load(outPath, file, baseImg.Width, baseImg.Height);
+        using var overlay = baseImg.Empty() ? null : SfxOverlay.Load(SfxFiles.ForOut(outPath), sfx, baseImg, settings.LetterFontFamily);
         if (!baseImg.Empty() && srcW > 0 && srcH > 0)
         {
             var basePath = LetterSidecar.BasePathFor(outPath);
@@ -875,9 +1047,9 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             new LetterSidecar(file, srcW, srcH, basePath, [.. blocks], SrcLen: MaskSidecar.LengthOf(file), CommonSize: commonSize, Target: settings.TranslateTarget).Save(outPath);
             LetterSidecar.DropAside(outPath);   // 새 식자 정보가 생겨 번역 없이 돌릴 때 치워 둔 옛 것은 이제 안 씀
         }
-        // 손질은 식자 앞에 얹음 (base 파일은 손질 없이 이미 씀)
-        if (retouch != null && baseImg.Type() == MatType.CV_8UC3) RetouchLayer.Composite(baseImg, retouch);
-        TextRenderer.RenderBlocks(baseImg, Path.GetFileName(work), file, srcW, srcH, blocks, outPath, settings, commonSize);
+        // 손질·지운 조각은 식자 앞에, 생성 그림은 대사 뒤에 얹음 (base 파일은 손질·효과음 없이 이미 씀) — 풍선은 효과음 없는 그림으로 잼
+        using var draw = baseImg.Type() == MatType.CV_8UC3 ? LetterLayers.Compose(baseImg, retouch, overlay) : null;
+        TextRenderer.RenderBlocks(baseImg, Path.GetFileName(work), file, srcW, srcH, blocks, outPath, settings, commonSize, draw, overlay is { } top ? top.ApplyLayers : null);
     }
 
     /// <summary>ONNX 세션을 닫고 이 러너의 ComfyUI 사용을 놓음</summary>

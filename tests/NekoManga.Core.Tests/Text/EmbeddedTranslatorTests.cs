@@ -195,6 +195,7 @@ public class EmbeddedTranslatorTests
     [InlineData(true, "Keep", false, false)]     // Google·DeepL은 표시를 못 함
     [InlineData(true, "Replace", true, false)]   // 효과음 식자
     [InlineData(false, "Keep", true, false)]     // 풍선 밖도 대사처럼
+    [InlineData(true, "Review", true, false)]    // Carrot 방식 — 번역기는 '대사처럼' 사본으로 돌아 표시를 안 부탁함
     public void MarksSfx_OnlyForLlmWhenOutsideSoundEffectsAreKept(bool bubbleOnly, string mode, bool llm, bool expected)
     {
         var s = new AppSettings { SfxMode = mode, TranslateBubbleOnly = bubbleOnly };

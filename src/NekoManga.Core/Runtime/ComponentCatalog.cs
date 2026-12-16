@@ -40,7 +40,9 @@ public record Component(
     /// 재생성 검열 제거가 쓰는 것(ComfyUI·체크포인트·ControlNet·LayerStyle·전처리기 노드)은 여기 넣지 않는다 — 그것은 늘 받는다.</summary>
     bool ColorOnly = false,
     /// <summary>OCR 엔진 모델이면 그 엔진 이름 (쓸 때만 받음), 아니면 null</summary>
-    string? Ocr = null
+    string? Ocr = null,
+    /// <summary>효과음 Carrot 방식(AppSettings.SfxFlowInUse)에서만 쓰는 구성요소 — 그 작업의 준비가 묻지 않고 받음 (앱 시작의 준비 창은 안 띄움)</summary>
+    bool SfxOnly = false
 )
 {
     /// <summary>파이썬 패키지 설치가 딸린 구성요소인지</summary>
@@ -201,6 +203,20 @@ public static class ComponentCatalog
         "models/aletheia_mosaic.onnx", "models/aletheia_mosaic.onnx", 14_647_000,
         Sha256: "339503F625AD0AEA902B5ACD4ADC491741E53235E47B6C4DDD77AA3CC1D351F2");
 
+    // ── 효과음 자리 찾기: Koharu Layout HighRes (Carrot 방식 작업의 준비가 묻지 않고 받음) ──
+    // 원 모델 Apache-2.0(NOTICE), 학습 그림은 Manga109 약관을 따름. 우리 릴리스에 다시 올리지 않고 HF 변환본을 바로 받음 (사용자 결정, Carrot과 같은 고정 판)
+    public static readonly Component ModelKoharuLayout = new(
+        "model-koharu-layout", Loc.Key("효과음 자리 찾기 모델 (Koharu Layout)"), ComponentKind.File,
+        "https://huggingface.co/erdeneetemp/koharu-layout-highres-onnx/resolve/a5818861f184f496c2e45063c9542ffb7abccd37/model.onnx",
+        "models/" + Engine.KoharuLayout.ModelFile, "models/" + Engine.KoharuLayout.ModelFile, 174_648_069,
+        Sha256: "b2f8807dfd00adc82233f4456e79a32fdc32d658ddb2a7a0182c523c638e52ea", SfxOnly: true);
+
+    // ── Codex 실행 파일 (효과음 Carrot 방식 — 계정 카드·작업이 CodexCli로 받음, 준비 창·구성요소 목록엔 안 넣음) ──
+    public static readonly Component CodexPackage = new(
+        "codex-cli", Loc.Key("Codex 실행 파일 (OpenAI Codex 0.172.0)"), ComponentKind.File,
+        Codex.CodexCli.Url, "codex/download/codex-" + Codex.CodexCli.PackageVersion + ".tgz", "codex/download/codex-" + Codex.CodexCli.PackageVersion + ".tgz",
+        Codex.CodexCli.Bytes, Sha256: Codex.CodexCli.Sha256);
+
     /// <summary>검열 감지 모델의 PyTorch 가중치 — 자가 학습(SelfTrainer)의 시작점. ComfyUI의 python_embeded로만 학습하므로 ComfyUI 묶음에 넣는다 (7MB).
     /// 학습 스크립트(assets/training/selftrain.py)가 쓰는 ultralytics와 ONNX 내보내기에 드는 onnx·onnxslim도 같이 깐다 — 포터블에는 들어 있지 않다
     /// (2026-11-18 새 PC 설치 시험: 받은 포터블 cu130에 ultralytics 없음. 예전 설명의 "ultralytics 내장"은 이 PC의 옛 ComfyUI에 손으로 깔려 있던 것).</summary>
@@ -352,7 +368,7 @@ public static class ComponentCatalog
         ModelCtd, ModelLama, ModelNarOcr, ModelNarVocab, ModelHayaiPrefill, ModelHayaiDecode, ModelHayaiPos, ModelHayaiTokenizer,
         ModelPpOcrDet, ModelPpOcrRec, ModelPpOcrDict,
         ModelOcrEncoder, ModelOcrDecoder, ModelOcrVocab, ModelCensor,
-        ModelAletheiaDetector, ModelAletheiaBar, ModelAletheiaMosaic,
+        ModelAletheiaDetector, ModelAletheiaBar, ModelAletheiaMosaic, ModelKoharuLayout,
         SevenZip, ComfyPortable,
         NodeWd14, ModelColorTagger, ModelColorTaggerTags, NodeCustomScripts, NodeLayerStyle, NodeControlnetAux, NodeIpAdapter,
         ModelCheckpoint, ModelControlnet, ModelIpAdapter, ModelClipVision, ModelCensorPt, ModelBodyParts, ModelWdTagger,

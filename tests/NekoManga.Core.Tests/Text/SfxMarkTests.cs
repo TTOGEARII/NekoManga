@@ -129,6 +129,7 @@ public class SfxMarkTests
     [InlineData(true, "Keep", true)]
     [InlineData(true, "Replace", false)]   // 지우고 덮기(시험 중)는 효과음을 따로 옮김
     [InlineData(false, "Keep", false)]     // 풍선 밖 글도 대사처럼 번역하는 설정
+    [InlineData(true, "Review", false)]    // Carrot 방식 — '대사처럼'과 같은 지시문
     public void DialogueOptions_MarkSfx_OnlyWhenOutsideSoundEffectsAreKept(bool bubbleOnly, string sfxMode, bool expected)
     {
         var s = new AppSettings { TranslateBubbleOnly = bubbleOnly, SfxMode = sfxMode };

@@ -99,4 +99,27 @@ internal static class PipelineTestHelpers
         /// <summary>그 원고의 끝 줄(Done) — 한 장에 정확히 한 번이어야 한다.</summary>
         public PageProgress FinalOf(string file) => Assert.Single(Items, p => p.Done && p.File == file);
     }
+
+    /// <summary>그 파일의 읽기를 지금 사용자에게 막음 (잠금이 아닌 읽기 실패 — 클라우드 전용 파일·권한 흉내), 놓으면 되돌림</summary>
+    public sealed class DenyRead : IDisposable
+    {
+        private readonly FileInfo _file;
+        private readonly System.Security.AccessControl.FileSystemAccessRule _rule;
+
+        public DenyRead(string path)
+        {
+            _file = new FileInfo(path);
+            _rule = new(System.Security.Principal.WindowsIdentity.GetCurrent().User!, System.Security.AccessControl.FileSystemRights.ReadData, System.Security.AccessControl.AccessControlType.Deny);
+            var acl = _file.GetAccessControl();
+            acl.AddAccessRule(_rule);
+            _file.SetAccessControl(acl);
+        }
+
+        public void Dispose()
+        {
+            var acl = _file.GetAccessControl();
+            acl.RemoveAccessRule(_rule);
+            _file.SetAccessControl(acl);
+        }
+    }
 }

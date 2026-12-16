@@ -966,12 +966,13 @@ public class PipelineRunnerResultOwnerTests
     {
         // 확장자를 .json·.png로 두지 않은 이유 — 01.png의 기록이 '01.owner.json'이면 01.owner.png의 식자 사이드카와 같은 파일이 된다
         using var t = new TempDir();
-        string[] outs = [.. new[] { "01.png", "01.owner.png", "01.mask.png", "01.base.png" }.Select(n => t.At("out", n))];
+        string[] outs = [.. new[] { "01.png", "01.owner.png", "01.mask.png", "01.base.png", "01.sfx.png" }.Select(n => t.At("out", n))];
 
         var all = outs.SelectMany(o => new[]
         {
             ResultOwner.PathFor(o), LetterSidecar.JsonPathFor(o), LetterSidecar.BasePathFor(o),
             MaskSidecar.JsonPathFor(o), MaskSidecar.MaskPathFor(o), MaskSidecar.AutoPathFor(o), MaskSidecar.PrePathFor(o), MaskSidecar.KindPathFor(o),
+            SfxSidecar.JsonPathFor(o),
         }).ToList();
 
         var owners = outs.Select(ResultOwner.PathFor).ToList();
