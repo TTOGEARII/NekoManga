@@ -175,7 +175,8 @@ public class ComfyClientUnloadTests
         // 줄이 계속 차 있다 — 남이 쓰는 중이다(다른 NekoManga의 작업, 브라우저에서 직접 돌리는 사용자). 내리면 그쪽이 다음 프롬프트에서 모델을 다시 읽는다
         var fake = new FakeComfy { BusyFor = int.MaxValue, PendingOnly = pendingOnly };
 
-        Assert.False(await Settled(Client(fake, patienceMs: 50).UnloadModelsAsync()));
+        // 참을성을 넉넉히 (짧으면 부하가 걸린 날 한 번만 묻고 끝남)
+        Assert.False(await Settled(Client(fake, patienceMs: 800).UnloadModelsAsync()));
 
         Assert.Empty(Frees(fake));
         Assert.True(fake.QueueAsked >= 2);   // 한 번 보고 그만두지 않았다
