@@ -708,11 +708,11 @@ public class SfxTranslateRunTests
         Assert.Equal(2, call.Images);
         var patch = Assert.Single(Saved(a).ErasePatches);
         Assert.Equal("sfx-FX001", patch.Id);
-        using var after = ImgIo.Read(a.OutPath);
-        // 상자 안쪽은 받은 흰색, 상자 밖(조각 안)은 받은 그림이 온통 흰색이어도 그대로
-        var inside = after.At<Vec3b>(H * 330 / 1000, W * 330 / 1000);
-        Assert.True(inside.Item0 > 240 && inside.Item1 > 240 && inside.Item2 > 240, inside.ToString());
-        Assert.Equal(before.At<Vec3b>(H * 250 / 1000, W * 250 / 1000), after.At<Vec3b>(H * 250 / 1000, W * 250 / 1000));
+        // 지운 조각으로 봄 (결과물은 번역 글자가 덮어 글꼴에 따라 달라짐): 상자 안쪽은 받은 흰색이 불투명, 상자 밖의 얼룩은 투명
+        using var piece = ImgIo.Read(LayerOf(a, "sfx-FX001").Replace(".sfx-layer-", ".sfx-erase-"), ImreadModes.Unchanged);
+        var inside = piece.At<Vec4b>(H * 330 / 1000 - patch.Y, W * 330 / 1000 - patch.X);
+        Assert.True(inside.Item0 > 240 && inside.Item1 > 240 && inside.Item2 > 240 && inside.Item3 > 200, inside.ToString());
+        Assert.Equal(0, piece.At<Vec4b>(H * 250 / 1000 - patch.Y, W * 250 / 1000 - patch.X).Item3);
         using var baseNow = ImgIo.Read(LetterSidecar.BasePathFor(a.OutPath));
         Assert.Equal(before.At<Vec3b>(H * 330 / 1000, W * 330 / 1000), baseNow.At<Vec3b>(H * 330 / 1000, W * 330 / 1000));   // 식자 전 원고는 안 고침
     }
