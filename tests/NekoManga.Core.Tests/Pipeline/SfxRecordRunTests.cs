@@ -239,6 +239,60 @@ public class SfxRecordRunTests
     }
 
     [Fact]
+    public async Task NextPage_EffectsAreFoundWhileThisPageTranslates()
+    {
+        using var t = new TempDir();
+        var first = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        var second = WriteImageFile(t.At("vol1", "02.png"), seed: 2, width: W, height: H);
+        var s = Settings(t, "Review", decensor: false);
+        var koharu = new KoharuStub();
+        var tr = new TranslateStub();
+        using var secondFound = new ManualResetEventSlim();
+        int found = 0;
+        bool? ahead = null;
+        using (var runner = Runner(s, t, koharu, tr))
+        {
+            runner.KoharuOverride = page =>
+            {
+                var manifest = koharu.Invoke(page);
+                if (Interlocked.Increment(ref found) == 2) secondFound.Set();
+                return manifest;
+            };
+            runner.TranslatePageOverride = call =>
+            {
+                // 첫 쪽을 번역하는 사이 둘째 쪽의 자리 찾기가 끝나는지
+                ahead ??= secondFound.Wait(TimeSpan.FromSeconds(10));
+                return tr.Invoke(call);
+            };
+            var log = new ProgressLog();
+            await runner.RunAsync([first, second], log, CancellationToken.None);
+            Assert.Null(log.FinalOf(first).Error);
+            Assert.Null(log.FinalOf(second).Error);
+        }
+
+        Assert.True(ahead);
+        Assert.Equal(2, koharu.Calls);   // 미리 찾은 것을 그대로 씀 (다시 안 찾음)
+        Assert.True(SfxSidecar.Load(PipelineRunner.OutputPathFor(s, first), first)!.EffectsFound);
+        Assert.True(SfxSidecar.Load(PipelineRunner.OutputPathFor(s, second), second)!.EffectsFound);
+    }
+
+    [Fact]
+    public async Task NextPage_WithARecord_IsNotFoundAhead()
+    {
+        using var t = new TempDir();
+        var first = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        var second = WriteImageFile(t.At("vol1", "02.png"), seed: 2, width: W, height: H);
+        var s = Settings(t, "Review", decensor: false);
+        var koharu = new KoharuStub();
+        using (var runner = Runner(s, t, koharu, new TranslateStub())) await runner.RunAsync([first, second], new ProgressLog(), CancellationToken.None);
+        Assert.Equal(2, koharu.Calls);
+
+        using (var again = Runner(s, t, koharu, new TranslateStub())) await again.RunAsync([first, second], new ProgressLog(), CancellationToken.None);
+
+        Assert.Equal(2, koharu.Calls);
+    }
+
+    [Fact]
     public async Task Refind_RebuildsFromFX001_ClearsDecisions_KeepsErasePatches()
     {
         using var t = new TempDir();

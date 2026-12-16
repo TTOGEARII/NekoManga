@@ -113,6 +113,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         public bool SfxRefind;
         /// <summary>효과음 자리 찾기 (흐름이고 시험 대역이 없을 때)</summary>
         public KoharuLayout? Koharu;
+        /// <summary>미리 찾기 시작한 다음 쪽의 효과음 자리 (원고 경로 → 찾는 일)</summary>
+        public readonly Dictionary<string, Task<KoharuManifest>> SfxAhead = [];
         /// <summary>번역본 가져오기면 그 쪽들과 글자 감지기 (아니면 null)</summary>
         public EditionDonors? Donors;
         public Engine.TextDetector? OverlayDetector;
@@ -205,6 +207,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                     progress.Report(new(pg.File, Loc.T("끝나기 전에 멈춰 검열 제거만 저장했다냥") + WarnSuffix(pg), 100, Done: true, DecensorOnly: true));
             // 미리 읽던 다음 쪽이 남았으면 (멈춤·실패) 끝나기를 기다려 치움: 이 뒤에 모델이 내려감
             if (cx.Translator != null) await cx.Translator.DropPrefetchedAsync();
+            await DropSfxAheadAsync(cx);
             foreach (var pg in pages) pg.DisposeMats();
             lock (_waiting) _waiting.Clear();
             WorkFolders.Remove(cx.WorkDir);   // 중간 그림은 여기까지 (결과물·사이드카는 출력 폴더에 있음), 멈추거나 실패해도 지움
@@ -742,6 +745,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             }
             pg.SfxRecord = record;
             sfx = record.SplitBoxes();
+            // 이 쪽을 번역·지우는 동안 다음 쪽의 자리를 미리 찾음
+            StartSfxAhead(cx, i);
         }
         PageTranslation tr;
         try
@@ -917,12 +922,49 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     private async Task<KoharuManifest> FindSfxAsync(RunContext cx, ReviewPage pg)
     {
         cx.Progress.Report(new(pg.File, Loc.T("효과음 자리 찾는 중이다냥"), 55));
-        return await Task.Run(() =>
+        Task<KoharuManifest>? ahead;
+        lock (cx.SfxAhead) cx.SfxAhead.Remove(pg.File, out ahead);
+        // 앞 쪽이 미리 찾기 시작했으면 그것을 받음
+        return await (ahead ?? FindSfxTask(cx, pg.File));
+    }
+
+    /// <summary>원고 한 쪽의 효과음 자리 찾기를 뒤에서 돌림</summary>
+    private Task<KoharuManifest> FindSfxTask(RunContext cx, string file) => Task.Run(() =>
+    {
+        using var page = ImgIo.Read(file, ImreadModes.Color);
+        if (page.Empty()) throw new InvalidDataException(Loc.F($"이미지를 읽지 못했다냥: {Path.GetFileName(file)}"));
+        return KoharuOverride != null ? KoharuOverride(page) : cx.Koharu!.FindEffects(page, cx.Ct);
+    }, cx.Ct);
+
+    /// <summary>다음 쪽의 효과음 자리를 미리 찾기 시작함 (자리를 찾아야 하는 쪽만, 한 번에 하나)</summary>
+    /// <param name="i">지금 장의 차례</param>
+    private void StartSfxAhead(RunContext cx, int i)
+    {
+        if (cx.Pages is not { } all || i < 0 || i + 1 >= all.Count) return;
+        var next = all[i + 1];
+        if (next.Error != null || next.Began) return;
+        if (!cx.SfxRefind)
         {
-            using var page = ImgIo.Read(pg.File, ImreadModes.Color);
-            if (page.Empty()) throw new InvalidDataException(Loc.F($"이미지를 읽지 못했다냥: {Path.GetFileName(pg.File)}"));
-            return KoharuOverride != null ? KoharuOverride(page) : cx.Koharu!.FindEffects(page, cx.Ct);
-        }, cx.Ct);
+            // 찾은 기록이 있거나 기록을 못 읽는 쪽은 그 쪽의 차례에 맡김
+            try { if (SfxSidecar.Load(next.OutPath, next.File) is { EffectsFound: true }) return; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return; }
+        }
+        lock (cx.SfxAhead)
+        {
+            if (cx.SfxAhead.Count > 0) return;
+            var task = FindSfxTask(cx, next.File);
+            _ = task.ContinueWith(x => _ = x.Exception, TaskScheduler.Default);   // 안 받아 간 실패가 떠돌지 않게
+            cx.SfxAhead[next.File] = task;
+        }
+    }
+
+    /// <summary>미리 찾던 일이 남았으면 끝나기를 기다림 (이 뒤에 모델이 내려감)</summary>
+    private static async Task DropSfxAheadAsync(RunContext cx)
+    {
+        Task<KoharuManifest>[] left;
+        lock (cx.SfxAhead) { left = [.. cx.SfxAhead.Values]; cx.SfxAhead.Clear(); }
+        foreach (var task in left)
+            try { await task; } catch { }
     }
 
     /// <summary>효과음 자리 찾기의 실패를 까닭이 보이게 감쌈</summary>
