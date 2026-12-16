@@ -331,4 +331,48 @@ public class LetterScaleTests
         // 아래 블록의 가운데는 세로 비율로 1370 × 0.8267 = 1132.5 — 가로 비율이었다면 1139.8
         Assert.InRange(preview[1].Rect.Y + preview[1].Rect.Height / 2, 1132f, 1133f);
     }
+
+    // ── 글 상자: 식자 탭의 선택 상자는 글 자리가 아니라 그린 글에 붙음 ──
+
+    [Fact]
+    public void TextBoxIn_HugsTheInk_WithPadding_InScreenPixelsFromTheAreaCorner()
+    {
+        var area = new LetterBox(100, 200, 400, 300);
+        var ink = new LetterBox(250, 320, 100, 40);
+
+        var box = LetterScale.TextBoxIn(area, ink, zoom: 0.5);
+
+        // (250-100)×0.5 − 4, (320-200)×0.5 − 4, 100×0.5 + 8, 40×0.5 + 8
+        Assert.Equal(new LetterBox(71, 56, 58, 28), box);
+    }
+
+    [Fact]
+    public void TextBoxIn_TextThatOverflowsTheArea_SticksOutOfIt()
+    {
+        var box = LetterScale.TextBoxIn(new LetterBox(100, 100, 50, 50), new LetterBox(80, 110, 90, 20), zoom: 2);
+
+        Assert.Equal(new LetterBox(-44, 16, 188, 48), box);
+    }
+
+    [Fact]
+    public void TextBoxIn_TinyText_KeepsAGrabbableSize_AroundTheSameCentre()
+    {
+        var box = LetterScale.TextBoxIn(new LetterBox(0, 0, 400, 300), new LetterBox(200, 100, 10, 4), zoom: 0.2);
+
+        // 10×0.2 + 8 = 10 → 14, 4×0.2 + 8 = 8.8 → 14 (가운데는 그대로)
+        Assert.Equal(14, box.Width, 6);
+        Assert.Equal(14, box.Height, 6);
+        Assert.Equal(205 * 0.2, box.Left + box.Width / 2, 6);
+        Assert.Equal(102 * 0.2, box.Top + box.Height / 2, 6);
+    }
+
+    [Theory]
+    [InlineData(100, 200, 400, 300)]   // 글 자리 그대로 (안 그린 블록)
+    [InlineData(250, 320, 0, 40)]      // 빈 사각형
+    public void TextBoxIn_NoInk_IsTheWholeArea(double l, double t, double w, double h)
+    {
+        var area = new LetterBox(100, 200, 400, 300);
+
+        Assert.Equal(new LetterBox(0, 0, 600, 450), LetterScale.TextBoxIn(area, new LetterBox(l, t, w, h), zoom: 1.5));
+    }
 }

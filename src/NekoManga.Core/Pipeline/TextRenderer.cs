@@ -77,7 +77,15 @@ public static class TextRenderer
     /// <param name="drawOn">글을 그릴 그림 (효과음 지운 조각을 얹은 것, img와 같은 크기), null이면 img — 풍선 재기·어두움 판정은 늘 img로</param>
     /// <exception cref="ArgumentException">drawOn의 크기가 img와 다름</exception>
     public static Mat Render(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY, AppSettings settings,
-        out float[] drawnSizes, out List<BlockLayout> layouts, int skip = -1, double commonSize = 0, Mat? drawOn = null)
+        out float[] drawnSizes, out List<BlockLayout> layouts, int skip = -1, double commonSize = 0, Mat? drawOn = null) =>
+        Render(img, blocks, scaleX, scaleY, settings, out drawnSizes, out layouts, out _, skip, commonSize, drawOn);
+
+    /// <summary>위와 같고 블록마다 실제로 그린 글의 자리(textRects)도 돌려줌</summary>
+    /// <param name="textRects">블록마다 그린 글(외곽선 포함)을 감싼 사각형 — 돌린 글은 돌리기 전 자리 (자리 가운데 기준으로 같이 돌리면 됨).
+    /// 안 그린 블록(숨김·빈 글·skip)은 글 자리(layouts의 Rect) 그대로 (결과 창이 글에 붙는 선택 상자를 띄움)</param>
+    /// <exception cref="ArgumentException">drawOn의 크기가 img와 다름</exception>
+    public static Mat Render(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY, AppSettings settings,
+        out float[] drawnSizes, out List<BlockLayout> layouts, out RectangleF[] textRects, int skip = -1, double commonSize = 0, Mat? drawOn = null)
     {
         if (drawOn != null && drawOn.Size() != img.Size()) throw new ArgumentException("drawOn must be the size of img", nameof(drawOn));   // loc:none
         blocks = WithSourceStyle(blocks, settings);   // 원문 굵기·글꼴 판정을 블록 속성으로 풀어 둠
@@ -89,6 +97,8 @@ public static class TextRenderer
         // 풍선마다 글 자리·크기를 먼저 정함 (결과 창의 상자도 같은 PlanLayout 계산)
         layouts = PlanCore(img, blocks, scaleX, scaleY, settings, g, commonSize, out _);
         drawnSizes = new float[blocks.Count];
+        textRects = layouts.Select(l => l.Rect).ToArray();
+        var drawn = new List<RectangleF>(1);
         // 외곽선을 전부 그린 뒤 글자를 그림 (블록별로 그리면 뒤 블록 외곽선이 앞 글자를 덮음)
         foreach (var part in new[] { DrawPart.Outline, DrawPart.Ink })
         for (int bi = 0; bi < blocks.Count; bi++)
@@ -106,7 +116,10 @@ public static class TextRenderer
             if (settings.LetterAutoContrast && string.IsNullOrWhiteSpace(b.ColorOverride) && string.IsNullOrWhiteSpace(b.OutlineColor)
                 && !AppSettings.IsAutoColor(settings.LetterColorHex) && DarkBehind(img, layouts[bi].Rect))
                 (color, outline) = (ParseColor(settings.LetterOutlineColorHex, Color.White), color);
-            drawnSizes[bi] = DrawBlock(g, b, layouts[bi], color, settings, draw: bi != skip, outlineColor: outline, part: part);
+            drawn.Clear();
+            drawnSizes[bi] = DrawBlock(g, b, layouts[bi], color, settings, draw: bi != skip, outlineColor: outline, part: part, boundsOut: drawn);
+            // 그린 글이 있으면 그 자리를 적음 (글자 단계에서 한 번)
+            if (part == DrawPart.Ink && drawn.Count > 0 && drawn[0].Width > 0 && drawn[0].Height > 0) textRects[bi] = drawn[0];
         }
         return ToMat(bmp);
     }
@@ -1129,10 +1142,11 @@ public static class TextRenderer
     /// <param name="linesOut">그린(그릴) 줄을 담을 목록, 없으면 null</param>
     /// <param name="outlineColor">외곽선 색 덮어쓰기 (자동 반전이 넘김)</param>
     /// <param name="part">그릴 것: 외곽선+글자 / 외곽선만 / 글자만 (줄 나눔·크기는 같음)</param>
+    /// <param name="boundsOut">그린 글의 자리(돌리기 전, 외곽선 포함)를 담을 목록, 없으면 null. 안 그리면 안 담음</param>
     /// <returns>그린 글자 크기(px)</returns>
     private static float DrawBlock(Graphics g, TextBlockInfo b, BlockLayout plan, Color color, AppSettings s, bool draw = true, List<string>? linesOut = null,
         Color? outlineColor = null,
-        DrawPart part = DrawPart.Both)
+        DrawPart part = DrawPart.Both, List<RectangleF>? boundsOut = null)
     {
         b = SfxStyle(NormalizeNewlines(ClampText(b)));
         var (family, style) = ResolveStyle(b, s);
@@ -1148,8 +1162,11 @@ public static class TextRenderer
         {
             linesOut?.AddRange(lines);
             if (draw)
-                DrawLines(g, lines, family, style, size, size * LineAdvanceEm * spacing, words.SpaceAt(size), plan.Rect, align, color,
+            {
+                var box = DrawLines(g, lines, family, style, size, size * LineAdvanceEm * spacing, words.SpaceAt(size), plan.Rect, align, color,
                     OutlineOf(b, s, size, outlineColor), (float)b.RotationDeg, plan.Fixed, part);
+                boundsOut?.Add(box);
+            }
             return size;
         }
         float wrapWidth = Math.Min(plan.Rect.Width * WordOverflowAllow, Math.Max(plan.Rect.Width, plan.MaxWrap));
@@ -1193,7 +1210,8 @@ public static class TextRenderer
     /// <param name="rotationDeg">자리 중심 기준 회전각(도)</param>
     /// <param name="overflowBothWays">true면 자리보다 높은 글을 가운데 두고 위아래로 넘침 (크기를 적은 블록)</param>
     /// <param name="part">그릴 것 (외곽선 / 글자 / 둘 다)</param>
-    private static void DrawLines(Graphics g, IReadOnlyList<string> lines, FontFamily family, FontStyle style, float size,
+    /// <returns>글(외곽선 포함)을 감싼 사각형, 돌리기 전 자리. 그릴 글자가 없으면 빈 사각형</returns>
+    private static RectangleF DrawLines(Graphics g, IReadOnlyList<string> lines, FontFamily family, FontStyle style, float size,
         float lineAdvance, float wordGap, RectangleF rect, StringAlignment align, Color color, (float Pen, Color Color) outline, float rotationDeg,
         bool overflowBothWays = false, DrawPart part = DrawPart.Both)
     {
@@ -1235,6 +1253,10 @@ public static class TextRenderer
             y += lineAdvance;
         }
 
+        // 돌리기 전의 글 자리 (외곽선이 밖으로 나가는 만큼 넓힘)
+        var bounds = OperatingSystem.IsWindowsVersionAtLeast(6, 1) && path.PointCount > 0 ? path.GetBounds() : RectangleF.Empty;
+        if (!bounds.IsEmpty && outline.Pen > 0) bounds.Inflate(outline.Pen / 2, outline.Pen / 2);
+
         if (Math.Abs(rotationDeg) > 0.05f)
         {
             using var m = new Matrix();
@@ -1248,9 +1270,10 @@ public static class TextRenderer
             using var halo = new Pen(outline.Color, outline.Pen) { LineJoin = LineJoin.Round };
             g.DrawPath(halo, path);
         }
-        if (part == DrawPart.Outline) return;   // 글자는 모든 블록의 외곽선 뒤에 그림 (Render)
+        if (part == DrawPart.Outline) return bounds;   // 글자는 모든 블록의 외곽선 뒤에 그림 (Render)
         using var brush = new SolidBrush(color);
         g.FillPath(brush, path);
+        return bounds;
     }
 
     /// <summary>어절(공백) 단위로 줄을 나눔 (어절이 중간에 꺾이지 않음)</summary>

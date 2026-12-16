@@ -148,6 +148,7 @@ public partial class ResultWindow
             el.Width = el.Height = r * 2;
             Canvas.SetLeft(el, _hover.X - r); Canvas.SetTop(el, _hover.Y - r);
         }
+        UpdateClonePreview();   // 복제 도장이면 붓 안에 찍힐 그림을 보임
     }
 
     private void Host_MouseLeave(object sender, MouseEventArgs e) { _cursorVisible = false; UpdateBrushCursor(); }

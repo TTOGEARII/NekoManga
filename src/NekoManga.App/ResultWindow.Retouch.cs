@@ -269,7 +269,7 @@ public partial class ResultWindow
         return bmp;
     }
 
-    /// <summary>올가미로 끄는 길과 복제 원본 자리를 오버레이에 그림</summary>
+    /// <summary>올가미로 끄는 길을 오버레이에 그림 (복제 원본 자리·미리보기는 붓 커서와 함께 UpdateClonePreview)</summary>
     private void DrawRetouchShapes()
     {
         if (_lasso.Count > 1)
@@ -278,16 +278,57 @@ public partial class ResultWindow
             foreach (var p in _lasso) line.Points.Add(new WinPoint(p.X * _scale, p.Y * _scale));
             Overlay.Children.Add(line);
         }
-        if (Tool == RTool.Clone && _cloneSource is { } s)
+    }
+
+    // 복제 도장의 붓 안 미리보기 (찍힐 그림)와 원본 자리 십자 — 오버레이에 한 번 만들어 두고 자리만 옮김
+    private readonly System.Windows.Shapes.Ellipse _clonePreview = new() { IsHitTestVisible = false, Opacity = 0.7 };
+    private readonly ImageBrush _cloneBrush = new()
+    {
+        Stretch = Stretch.Fill, TileMode = TileMode.None, ViewboxUnits = BrushMappingMode.Absolute, ViewportUnits = BrushMappingMode.Absolute,
+    };
+    private readonly System.Windows.Shapes.Line[] _cloneCross =
+    [
+        new() { Stroke = Brushes.White, StrokeThickness = 3, IsHitTestVisible = false }, new() { Stroke = Brushes.White, StrokeThickness = 3, IsHitTestVisible = false },
+        new() { Stroke = Brushes.DeepSkyBlue, StrokeThickness = 1.5, IsHitTestVisible = false }, new() { Stroke = Brushes.DeepSkyBlue, StrokeThickness = 1.5, IsHitTestVisible = false },
+    ];
+
+    /// <summary>복제 도장의 미리보기와 원본 자리 십자를 지금 붓 자리에 맞춤 (마우스가 움직일 때마다)</summary>
+    /// <remarks>화면 비트맵을 그대로 붓으로 써서 그림을 복사하지 않음. 긋는 중에는 방금 칠한 자리도 보임 (도장은 획 시작 때의 그림을 옮김)</remarks>
+    private void UpdateClonePreview()
+    {
+        bool stamp = RetouchMode && _retouch != null && _retouchBmp != null && Tool == RTool.Clone && _cloneSource != null;
+        // 붓 자리 (그림 좌표, 그림 밖이면 미리보기 없음) — 긋는 중에 화면 밖으로 나간 마우스도 여기서 걸림
+        var cursor = new CvPoint((int)Math.Round(_hover.X / _scale), (int)Math.Round(_hover.Y / _scale));
+        var plan = stamp && _cursorVisible
+            ? ClonePreview.At(cursor, (int)SldRSize.Value, _cloneSource, _cloneAnchored, _cloneDelta, new Size(_retouchBmp!.PixelWidth, _retouchBmp.PixelHeight))
+            : null;
+
+        if (!Overlay.Children.Contains(_clonePreview)) { Canvas.SetZIndex(_clonePreview, -1); Overlay.Children.Add(_clonePreview); }
+        _clonePreview.Visibility = plan != null ? Visibility.Visible : Visibility.Collapsed;
+        if (!stamp && _cloneBrush.ImageSource != null) _cloneBrush.ImageSource = null;   // 안 쓸 때는 쪽의 그림을 쥐지 않음
+        if (plan is { } p)
         {
-            // 원본 자리: 긋는 중이면 붓을 따라감
-            var at = _retouchStroke && _cloneAnchored ? new CvPoint(_retouchLast.X + _cloneDelta.X, _retouchLast.Y + _cloneDelta.Y) : s;
-            double x = at.X * _scale, y = at.Y * _scale;
-            foreach (var (dx, dy) in new[] { (9.0, 0.0), (0.0, 9.0) })
-            {
-                Overlay.Children.Add(new System.Windows.Shapes.Line { X1 = x - dx, Y1 = y - dy, X2 = x + dx, Y2 = y + dy, Stroke = Brushes.White, StrokeThickness = 3 });
-                Overlay.Children.Add(new System.Windows.Shapes.Line { X1 = x - dx, Y1 = y - dy, X2 = x + dx, Y2 = y + dy, Stroke = Brushes.DeepSkyBlue, StrokeThickness = 1.5 });
-            }
+            double r = SldRSize.Value * _scale, left = _hover.X - r, top = _hover.Y - r;
+            _clonePreview.Width = _clonePreview.Height = r * 2;
+            Canvas.SetLeft(_clonePreview, left); Canvas.SetTop(_clonePreview, top);
+            // 원본 네모를 그것이 찍힐 자리에 그림 (동그라미가 붓 모양으로 자름)
+            if (!ReferenceEquals(_cloneBrush.ImageSource, _retouchBmp)) _cloneBrush.ImageSource = _retouchBmp;
+            _cloneBrush.Viewbox = new System.Windows.Rect(p.Source.X, p.Source.Y, p.Source.Width, p.Source.Height);
+            _cloneBrush.Viewport = new System.Windows.Rect(p.Target.X * _scale - left, p.Target.Y * _scale - top, p.Target.Width * _scale, p.Target.Height * _scale);
+            _clonePreview.Fill = _cloneBrush;
+        }
+
+        // 십자: 붓을 대고 있으면 지금 가져올 자리, 아니면 찍어 둔 자리
+        var at = plan?.SourceCenter ?? (_retouchStroke && _cloneAnchored ? new CvPoint(_retouchLast.X + _cloneDelta.X, _retouchLast.Y + _cloneDelta.Y) : _cloneSource ?? default);
+        double x = at.X * _scale, y = at.Y * _scale;
+        for (int i = 0; i < _cloneCross.Length; i++)
+        {
+            var line = _cloneCross[i];
+            if (!Overlay.Children.Contains(line)) { Canvas.SetZIndex(line, 1); Overlay.Children.Add(line); }
+            line.Visibility = stamp ? Visibility.Visible : Visibility.Collapsed;
+            // 짝수는 가로, 홀수는 세로
+            var (dx, dy) = i % 2 == 0 ? (9.0, 0.0) : (0.0, 9.0);
+            (line.X1, line.Y1, line.X2, line.Y2) = (x - dx, y - dy, x + dx, y + dy);
         }
     }
 

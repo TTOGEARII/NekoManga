@@ -49,6 +49,23 @@ public record Component(
     public bool HasDeps => Requirements != null || PipPackages != null;
 }
 
+/// <summary>준비 창에서 한 번에 고르는 기능 묶음</summary>
+public enum InstallFeature
+{
+    /// <summary>번역·식자</summary>
+    Translate,
+    /// <summary>검열 제거 (기본 복원)</summary>
+    DecensorBasic,
+    /// <summary>검열 제거 (ComfyUI 재생성)</summary>
+    DecensorRegen,
+    /// <summary>자동 채색</summary>
+    Color,
+    /// <summary>효과음 Carrot 방식</summary>
+    SfxCarrot,
+    /// <summary>검열 감지 자가 학습</summary>
+    SelfTrain,
+}
+
 /// <summary>필요한 구성요소 목록 (실제 설치에 쓰는 URL)</summary>
 public static class ComponentCatalog
 {
@@ -360,6 +377,34 @@ public static class ComponentCatalog
 
     public static IEnumerable<Component> EngineComponents => All.Where(c => !c.ForComfy);
     public static IEnumerable<Component> ComfyComponents => All.Where(c => c.ForComfy);
+
+    /// <summary>기능 하나를 쓰는 데 받아야 하는 구성요소 (준비 창의 기능 단추)</summary>
+    /// <param name="feature">기능</param>
+    /// <param name="s">설정 — 글자 읽기 모델은 지금 쓰는 엔진 것 (중국어 원고면 중국어용)</param>
+    /// <returns>설치 순서대로. 설치 여부·'채색도 설치' 같은 받기 설정은 안 봄</returns>
+    public static IReadOnlyList<Component> ForFeature(InstallFeature feature, AppSettings s)
+    {
+        // 번역·식자: 글자 감지 + 쓰는 글자 읽기 엔진 + 글자 지움
+        Component[] translate = [ModelCtd, ModelLama, .. All.Where(c => c.Ocr == s.OcrEngineInUse)];
+        Component[] comfy = [SevenZip, ComfyPortable];
+        Component[] need = feature switch
+        {
+            InstallFeature.Translate => translate,
+            // 기본 복원: 감지 + 흰 막대 보완 + 막대·모자이크 복원 (준비가 LaMa도 봄)
+            InstallFeature.DecensorBasic => [ModelLama, ModelCensor, ModelAletheiaDetector, ModelAletheiaBar, ModelAletheiaMosaic],
+            // 재생성: 감지 + ComfyUI의 마스크·선화 노드와 SDXL 모델, 부위·사정 판단 모델(선택)
+            InstallFeature.DecensorRegen => [ModelCensor, ModelAletheiaDetector, .. comfy, NodeLayerStyle, NodeControlnetAux,
+                                             ModelCheckpoint, ModelControlnet, ModelBodyParts, ModelWdTagger],
+            // 채색: 태거·문자열·합성·선화 노드와 SDXL 모델, 표지 색 매칭(IPAdapter)
+            InstallFeature.Color => [.. comfy, NodeWd14, ModelColorTagger, ModelColorTaggerTags, NodeCustomScripts, NodeLayerStyle, NodeControlnetAux,
+                                     NodeIpAdapter, ModelCheckpoint, ModelControlnet, ModelIpAdapter, ModelClipVision],
+            InstallFeature.SfxCarrot => [.. translate, ModelKoharuLayout],
+            // 자가 학습: ComfyUI의 파이썬 + 학습 시작 가중치 + 지금 감지 모델
+            InstallFeature.SelfTrain => [ModelCensor, .. comfy, ModelCensorPt],
+            _ => [],
+        };
+        return All.Where(need.Contains).ToList();
+    }
 
     public static string FirstRunNote =>
         Loc.T("번역·기본 검열 제거 모델(0.8GB)과 재생성 엔진(ComfyUI, 약 12GB)을 받는다냥.\n· 채색까지 쓰려면 '채색도 설치'를 체크해 줘냥(약 5GB 더).");

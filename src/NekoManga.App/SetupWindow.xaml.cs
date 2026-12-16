@@ -19,7 +19,13 @@ public class ComponentRow : INotifyPropertyChanged
     private string _status = Loc.T("대기");
     public string Status { get => _status; set { _status = value; Notify(nameof(Status)); } }
     /// <summary>받아야 하는 행이면 true (상태 글은 화면 언어마다 달라 글로 견주지 않고 플래그로 둠)</summary>
-    public bool Needed { get; set; }
+    public bool Needed { get => _needed; set { _needed = value; Notify(nameof(Needed)); } }
+    private bool _needed;
+    /// <summary>이미 설치된 행이면 true (체크 칸을 끔)</summary>
+    public bool Installed { get => _installed; set { _installed = value; Notify(nameof(Installed)); Notify(nameof(CanPick)); } }
+    private bool _installed;
+    /// <summary>체크 칸을 누를 수 있는지 (안 깔린 행만)</summary>
+    public bool CanPick => !_installed;
     /// <summary>이번 설치에서 조건 미충족(드라이버 등)으로 건너뛴 행이면 true (끝나면 다시 '필요'로 돌림)</summary>
     public bool Blocked { get; set; }
 
@@ -53,10 +59,12 @@ public partial class SetupWindow
         Loc.Changed += OnLanguageChanged;
         Closed += (_, _) => Loc.Changed -= OnLanguageChanged;   // 정적 이벤트라 안 떼면 닫힌 창이 남음
         _demo = demo;
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);   // 낮은 화면에서는 창을 줄임 (크기를 못 바꾸는 창)
         // 안내·단추 이름은 Bind로 넣어 언어를 바꾸면 바로 따라감
         UiText.Bind(TxtNote, System.Windows.Controls.TextBlock.TextProperty, () => ComponentCatalog.FirstRunNote);
         CompList.ItemsSource = _rows;
         ChkColor.IsChecked = App.Settings.InstallColor;   // 창이 뜨기 전이라 ChkColor_Changed는 아무것도 안 함 (IsLoaded)
+        BuildFeatureChips();
         PopulateDrives();
         RefreshList();
         Loaded += async (_, _) => await RefreshPcAsync();
@@ -191,7 +199,9 @@ public partial class SetupWindow
             + (linked.Length > 0 ? "\n" + Loc.F($"채색·재생성에 쓰는 ComfyUI의 모델·노드는 연결해 둔 ComfyUI에 설치된다냥: {linked}") : "");
         try
         {
-            var missing = ComponentCatalog.All.Where(c => _installer.IsWanted(c) && !_installer.IsInstalled(c)).ToList();
+            // 목록이 있으면 체크된 행으로 셈 (기능 단추·체크 칸으로 바꾼 것까지)
+            var missing = _rows.Count > 0 ? _rows.Where(r => r.Needed).Select(r => r.Component).ToList()
+                : ComponentCatalog.All.Where(c => _installer.IsWanted(c) && !_installer.IsInstalled(c)).ToList();
             long needed = missing.Sum(c => c.ApproxBytes);
             double needGb = needed / 1024.0 / 1024 / 1024, needMb = needed / 1024.0 / 1024;
             var runtimeDrive = Path.GetPathRoot(App.Settings.RuntimeRoot)!;
@@ -203,7 +213,10 @@ public partial class SetupWindow
             bool ok = shortDrives.Count == 0;
             bool onlyRuntimeShort = shortDrives.All(d => string.Equals(d, runtimeDrive, StringComparison.OrdinalIgnoreCase));
             var shortNames = string.Join(", ", shortDrives);
-            TxtSpace.Text = needed == 0
+            // 안 깔린 것이 있는데 체크를 다 풀었으면 '모두 설치'가 아님
+            TxtSpace.Text = needed == 0 && _rows.Any(r => !r.Installed)
+                ? Loc.F($"받을 것을 아직 안 골랐다냥 · 드라이브 여유 {freeGb:0}GB")
+                : needed == 0
                 ? Loc.F($"이 위치에 모두 설치돼 있다냥 · 드라이브 여유 {freeGb:0}GB")
                 // 0.05GB 미만은 GB로 적으면 0이 되어 MB로 적음
                 : (needGb < 0.05 ? Loc.F($"필요 공간 약 {needMb:0}MB  /  드라이브 여유 {freeGb:0}GB") : Loc.F($"필요 공간 약 {needGb:0.#}GB  /  드라이브 여유 {freeGb:0}GB"))
@@ -217,23 +230,162 @@ public partial class SetupWindow
     }
 
     /// <summary>구성요소 목록을 설치 상태에 맞춰 다시 만듦</summary>
-    private void RefreshList()
+    /// <param name="keepPicks">true면 손·기능 단추로 바꾼 체크를 그대로 둠 (화면 언어만 바뀐 때)</param>
+    private void RefreshList(bool keepPicks = false)
     {
+        var picked = keepPicks && _rows.Count > 0 ? _rows.ToDictionary(r => r.Component, r => r.Needed) : null;
+        if (picked == null) _picks.Clear();
         _rows.Clear();
         foreach (var c in ComponentCatalog.All)
         {
             var installed = _installer.IsInstalled(c);
             bool wanted = _installer.IsWanted(c);   // 채색을 뺐으면 채색 전용은 안 받음
+            if (picked != null && picked.TryGetValue(c, out var was)) wanted = was;
             _rows.Add(new ComponentRow
             {
                 Component = c,
                 Status = installed ? Loc.T("설치됨 ✓") : wanted ? Loc.T("필요") : Loc.T("선택 안 함"),
                 Needed = !installed && wanted,
+                Installed = installed,
                 Percent = installed ? 100 : 0,
             });
         }
         BtnInstall.IsEnabled = _rows.Any(r => r.Needed);
-        if (!BtnInstall.IsEnabled) UiText.Bind(BtnInstall, System.Windows.Controls.ContentControl.ContentProperty, () => Loc.T("모두 준비됨 ✓"));
+        BindInstallButton();
+        RefreshFeatureChips();
+    }
+
+    // ── 기능 단추: 기능에 드는 구성요소를 한 번에 체크 (사용자 요청) ──
+    private readonly FeaturePicks _picks = new();
+    private readonly Dictionary<InstallFeature, System.Windows.Controls.Primitives.ToggleButton> _chips = [];
+
+    /// <summary>기능 단추의 이름</summary>
+    private static string FeatureName(InstallFeature f) => f switch
+    {
+        InstallFeature.Translate => Loc.T("번역·식자"),
+        InstallFeature.DecensorBasic => Loc.T("검열 제거(기본)"),
+        InstallFeature.DecensorRegen => Loc.T("검열 제거(재생성)"),
+        InstallFeature.Color => Loc.T("자동 채색"),
+        InstallFeature.SfxCarrot => Loc.T("효과음 Carrot 방식"),
+        _ => Loc.T("자가 학습"),
+    };
+
+    /// <summary>받을 양을 짧게 적음 (0.05GB 미만은 MB)</summary>
+    private static string SizeText(long bytes)
+    {
+        double gb = bytes / 1024.0 / 1024 / 1024;
+        return gb < 0.05 ? $"{bytes / 1024.0 / 1024:0}MB" : $"{gb:0.#}GB";
+    }
+
+    /// <summary>기능 단추를 만들어 목록 위 줄에 넣음</summary>
+    private void BuildFeatureChips()
+    {
+        foreach (var f in Enum.GetValues<InstallFeature>())
+        {
+            var chip = new System.Windows.Controls.Primitives.ToggleButton { Tag = f, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 0, 6, 6), FontSize = 12.5 };
+            chip.Click += FeatureChip_Click;
+            _chips[f] = chip;
+            PnlFeatures.Children.Insert(PnlFeatures.Children.Count - 1, chip);   // [모두 해제] 앞에
+        }
+    }
+
+    /// <summary>그 기능에 드는 행들</summary>
+    private List<ComponentRow> FeatureRows(InstallFeature f)
+    {
+        var needs = ComponentCatalog.ForFeature(f, App.Settings);
+        return _rows.Where(r => needs.Contains(r.Component)).ToList();
+    }
+
+    /// <summary>기능 단추의 글·툴팁·켜짐을 지금 목록에 맞춤</summary>
+    private void RefreshFeatureChips()
+    {
+        foreach (var (f, chip) in _chips)
+        {
+            chip.IsChecked = _picks.IsActive(f);
+            chip.IsEnabled = !_running && FeatureRows(f).Any(r => !r.Installed);
+            // 글은 Bind로 넣어 화면 언어를 따라가게 함 (받을 양은 그 기능의 아직 없는 것 전부)
+            UiText.Bind(chip, System.Windows.Controls.ContentControl.ContentProperty, () =>
+            {
+                var missing = FeatureRows(f).Where(r => !r.Installed).ToList();
+                return FeatureName(f) + (missing.Count == 0 ? " ✓" : " · " + SizeText(missing.Sum(r => r.Component.ApproxBytes)));
+            });
+            UiText.Bind(chip, FrameworkElement.ToolTipProperty, () =>
+            {
+                var rows = FeatureRows(f);
+                string name = FeatureName(f);
+                // 다 깔린 기능은 누를 것이 없음
+                if (rows.All(r => r.Installed)) return Loc.F($"{name}에 드는 것은 모두 설치돼 있다냥.");
+                var free = rows.Where(r => !r.Installed && !r.Needed).ToList();
+                // 더 체크할 것이 없으면 그렇게 알림
+                if (free.Count == 0) return Loc.F($"{name}에 드는 것은 이미 모두 체크돼 있다냥. 다시 누르면 이 단추가 체크한 것만 푼다냥.");
+                string more = SizeText(free.Sum(r => r.Component.ApproxBytes));
+                return Loc.F($"{name}에 드는 구성요소 {rows.Count}개 가운데 아직 체크 안 된 {free.Count}개(약 {more} 더)를 모두 체크한다냥. 다시 누르면 이 단추가 체크한 것만 푼다냥.");
+            });
+        }
+    }
+
+    /// <summary>[준비 시작!] 단추의 글을 체크된 행이 있는지에 맞춤</summary>
+    private void BindInstallButton() =>
+        UiText.Bind(BtnInstall, System.Windows.Controls.ContentControl.ContentProperty, () => _rows.All(r => r.Installed) ? Loc.T("모두 준비됨 ✓") : Loc.T("✦ 준비 시작!"));
+
+    /// <summary>행의 체크를 바꾸고 상태 글을 맞춤</summary>
+    private static void SetPicked(ComponentRow row, bool on)
+    {
+        if (row.Installed) return;
+        row.Needed = on;
+        row.Status = on ? Loc.T("필요") : Loc.T("선택 안 함");
+    }
+
+    /// <summary>기능 단추: 켜면 그 기능의 아직 없는 것을 모두 체크, 끄면 이 단추가 체크한 것만 풂</summary>
+    private void FeatureChip_Click(object sender, RoutedEventArgs e)
+    {
+        var chip = (System.Windows.Controls.Primitives.ToggleButton)sender;
+        var f = (InstallFeature)chip.Tag;
+        if (_running) { chip.IsChecked = _picks.IsActive(f); return; }   // 받는 중에는 안 바꿈
+        if (_picks.IsActive(f))
+        {
+            var freed = _picks.Uncheck(f, x => ComponentCatalog.ForFeature(x, App.Settings));
+            foreach (var row in _rows.Where(r => freed.Contains(r.Component))) SetPicked(row, false);
+        }
+        else
+        {
+            var rows = FeatureRows(f);
+            var added = _picks.Check(f, rows.Select(r => r.Component), c => rows.First(r => r.Component == c) is { Installed: false, Needed: false });
+            foreach (var row in rows.Where(r => added.Contains(r.Component))) SetPicked(row, true);
+        }
+        _ = AfterPickChangedAsync();
+    }
+
+    /// <summary>[모두 해제]: 안 깔린 행의 체크를 다 풀고 기능 단추도 끔</summary>
+    private void BtnPickNone_Click(object sender, RoutedEventArgs e)
+    {
+        if (_running) return;
+        _picks.Clear();
+        foreach (var row in _rows) SetPicked(row, false);
+        _ = AfterPickChangedAsync();
+    }
+
+    /// <summary>행의 체크 칸을 손으로 바꿈</summary>
+    private void RowCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not ComponentRow row) return;
+        if (_running) { row.Needed = !row.Needed; return; }   // 받는 중에는 되돌림
+        _picks.Forget(row.Component);
+        SetPicked(row, row.Needed);
+        _ = AfterPickChangedAsync();
+    }
+
+    /// <summary>체크가 바뀐 뒤: 딸린 것(ComfyUI·압축 풀기)을 같이 체크하고 단추·필요 공간·PC 점검을 맞춤</summary>
+    private async Task AfterPickChangedAsync()
+    {
+        var must = FeaturePicks.Prerequisites(_rows.Where(r => r.Needed).Select(r => r.Component));
+        foreach (var row in _rows.Where(r => must.Contains(r.Component))) SetPicked(row, true);
+        bool any = _rows.Any(r => r.Needed);
+        BtnInstall.IsEnabled = any;
+        BindInstallButton();
+        RefreshFeatureChips();
+        UpdateLocationInfo();
+        try { await RefreshPcAsync(); } catch { /* 점검 실패는 고르기를 막지 않음 */ }
     }
 
     /// <summary>'채색도 설치'를 바꾸면 설정에 저장하고 목록·필요 공간·PC 점검을 다시 채움</summary>
@@ -335,6 +487,7 @@ public partial class SetupWindow
         BtnInstall.IsEnabled = false;
         CmbGpu.IsEnabled = false;   // 받는 도중엔 잠금 (바꾸면 저장 안 되고 콤보만 달라져 혼란)
         ChkColor.IsEnabled = false;
+        RefreshFeatureChips();   // 받는 동안 기능 단추를 끔
         UiText.Bind(BtnSkip, System.Windows.Controls.ContentControl.ContentProperty, () => Loc.T("숨기기"));
 
         var progress = new Progress<InstallProgress>(p =>
@@ -377,6 +530,7 @@ public partial class SetupWindow
                 catch { row.Status = Loc.T("실패 — 다시 시도해 줘냥"); row.Percent = 0; throw; }
                 // 설치가 끝난 뒤에 Needed를 내림 (먼저 내리면 실패한 행이 다시 눌러도 건너뛰어짐)
                 row.Needed = false;
+                row.Installed = true;
                 comfyTouched |= row.Component.ForComfy;
                 row.Status = Loc.T("설치됨 ✓");
                 row.Percent = 100;
@@ -406,6 +560,8 @@ public partial class SetupWindow
             _running = s_installing = false;
             CmbGpu.IsEnabled = true;
             ChkColor.IsEnabled = true;
+            _picks.Clear();   // 받은 뒤에는 기능 단추를 처음 상태로
+            RefreshFeatureChips();
         }
     }
 
@@ -443,7 +599,7 @@ public partial class SetupWindow
         try
         {
             PopulateDrives();
-            RefreshList();
+            RefreshList(keepPicks: true);
             await RefreshPcAsync();
         }
         catch { /* 실패해도 창은 쓸 수 있음 (점검은 [다시 확인]에서 다시 함) */ }

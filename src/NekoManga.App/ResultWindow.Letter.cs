@@ -35,6 +35,7 @@ public partial class ResultWindow
     // 편집 화면: 식자 전 원고에 실제 식자한 그림(TextRenderer.Render)을 깔고 풍선마다 선택 상자를 띄움
     private Mat? _letterLive;                                     // 편집 화면에 깔린 그림 (글 고치는 중인 풍선 _editBlock만 뺌)
     private List<TextRenderer.BlockLayout> _liveLayouts = [];     // 그 그림의 풍선별 자리·크기
+    private System.Drawing.RectangleF[] _liveTextRects = [];      // 그 그림의 풍선별 실제 글 자리 (선택 상자가 글에 붙음)
     private float[] _drawnSizes = [];                             // 풍선별 실제 글자 크기(px) — "자동" 칸에 표시
     private bool _letterStale = true;                             // 블록·속성이 바뀌어 그림을 다시 그려야 함
     private int _editBlock = -1;                                  // 제자리에서 글을 고치는 중인 풍선 번호 (없으면 -1)
@@ -222,10 +223,10 @@ public partial class ResultWindow
             try
             {
                 using var draw = LetterDrawBase();   // 효과음이 있으면 그 위에 그림 (풍선은 LetterBase로 잼)
-                var live = TextRenderer.Render(LetterBase!, _letterBlocks, bs.X, bs.Y, LetterStyle(), out var sizes, out var layouts, _editBlock, LetterCommon(), draw);
+                var live = TextRenderer.Render(LetterBase!, _letterBlocks, bs.X, bs.Y, LetterStyle(), out var sizes, out var layouts, out var textRects, _editBlock, LetterCommon(), draw);
                 _sfx?.ApplyLayers(live);   // 효과음 생성 그림은 대사 위
                 _letterLive?.Dispose();
-                (_letterLive, _drawnSizes, _liveLayouts, _letterStale) = (live, sizes, layouts, false);
+                (_letterLive, _drawnSizes, _liveLayouts, _liveTextRects, _letterStale) = (live, sizes, layouts, textRects, false);
             }
             catch (Exception ex) { TxtStatus.Text = Loc.T("식자 미리보기 실패: ") + ex.Message; }
         }
@@ -261,7 +262,7 @@ public partial class ResultWindow
     {
         _letterTimer?.Stop();
         _letterLive?.Dispose(); _letterLive = null;
-        _liveLayouts = []; _drawnSizes = [];
+        _liveLayouts = []; _drawnSizes = []; _liveTextRects = [];
         _letterStale = true; _editBlock = -1;
         _letterUndo.Clear(); _letterRedo.Clear(); _undoKey = "";
         _addingBlock = false; _selectAllOnEdit = false;
@@ -683,8 +684,8 @@ public partial class ResultWindow
             double w = rect.Width * _scale, h = rect.Height * _scale;
             if (w < 8 || h < 8) continue;
 
-            // 선택 상자 컨테이너 (배경이 투명해도 클릭을 받음)
-            var host = new Grid { Width = w, Height = h, Tag = i, Background = Brushes.Transparent, Cursor = Cursors.SizeAll };
+            // 글 자리 컨테이너 — 바탕이 없어 빈 곳은 클릭을 안 받음 (글 상자와 손잡이만 받음)
+            var host = new Grid { Width = w, Height = h, Tag = i };
             // placed = 상자가 놓인 자리(식자할 그림 좌표), 놓을 때마다 바뀜 — 누르기만 했는지 가리는 데 씀
             // 확대 배율·비율은 띄울 때 값을 쥐고 있다가 놓을 때 그대로 되돌림
             double zoom = _scale;
@@ -701,7 +702,18 @@ public partial class ResultWindow
                 return (dx * c - dy * s, dx * s + dy * c);
             }
 
-            host.Children.Add(new System.Windows.Shapes.Rectangle { IsHitTestVisible = false, SnapsToDevicePixels = true });   // 테두리 (StyleBoxes가 칠함)
+            // 글 상자 = 실제로 그린 글 + 여백 (글 자리 안의 화면 좌표), 글 고치는 중에는 글 자리 전체
+            var ink = i != _editBlock && i < _liveTextRects.Length ? _liveTextRects[i] : rect;
+            var tight = LetterScale.TextBoxIn(new LetterBox(rect.X, rect.Y, rect.Width, rect.Height), new LetterBox(ink.X, ink.Y, ink.Width, ink.Height), _scale);
+            // 글 상자 테두리 (StyleBoxes가 칠함) — 글 자리 밖으로 넘쳐도 안 잘리게 오른쪽·아래 여백을 음수로
+            var tightAt = new Thickness(tight.Left, tight.Top, -10000, -10000);
+            host.Children.Add(new System.Windows.Shapes.Rectangle
+            {
+                IsHitTestVisible = false, SnapsToDevicePixels = true, Tag = i == _editBlock ? "edit" : "text",
+                Width = tight.Width, Height = tight.Height, Margin = tightAt, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            });
+            // 글 자리 테두리 (고른 풍선에만 옅은 점선으로 — 손잡이가 이 테두리를 늘림)
+            if (i != _editBlock) host.Children.Add(new System.Windows.Shapes.Rectangle { IsHitTestVisible = false, SnapsToDevicePixels = true, Tag = "area" });
             // 마우스를 올리면 원문(OCR 글) 툴팁 — 풍선을 안 골라도 대사 확인. 원문 없는 글은 안 띄움
             if (b.ShownSource() is { Length: > 0 } srcTip)
                 host.ToolTip = new System.Windows.Controls.TextBlock
@@ -763,8 +775,12 @@ public partial class ResultWindow
             }
             else
             {
-                // 몸통을 보이지 않는 Thumb이 덮어 끌기를 받음 (클릭 선택, 두 번 클릭 글 고치기)
-                var body = new System.Windows.Controls.Primitives.Thumb { Template = InvisibleThumb, Cursor = Cursors.SizeAll, Tag = "body" };
+                // 글 상자를 보이지 않는 Thumb이 덮어 끌기를 받음 (클릭 선택, 두 번 클릭 글 고치기) — 끌면 글 자리째 옮김
+                var body = new System.Windows.Controls.Primitives.Thumb
+                {
+                    Template = InvisibleThumb, Cursor = Cursors.SizeAll, Tag = "body",
+                    Width = tight.Width, Height = tight.Height, Margin = tightAt, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                };
                 double movedX = 0, movedY = 0;
                 bool moving = false;
                 body.DragStarted += (_, _) => { movedX = movedY = 0; moving = false; };
@@ -926,8 +942,18 @@ public partial class ResultWindow
             bool on = i == selected;
             foreach (var inner in host.Children)
             {
-                if (inner is System.Windows.Shapes.Rectangle frame)
+                if (inner is System.Windows.Shapes.Rectangle { Tag: "area" } area)
                 {
+                    // 글 자리: 고른 풍선에만 옅은 점선
+                    area.Stroke = Brushes.HotPink;
+                    area.StrokeThickness = 1;
+                    area.StrokeDashArray = new DoubleCollection { 5, 4 };
+                    area.Opacity = 0.6;
+                    area.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+                }
+                else if (inner is System.Windows.Shapes.Rectangle frame)
+                {
+                    // 글 상자: 고르면 분홍 실선, 아니면 옅은 점선
                     frame.Stroke = on ? Brushes.HotPink : Brushes.DeepSkyBlue;
                     frame.StrokeThickness = on ? 2 : 1;
                     frame.StrokeDashArray = on ? null : new DoubleCollection { 4, 3 };

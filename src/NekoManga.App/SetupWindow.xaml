@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-        Title="NekoManga 첫 준비" Height="740" Width="730"
+        Title="NekoManga 첫 준비" Height="870" Width="730"
         WindowStartupLocation="CenterScreen"
         ExtendsContentIntoTitleBar="True"
         WindowBackdropType="None"
@@ -95,6 +95,11 @@
                           Content="채색도 설치한다냥 (약 5GB 더)"
                           ToolTip="자동 채색·표지 색 참조에 쓰는 태거·IPAdapter 모델이다냥. 끄면 번역과 검열 제거에 드는 것만 받는다냥. 나중에 다시 받을 수 있다냥."/>
             </DockPanel>
+            <!-- 기능 단추 (코드가 채움): 누르면 그 기능에 드는 것 가운데 아직 없는 것을 모두 체크, 다시 누르면 제가 체크한 것만 풂 -->
+            <WrapPanel x:Name="PnlFeatures" Margin="0,8,0,0">
+                <ui:Button x:Name="BtnPickNone" Content="모두 해제" Click="BtnPickNone_Click" Padding="10,3" Margin="0,0,0,6" FontSize="12.5"
+                           ToolTip="아직 안 깔린 것의 체크를 다 푼다냥. 그 뒤에 쓸 기능만 눌러 고르면 된다냥."/>
+            </WrapPanel>
         </StackPanel>
 
         <!-- 구성요소 목록 (메인 창 목록과 같은 먹선 패널) -->
@@ -104,7 +109,16 @@
                 <ListView.View>
                     <GridView>
                         <!-- 이름이 길면 말줄임, 전체 이름은 툴팁에 (영어·일본어 이름이 김) -->
-                        <GridViewColumn Header="구성요소" Width="390">
+                        <!-- 받을 것 체크 (이미 깔린 행은 꺼짐) -->
+                        <GridViewColumn Width="36">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <CheckBox IsChecked="{Binding Needed, Mode=TwoWay}" IsEnabled="{Binding CanPick}" Click="RowCheck_Click"
+                                              MinWidth="0" Padding="0" Margin="0" VerticalAlignment="Center"/>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn Header="구성요소" Width="356">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
                                     <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>

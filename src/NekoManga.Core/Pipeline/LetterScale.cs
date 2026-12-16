@@ -56,6 +56,25 @@ public readonly record struct LetterScale(double X, double Y)
         var (left, top, width, height) = TextRenderer.ManualBlockFor(dropped.Left, dropped.Top, dropped.Width, dropped.Height);
         return ToSource(left, top, width, height);
     }
+
+    /// <summary>결과 창의 글 상자(그린 글에 붙는 선택 상자)가 글 자리 안에서 놓일 자리를 구함</summary>
+    /// <param name="area">글 자리 (식자할 그림 좌표)</param>
+    /// <param name="ink">실제로 그린 글의 자리 (식자할 그림 좌표)</param>
+    /// <param name="zoom">화면 확대 배율</param>
+    /// <param name="pad">글 둘레 여백 (화면 px)</param>
+    /// <param name="min">잡을 수 있는 최소 변 (화면 px)</param>
+    /// <returns>글 자리의 왼쪽 위에서 잰 화면 px 자리. 그린 글이 없으면(빈 사각형·글 자리 그대로) 글 자리 전체</returns>
+    public static LetterBox TextBoxIn(LetterBox area, LetterBox ink, double zoom, double pad = 4, double min = 14)
+    {
+        // 그린 글이 없으면 글 자리 전체
+        if (ink.Width <= 0 || ink.Height <= 0 || ink.SameAs(area)) return new(0, 0, area.Width * zoom, area.Height * zoom);
+        double left = (ink.Left - area.Left) * zoom - pad, top = (ink.Top - area.Top) * zoom - pad;
+        double width = ink.Width * zoom + 2 * pad, height = ink.Height * zoom + 2 * pad;
+        // 너무 작으면 가운데를 지키며 키움
+        if (width < min) { left -= (min - width) / 2; width = min; }
+        if (height < min) { top -= (min - height) / 2; height = min; }
+        return new(left, top, width, height);
+    }
 }
 
 /// <summary>결과 창 편집 상자 하나의 자리 (식자할 그림 좌표 = 화면 좌표 ÷ 확대 배율)</summary>
