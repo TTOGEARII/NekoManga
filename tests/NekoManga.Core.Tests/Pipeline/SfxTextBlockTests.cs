@@ -163,6 +163,16 @@ public class SfxTextBlockTests
     }
 
     [Fact]
+    public void FitSize_DoesNotBreakAWordJustToGrow()
+    {
+        // 세 글자 낱말은 한 줄에 — 두 줄로 끊으면 더 크게 들어가지만 낱말이 갈라짐
+        int size = SfxText.FitSize("휘이청", false, 300, 400, "Malgun Gothic");
+
+        Assert.InRange(size, 80, 115);   // 폭 300에 세 글자 (끊으면 160 넘게 커짐)
+        Assert.InRange(SfxText.FitSize("철컥 철컥", false, 300, 400, "Malgun Gothic"), 120, 170);   // 띄어 쓴 곳에서는 줄을 나눔
+    }
+
+    [Fact]
     public void FitSize_Vertical_BoundedByColumnWidth()
     {
         int size = SfxText.FitSize("두근", true, 30, 400, "Malgun Gothic");

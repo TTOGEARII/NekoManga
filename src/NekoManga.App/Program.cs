@@ -116,6 +116,51 @@ public static class Program
             File.WriteAllText(args[eraseIdx + 1] + ".erase.json", System.Text.Json.JsonSerializer.Serialize(new { textPixels, findMs, fillMs = sw.ElapsedMilliseconds, rect = new[] { at.X, at.Y, at.Width, at.Height } }));
             return;
         }
+        //   --sfx-run <최대 수> [--erase] <원고…>   번역이 끝난 쪽들의 대기 효과음을 진짜 Codex로 번역 (효과음 창 없이 — 쪽마다 앞에서부터 넷까지, 모두 합쳐 최대 수까지)
+        //   → <첫 원고>.sfxrun.json(끝 상태·경고·블록) + 블록마다 결과물의 그 자리 조각 <원고>.<블록 id>.result.png (창 없음·설정 저장 없음)
+        var sfxRunIdx = Array.IndexOf(args, "--sfx-run");
+        if (sfxRunIdx >= 0 && sfxRunIdx + 2 < args.Length)
+        {
+            int limit = int.Parse(args[sfxRunIdx + 1]);
+            bool erase = args.Contains("--erase");
+            var files = args.Skip(sfxRunIdx + 2).Where(a => !a.StartsWith("--")).ToList();
+            var s = NekoManga.Core.AppSettings.Load();
+            var pages = files.Select((f, i) => new NekoManga.Core.Pipeline.SfxPageRef(NekoManga.Core.Pipeline.PipelineRunner.OutputPathFor(s, f), f, i)).ToList();
+            var draft = NekoManga.Core.Pipeline.SfxReviewDraft.Build(pages);
+            int pending = draft.CandidateCount, taken = 0;
+            for (int p = 0; p < draft.Pages.Count; p++)
+            {
+                int onPage = 0;
+                foreach (var b in draft.Pages[p].Boxes.ToList())
+                    if (onPage < 4 && taken < limit) { onPage++; taken++; }
+                    else draft.Toggle(p, b.RegionId);
+            }
+            var commit = draft.Commit();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var outcome = new NekoManga.Core.Pipeline.SfxTranslateRun().RunAsync(s, pages, commit, new NekoManga.Core.Pipeline.SfxRunOptions(erase), null, CancellationToken.None).GetAwaiter().GetResult();
+            var blocks = new List<object>();
+            foreach (var pg in pages)
+            {
+                var record = NekoManga.Core.Pipeline.SfxSidecar.Load(pg.OutPath, pg.Source);
+                if (record == null || !File.Exists(pg.OutPath)) continue;
+                using var result = NekoManga.Core.ImgIo.Read(pg.OutPath, OpenCvSharp.ImreadModes.Color);
+                foreach (var b in record.Blocks)
+                {
+                    blocks.Add(new { page = Path.GetFileName(pg.Source), b.Id, b.SourceText, b.Translation, b.Verdict, b.Confidence, b.Direction, erased = record.ErasePatches.Any(e => e.Id == b.Id) });
+                    int x1 = Math.Max(0, (int)(b.Box.X * result.Width / 1000) - 16), y1 = Math.Max(0, (int)(b.Box.Y * result.Height / 1000) - 16);
+                    int x2 = Math.Min(result.Width, (int)((b.Box.X + b.Box.W) * result.Width / 1000) + 16), y2 = Math.Min(result.Height, (int)((b.Box.Y + b.Box.H) * result.Height / 1000) + 16);
+                    if (x2 <= x1 || y2 <= y1) continue;
+                    using var crop = new OpenCvSharp.Mat(result, new OpenCvSharp.Rect(x1, y1, x2 - x1, y2 - y1));
+                    NekoManga.Core.ImgIo.Write($"{pg.Source}.{b.Id}.result.png", crop);
+                }
+            }
+            File.WriteAllText(files[0] + ".sfxrun.json", System.Text.Json.JsonSerializer.Serialize(new
+            {
+                state = outcome.State.ToString(), outcome.Translated, outcome.Remaining, outcome.Error, outcome.Warnings, pending, sent = commit.Selected.Sum(p => p.Targets.Count),
+                seconds = sw.Elapsed.TotalSeconds, blocks,
+            }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            return;
+        }
         var sfxIdx = Array.IndexOf(args, "--codex-sfx");
         if (sfxIdx >= 0 && sfxIdx + 2 < args.Length)
         {

@@ -72,7 +72,8 @@ internal static class SfxText
             return columns != null && columns.Count * size * LineHeight <= w + slack;
         }
         using var font = FontOf(family, size);
-        var lines = Wrap(g, font, text, w);
+        // 낱말을 끊지 않고 들어가야 맞는 크기 (끊어서 키우지 않음)
+        var lines = Wrap(g, font, text, w, breakWords: false);
         return lines.Count * size * LineHeight <= h + slack && lines.All(l => Width(g, font, l) <= w + slack);
     }
 
@@ -114,7 +115,9 @@ internal static class SfxText
             }
             else
             {
-                var lines = Wrap(g, font, text, w);
+                // 가장 작은 크기로도 낱말이 폭을 넘으면 그때만 글자에서 끊음
+                var lines = Wrap(g, font, text, w, breakWords: false);
+                if (lines.Any(l => Width(g, font, l) > w)) lines = Wrap(g, font, text, w, breakWords: true);
                 double advance = size * LineHeight, top = y + (h - lines.Count * advance) / 2;
                 for (int i = 0; i < lines.Count; i++)
                     path.AddString(lines[i], family, (int)style, size,
@@ -154,8 +157,8 @@ internal static class SfxText
 
     private static float Width(Graphics g, Font font, string t) => g.MeasureString(t, font, PointF.Empty, Typo).Width;
 
-    /// <summary>폭에 맞춰 줄을 나눔 — 어절(공백)에서 꺾고, 어절 하나가 폭을 넘으면 그 어절만 글자에서 꺾음 (Carrot keep-all-overflow)</summary>
-    private static List<string> Wrap(Graphics g, Font font, string text, double maxWidth)
+    /// <summary>폭에 맞춰 줄을 나눔 — 어절(공백)에서 꺾고, breakWords면 폭을 넘는 어절만 글자에서 꺾음</summary>
+    private static List<string> Wrap(Graphics g, Font font, string text, double maxWidth, bool breakWords)
     {
         var lines = new List<string>();
         foreach (var paragraph in text.Split('\n'))
@@ -168,7 +171,7 @@ internal static class SfxText
                 if (line.Length > 0) lines.Add(line);
                 line = word;
                 // 어절 하나가 줄보다 길면 들어가는 만큼씩 끊음 (줄마다 한 글자는 둠)
-                while (line.Length > 1 && Width(g, font, line) > maxWidth)
+                while (breakWords && line.Length > 1 && Width(g, font, line) > maxWidth)
                 {
                     int take = line.Length - 1;
                     while (take > 1 && Width(g, font, line[..take]) > maxWidth) take--;
