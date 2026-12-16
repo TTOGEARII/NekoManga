@@ -686,7 +686,17 @@ public class SfxTranslateRunTests
         using var t = new TempDir();
         var a = Page(t, 0, r => r with { Regions = [Region("FX001", 300, 300, 300)] });
         using var before = ImgIo.Read(a.OutPath);
-        var images = new FakeImages { Erased = (crop, _) => { using var c = Cv2.ImDecode(crop, ImreadModes.Color); c.SetTo(Scalar.All(255)); Cv2.ImEncode(".png", c, out var png); return png; } };
+        // 받은 그림: 허용한 자리는 흰색 + 허용 밖(상자 왼쪽)에도 흰 얼룩 하나
+        var images = new FakeImages
+        {
+            Erased = (crop, mask) =>
+            {
+                using var c = Cv2.ImDecode(FakeImages.WhiteWhereAllowed(crop, mask), ImreadModes.Color);
+                Cv2.Rectangle(c, new Rect(10, 60, 12, 20), Scalar.All(255), -1);
+                Cv2.ImEncode(".png", c, out var png);
+                return png;
+            },
+        };
 
         var outcome = await RunWithCodexErase(t, [a], images);
 

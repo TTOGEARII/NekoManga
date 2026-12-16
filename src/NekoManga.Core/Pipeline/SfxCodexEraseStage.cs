@@ -7,7 +7,8 @@ namespace NekoManga.Core.Pipeline;
 /// <remarks>식자 전 원고는 안 고침. 실패는 경고만 — 번역 블록은 그대로. 검열 자리는 건드리지 않음</remarks>
 internal static class SfxCodexEraseStage
 {
-    private const double MaxRatio = 2, RatioSlack = 0.025;
+    private const double MaxRatio = 2, RatioSlack = 0.025, ContextRatio = 0.06;
+    private const int ContextMin = 24;
     private const string Instruction = "Remove all lettering within the WHITE permitted region in image 2 from the original crop in image 1. This is a search boundary, not a request to clear its artwork. Before editing, visually account for the entire target reading: small leading/trailing characters, punctuation, detached marks and secondary lettering belong to it even when separated from the large glyphs or set on a different color field. Remove their ink, outlines, shadows, halos and extended strokes completely. Distinguish typography-owned backing from a separate surface carrying text: remove isolated backing that follows a word's silhouette, but retain independent graphic fields, their fill, borders and continuous structure. Where lettering lies on such a surface, reconstruct that surface using its visible fill and edges, not the illustration underneath it. Preserve narrative balloon boundaries. Preserve all non-lettering people, objects, contours, motion lines, screentone, color, framing and exact positions inside and outside the permission mask. Use the original surrounding pixels to continue the correct surface across the removed ink; do not flatten textured artwork. If no typography is identifiable, leave the image unchanged. Do not add replacement text. Return one complete cleaned crop with the original aspect ratio. BLACK in image 2 is immutable context, including already completed neighboring artwork. Copy that context at its exact coordinates; continue its contours, tones and textures across the white mask boundary without moving them or creating a new edge at the boundary. Only WHITE pixels permit changes.";   // loc:none
 
     /// <summary>블록 하나에 보낼 것</summary>
@@ -22,7 +23,8 @@ internal static class SfxCodexEraseStage
         var r = SfxDrawPlan.PixelRect(box, pageW, pageH);
         int margin = Math.Max(2, Math.Min(8, (int)Math.Ceiling(Math.Min(r.Width, r.Height) * 0.02)));
         var window = Grow(r, margin, margin, pageW, pageH);
-        int context = Math.Max(48, (int)Math.Ceiling(Math.Max(window.Width, window.Height) * 0.35));
+        // 둘레는 조금만 (넓게 보내면 효과음과 상관없는 그림이 딸려 가 거절되기 쉬움 — 사용자 결정)
+        int context = Math.Max(ContextMin, (int)Math.Ceiling(Math.Max(window.Width, window.Height) * ContextRatio));
         var crop = Grow(window, context, context, pageW, pageH);
         // 길쭉한 조각은 짧은 쪽을 넓혀 2:1 안으로 (쪽 끝에 막히면 못 맞춤)
         if (crop.Width > crop.Height * MaxRatio) crop = Grow(crop, 0, (int)Math.Ceiling((crop.Width / MaxRatio - crop.Height) / 2), pageW, pageH);
