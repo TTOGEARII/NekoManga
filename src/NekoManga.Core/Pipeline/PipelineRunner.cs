@@ -42,7 +42,10 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="EraseOnly">글만 다시 지우는 부름인지</param>
     /// <param name="Order">그 쪽의 차례 (이번 실행의 장 목록에서, 번역은 차례대로 돌지 않음). 다시 지우기는 -1</param>
     /// <param name="Sfx">대사에서 뺄 효과음 자리 (0~1000, Carrot 방식), 아니면 null</param>
-    internal sealed record TranslateCall(string Work, string WorkDir, string Key, IReadOnlyList<TextBlockInfo>? Previous, string? Next, bool EraseOnly, int Order = -1, IReadOnlyList<Rect2d>? Sfx = null);
+    /// <param name="Only">번역할 자리만 정해 준 부름이면 그 자리 (번역본에서 못 가져온 글), 쪽 전체면 null</param>
+    /// <param name="Fill">번역본에서 못 가져온 글을 번역해 넣는 부름인지</param>
+    internal sealed record TranslateCall(string Work, string WorkDir, string Key, IReadOnlyList<TextBlockInfo>? Previous, string? Next, bool EraseOnly, int Order = -1, IReadOnlyList<Rect2d>? Sfx = null,
+        IReadOnlyList<Rect>? Only = null, bool Fill = false);
     /// <summary>시험용: 효과음 자리 찾기(Koharu)를 모델 없이 갈아 끼움 (원고 쪽 → 효과음 영역)</summary>
     internal Func<Mat, KoharuManifest>? KoharuOverride { get; set; }
     /// <summary>시험용: 구성요소 받기를 HTTP 없이 갈아 끼움 (효과음 자리 찾기 모델)</summary>
@@ -119,6 +122,9 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         public readonly Dictionary<string, Task<KoharuManifest>> SfxAhead = [];
         /// <summary>번역본 가져오기면 그 쪽들과 글자 감지기 (아니면 null)</summary>
         public EditionDonors? Donors;
+        /// <summary>번역본에서 못 가져온 글을 번역 못 하는 까닭 (엔진이 없을 때, 작업에 한 번만 알림)</summary>
+        public string? FillMissing;
+        public bool FillWarned;
         public Engine.TextDetector? OverlayDetector;
         /// <summary>번역본에서 말풍선을 가져올 때 규칙이 그만두려는 조각을 다시 보는 검열 감지기 (모델이 없으면 null — 그때는 규칙만)와, 쪽끼리 같이 쓰는 잠금</summary>
         public Engine.AletheiaDetector? OverlayCensor;
@@ -226,6 +232,15 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <summary>번역기에 줄 설정 — 효과음 Carrot 방식이면 '대사처럼'(풍선 밖 글도 대사) 사본 (사용자 결정)</summary>
     /// <remarks>번역기 안의 판정(효과음 꼴 거르기·제목 규칙·효과음 표시 부탁·늦은 블록)이 '대사처럼'과 같아짐. 효과음 자리와 겹친 블록은 번역 부름에 넘긴 자리로 뺌</remarks>
     /// <returns>흐름이면 TranslateBubbleOnly를 끈 사본, 아니면 그 설정 그대로</returns>
+    /// <summary>번역본에서 못 가져온 글을 번역해 넣는 엔진의 설정: 대사만 (풍선 밖 효과음은 그대로 둠 — 사용자 결정), 다시 그리기·늦은 단계 없음</summary>
+    internal static AppSettings FillSettings(AppSettings s)
+    {
+        var copy = s.ShallowClone();
+        copy.TranslateBubbleOnly = true;
+        copy.SfxMode = "Keep";   // loc:none
+        return copy;
+    }
+
     internal static AppSettings TranslatorSettings(AppSettings s)
     {
         if (!s.SfxFlowInUse) return s;
@@ -278,6 +293,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         if (translator is { IsReady: false })
             throw new FileNotFoundException(Loc.T("번역 엔진 모델이 아직 없다냥 — 설정 → 구성요소에서 받아 줘냥."));
         EditionDonors? donors = null;
+        string? fillMissing = null;
         Engine.TextDetector? overlayDetector = null;
         Engine.AletheiaDetector? overlayCensor = null;
         if (overlay)
@@ -290,6 +306,13 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                 throw new FileNotFoundException(Loc.T("글자 감지 모델이 아직 없다냥 — 설정 → 구성요소에서 받아 줘냥."));
             // 검열 감지기는 있으면 씀 (규칙이 그만두려는 조각을 다시 봄) — 없어도 시작함
             if (OverlayCensorOverride == null && new Engine.AletheiaDetector(_onnx) is { IsReady: true } censorDetector) overlayCensor = censorDetector;
+            // 못 가져온 대사를 번역해 넣을 엔진: 없어도 시작함 (그 글은 원문으로 두고 알림)
+            if (settings.EditionFillTranslate && TranslatePageOverride == null)
+            {
+                var fillEngine = new EmbeddedTranslator(FillSettings(settings), _onnx);
+                if (fillEngine.IsReady) translator = fillEngine;
+                else fillMissing = Loc.T("번역 엔진 모델이 아직 없다냥");
+            }
             // 쪽 짝짓기는 한 번만, 같은 쪽이 없으면 다른 책이라 시작 안 함
             var edition = donors;
             if (await Task.Run(() => edition.Pair(ct), ct) == 0)
@@ -320,7 +343,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             SfxFlow = needTranslator && settings.SfxFlowInUse,
             SfxRefind = needTranslator && settings.SfxFlowInUse && settings.SfxRefind,
             Koharu = needTranslator && settings.SfxFlowInUse && KoharuOverride == null ? new KoharuLayout(_onnx) : null,
-            Donors = donors, OverlayDetector = overlayDetector, OverlayCensor = overlayCensor,
+            Donors = donors, FillMissing = fillMissing, OverlayDetector = overlayDetector, OverlayCensor = overlayCensor,
             Lama = lama,
             ComfyRegen = comfyRegen, ComfyCustom = comfyCustom,
             BodyParts = (comfyRegen || comfyCustom) && settings.RegenWholeRegion ? new BodyPartDetector(_onnx) : null,

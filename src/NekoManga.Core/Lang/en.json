@@ -1820,5 +1820,14 @@
   "{0}에 드는 것은 모두 설치돼 있다냥.": "Everything {0} needs is already installed.",
   "{0}에 드는 구성요소 {1}개 가운데 아직 체크 안 된 {2}개(약 {3} 더)를 모두 체크한다냥. 다시 누르면 이 단추가 체크한 것만 푼다냥.": "Checks the {2} of {1} components {0} needs that are not checked yet (about {3} more). Click again to uncheck only what this button checked.",
   "받을 것을 아직 안 골랐다냥 · 드라이브 여유 {0:0}GB": "Nothing is picked yet · {0:0}GB free on the drive",
-  "{0}에 드는 것은 이미 모두 체크돼 있다냥. 다시 누르면 이 단추가 체크한 것만 푼다냥.": "Everything {0} needs is already checked. Click again to uncheck only what this button checked."
+  "{0}에 드는 것은 이미 모두 체크돼 있다냥. 다시 누르면 이 단추가 체크한 것만 푼다냥.": "Everything {0} needs is already checked. Click again to uncheck only what this button checked.",
+  "번역본에서 못 가져온 글은 번역해서 넣는다냥": "Translate the text that could not be brought from the translated edition",
+  "번역본에서 말풍선을 가져올 때, 검열 띠가 닿았거나 번역본에 없어 못 가져온 대사는 번역기로 번역해 넣는다냥. 효과음은 그대로 둔다냥. 끄면 원문으로 남는다냥": "When bubbles come from a translated edition, dialogue that could not be brought over (a censor bar touches it, or the edition lacks it) is translated with your translator instead. Sound effects stay as they are. Turn off to leave it in the source language",
+  "번역본에서 못 가져온 대사를 번역하는 중이다냥": "Translating the dialogue that could not be brought over",
+  "못 옮긴 글을 번역하지 못해 원문으로 뒀다냥 — {0}": "Could not translate the text left behind, so it stays in the source language — {0}",
+  "번역 엔진 모델이 아직 없다냥": "the translation engine models are not installed yet",
+  "번역본에 같은 쪽이 없어 대사 {0}곳을 번역해 넣었다냥": "No matching page in the translated edition — translated {0} dialogue block(s) instead",
+  "번역본의 같은 쪽을 읽지 못해 대사 {0}곳을 번역해 넣었다냥": "Could not read the matching page of the translated edition — translated {0} dialogue block(s) instead",
+  "번역본의 같은 쪽을 겹쳐 맞추지 못해 대사 {0}곳을 번역해 넣었다냥": "Could not align the matching page of the translated edition — translated {0} dialogue block(s) instead",
+  "가져온 글 {0}곳 · 번역해 넣은 글 {1}곳 · 그대로 둔 글 {2}곳": "Brought over {0} · translated {1} · left as is {2}"
 }

@@ -820,6 +820,10 @@
                                     <CheckBox x:Name="ChkKeepEdited" Margin="0,8,0,0" Foreground="{DynamicResource NekoText}"
                                               Content="내가 고친 번역은 다시 돌려도 그대로 둔다냥"
                                               ToolTip="결과 창이나 번역 표로 고친 글은 같은 원고를 다시 돌려도 새 번역으로 덮지 않는다냥. 끄면 전부 새로 번역한다냥"/>
+                                    <!-- 번역본에서 말풍선 가져오기: 못 가져온 대사는 번역해 넣음 -->
+                                    <CheckBox x:Name="ChkEditionFill" Margin="0,8,0,0" Foreground="{DynamicResource NekoText}"
+                                              Content="번역본에서 못 가져온 글은 번역해서 넣는다냥"
+                                              ToolTip="번역본에서 말풍선을 가져올 때, 검열 띠가 닿았거나 번역본에 없어 못 가져온 대사는 번역기로 번역해 넣는다냥. 효과음은 그대로 둔다냥. 끄면 원문으로 남는다냥"/>
                                     <!-- 화 전체 검수 (시험 중, 기본 끔): 작업이 끝나면 한 번 더 물음. 메인 창 [📑 번역 표] 메뉴로 따로도 돌릴 수 있음 -->
                                     <CheckBox x:Name="ChkChapterReview" Margin="0,8,0,0" Foreground="{DynamicResource NekoText}"
                                               Content="작업이 끝나면 화 전체를 검수한다냥 (LLM 번역기, 시험 중)"

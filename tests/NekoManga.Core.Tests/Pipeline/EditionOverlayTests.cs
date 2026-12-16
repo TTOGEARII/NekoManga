@@ -1808,7 +1808,7 @@ public class EditionOverlayTests
     [Fact]
     public void Second_ABarWhoseEndRunsIntoALetter_IsCutOutAlongItsLength()
     {
-        // 감지기가 찾은 막대의 끝이 곁의 새 글 획에 붙음: 규칙은 막대째 글로 보지만 감지기가 찾은 막대가 옮겨지니 다시 보고, 막대를 길이 방향으로 이어 그 끝까지 도려냄 (곁 획과 한 덩어리라 글로 남던 끝 — 실제 4권 65쪽)
+        // 감지기가 찾은 막대의 끝이 곁의 새 글 획에 붙음: 규칙은 막대째 글로 보지만 감지기가 찾은 막대가 옮겨지니 다시 보고, 막대를 길이 방향으로 이어 끝까지 도려냄
         var (a, b) = OverTone();
         using var _a = a; using var _b = b;
         using var mask = MaskOf(a, ToneText);
@@ -1939,7 +1939,8 @@ public class EditionOverlayTests
     [Fact]
     public void Second_ACensorTheDetectorFindsOverMuchOfTheBaseText_TakesTheDonorsPieceAsItIs()
     {
-        // 감지기가 받는 쪽 글을 넓게 덮는 자리를 검열로 봄(글을 덮은 막대·붓 획 오탐): 도려내면 받는 쪽 글이 많이 남으니 번역본 조각을 그대로 씀 (사용자 결정 "번역본 그대로 가져오기" — 실제 2권 44쪽 책상 낙서·1권 61쪽 효과음)
+        // 감지기가 받는 쪽 글을 넓게 덮는 자리를 검열로 봄(글을 덮은 막대·붓 획 오탐): 도려내면 받는 쪽 글이 많이 남으니 번역본 조각을 그대로 씀
+        // (사용자 결정 — 번역 우선, 띠가 와도 됨. 2026-12-16 하루 '안 옮김'으로 바꿨다가 거둠)
         var (a, b) = OverTone();
         using var _a = a; using var _b = b;
         using var mask = MaskOf(a, ToneText);
@@ -2711,5 +2712,323 @@ public class EditionOverlayTests
             Assert.True(aligned == null, $"seed {seed}");
             valid?.Dispose();
         }
+    }
+
+    // ── 밝기 틀 맞추기 (검정이 뜬 판 ↔ 새까만 판) ──
+
+    /// <summary>검정이 뜬 판 흉내: 밝기를 lift + gain × 값으로 옮김</summary>
+    internal static Mat Lifted(Mat img, int lift = 38, double gain = 0.85)
+    {
+        var o = new Mat();
+        img.ConvertTo(o, MatType.CV_8UC1, gain, lift);
+        return o;
+    }
+
+    /// <summary>먹 면이 넓은 쪽: 무늬 많은 쪽에 새까만 면 셋</summary>
+    private static Mat InkyPage(int seed)
+    {
+        var img = BusyPage(seed);
+        Cv2.Rectangle(img, new Rect(40, 60, 300, 260), Scalar.All(0), -1);
+        Cv2.Rectangle(img, new Rect(380, 420, 300, 240), Scalar.All(0), -1);
+        Cv2.Rectangle(img, new Rect(60, 700, 360, 240), Scalar.All(0), -1);
+        return img;
+    }
+
+    [Fact]
+    public void ToneCurve_EditionsOnTheSameLevels_NeedNone()
+    {
+        // 글만 다른 두 판: 밝기 틀이 같으면 표를 안 만듦 (전의 결과 그대로)
+        using var a = InkyPage(21);
+        using var b = a.Clone();
+        Glyphs(a, new Rect(430, 100, 240, 240), seed: 1);
+        Glyphs(b, new Rect(430, 100, 240, 240), seed: 2);
+
+        Assert.Null(EditionOverlay.ToneCurve(a, b, null));
+    }
+
+    [Fact]
+    public void ToneCurve_AReceiverWithLiftedBlacks_MapsTheDonorsLevelsOntoIt()
+    {
+        // 받는 쪽은 검정이 38로 뜬 판, 번역본은 새까만 판: 번역본 밝기 v → 38 + 0.85v
+        using var clean = InkyPage(22);
+        using var b = clean.Clone();
+        Glyphs(clean, new Rect(430, 100, 240, 240), seed: 1);
+        Glyphs(b, new Rect(430, 100, 240, 240), seed: 2);
+        using var a = Lifted(clean);
+
+        var lut = EditionOverlay.ToneCurve(a, b, null);
+
+        Assert.NotNull(lut);
+        Assert.InRange(lut![0], 35, 41);
+        Assert.InRange(lut[30], 60, 68);
+        Assert.InRange(lut[255], 251, 255);
+        for (int v = 1; v < 256; v++) Assert.True(lut[v] >= lut[v - 1], $"level {v}");
+    }
+
+    [Fact]
+    public void ToneCurve_IsNotFooledByBlackThatOnlyTheDonorHas()
+    {
+        // 번역본에만 있는 넓은 검정(검열 막대·새 글)이 두 판에 같은 검정보다 넓어도, 검정은 받는 쪽의 뜬 검정으로 감 (흰색으로 안 감)
+        using var clean = White();
+        Cv2.Rectangle(clean, new Rect(100, 100, 300, 300), Scalar.All(0), -1);           // 두 판에 같은 먹 면
+        Cv2.Rectangle(clean, new Rect(100, 500, 800, 300), Scalar.All(128), -1);         // 두 판에 같은 톤
+        using var b = clean.Clone();
+        Cv2.Rectangle(b, new Rect(500, 900, 400, 400), Scalar.All(0), -1);               // 번역본에만 있는 검정 (더 넓음)
+        using var a = Lifted(clean);
+
+        var lut = EditionOverlay.ToneCurve(a, b, null);
+
+        Assert.NotNull(lut);
+        Assert.InRange(lut![0], 35, 41);
+        Assert.InRange(lut[128], 143, 151);
+    }
+
+    [Fact]
+    public void ToneCurve_LooksOnlyWhereTheDonorHasAPicture()
+    {
+        // 번역본 그림이 없는 자리(겹쳐 맞춘 뒤의 흰 여백)는 안 봄: 그 자리의 받는 쪽 옅은 톤이 표를 흔들지 않음
+        using var clean = White();
+        Cv2.Rectangle(clean, new Rect(100, 50, 300, 300), Scalar.All(0), -1);
+        Cv2.Rectangle(clean, new Rect(450, 50, 450, 300), Scalar.All(128), -1);
+        using var a = Lifted(clean);
+        using var b = clean.Clone();
+        var gone = new Rect(0, 400, W, 1000);
+        Cv2.Rectangle(a, gone, Scalar.All(215), -1);                                     // 받는 쪽에만 있는 넓은 옅은 톤 (번역본의 흰 여백보다 넓음)
+        using var valid = new Mat(H, W, MatType.CV_8UC1, Scalar.All(255));
+        Cv2.Rectangle(valid, gone, Scalar.All(0), -1);
+
+        var lut = EditionOverlay.ToneCurve(a, b, valid);
+
+        Assert.NotNull(lut);
+        Assert.InRange(lut![255], 253, 255);                                             // 흰색이 그 톤으로 끌려가지 않음 (끌리면 252 아래)
+    }
+
+    [Fact]
+    public void ToneCurve_NeverTurnsBack_EvenWhenTwoLevelsDisagree()
+    {
+        // 번역본의 밝은 칸(110)이 받는 쪽에서는 어두운 칸(100)보다 어둡게 나온 판: 표는 뒤집히지 않음 (어두운 것이 더 밝아지지 않게)
+        using var a = White(); using var b = White();
+        Cv2.Rectangle(b, new Rect(100, 100, 800, 300), Scalar.All(0), -1); Cv2.Rectangle(a, new Rect(100, 100, 800, 300), Scalar.All(40), -1);
+        Cv2.Rectangle(b, new Rect(100, 500, 800, 300), Scalar.All(100), -1); Cv2.Rectangle(a, new Rect(100, 500, 800, 300), Scalar.All(150), -1);
+        Cv2.Rectangle(b, new Rect(100, 900, 800, 300), Scalar.All(110), -1); Cv2.Rectangle(a, new Rect(100, 900, 800, 300), Scalar.All(120), -1);
+
+        var lut = EditionOverlay.ToneCurve(a, b, null);
+
+        Assert.NotNull(lut);
+        for (int v = 1; v < 256; v++) Assert.True(lut![v] >= lut[v - 1], $"level {v}: {lut[v - 1]} → {lut[v]}");
+    }
+
+    [Fact]
+    public void ToneCurve_AColourPage_GetsNone()
+    {
+        using var grey = InkyPage(23);
+        using var lifted = Lifted(grey);
+        using var a = new Mat(); Cv2.CvtColor(lifted, a, ColorConversionCodes.GRAY2BGR);
+        using var b = new Mat(); Cv2.CvtColor(grey, b, ColorConversionCodes.GRAY2BGR);
+        Assert.NotNull(EditionOverlay.ToneCurve(a, b, null));                            // 회색 그림은 채널 수와 상관없이 맞춤
+        Cv2.Rectangle(b, new Rect(0, 0, 720, 400), new Scalar(40, 60, 220), -1);         // 컬러 면이 넓은 쪽
+
+        Assert.Null(EditionOverlay.ToneCurve(a, b, null));
+    }
+
+    [Fact]
+    public void InverseTone_TakesTheReceiversLevelsBackToTheDonors()
+    {
+        var lut = new byte[256];
+        for (int v = 0; v < 256; v++) lut[v] = (byte)Math.Round(38 + 0.85 * v);
+
+        var inv = EditionOverlay.InverseTone(lut);
+
+        for (int v = 0; v < 256; v++) Assert.InRange(inv[lut[v]], v - 1, v + 1);
+        Assert.Equal(0, inv[0]);                                                         // 표에 없는 어두운 값은 검정으로
+        for (int u = 1; u < 256; u++) Assert.True(inv[u] >= inv[u - 1], $"level {u}");
+    }
+
+    [Fact]
+    public void WithTone_ChangesEveryChannelByTheTable_AndLeavesTheSourceAlone()
+    {
+        var lut = new byte[256];
+        for (int v = 0; v < 256; v++) lut[v] = (byte)Math.Min(255, v + 10);
+        using var img = new Mat(4, 4, MatType.CV_8UC3, new Scalar(0, 100, 250));
+
+        using var toned = EditionOverlay.WithTone(img, lut);
+
+        Assert.Equal(new Vec3b(10, 110, 255), toned.At<Vec3b>(1, 1));
+        Assert.Equal(new Vec3b(0, 100, 250), img.At<Vec3b>(1, 1));
+    }
+
+    [Fact]
+    public void Align_AnEditionWithLiftedBlacks_IsStillTheSamePage()
+    {
+        // 받는 쪽의 검정이 뜬 판: 먹 면이 전부 크게 다른 픽셀로 보여도, 밝기 틀을 맞추면 같은 쪽
+        using var clean = InkyPage(24);
+        using var a = Lifted(clean, lift: 60, gain: 0.76);
+        using var b = new Mat(); Cv2.Resize(clean, b, new Size(), 0.8, 0.8, InterpolationFlags.Area);
+
+        using var aligned = EditionOverlay.Align(a, b, out var valid);
+
+        Assert.NotNull(aligned);
+        Assert.Equal(a.Size(), aligned!.Size());
+        valid?.Dispose();
+    }
+
+    [Fact]
+    public void Align_ThePageWithOnePanelRedrawn_IsStillTheSamePage()
+    {
+        // 아래쪽 칸들(쪽의 6할 가까이)이 다시 그려진 같은 쪽: 특징점이 넉넉히·고루 맞으면 다른 픽셀이 2할을 넘어도 받음
+        // (위 칸 하나만 같으면 맞은 점이 몰려 있어 안 받음 — 위 시험)
+        using var a = BusyPage(5);
+        using var other = BusyPage(6);
+        using var mixed = a.Clone();
+        var panel = new Rect(0, 420, 720, 580);
+        using (var from = new Mat(other, panel))
+        using (var to = new Mat(mixed, panel)) from.CopyTo(to);
+        using var b = new Mat(); Cv2.Resize(mixed, b, new Size(), 0.8, 0.8, InterpolationFlags.Area);
+
+        using var aligned = EditionOverlay.Align(a, b, out var valid);
+
+        Assert.NotNull(aligned);
+        valid?.Dispose();
+    }
+
+    // ── 일부만 바뀐 블록 (큰 효과음 + 작은 글이 한 블록) ──
+
+    private static readonly Rect MixedBlock = new(400, 380, 240, 380);        // 감지기가 한 블록으로 묶은 자리
+    private static readonly Rect SmallText = new(440, 390, 150, 90);          // 그 안의 작은 글 (두 판이 다름)
+    private static readonly Rect BigSound = new(400, 540, 240, 180);          // 그 안의 큰 효과음 (두 판이 같음)
+
+    /// <summary>톤 위의 한 블록: 큰 효과음은 두 판이 같고 작은 글만 다름. 마스크는 글의 획만</summary>
+    /// <param name="donorSmall">번역본의 작은 글 (null이면 그 자리를 톤으로 지움, 받는 쪽과 같은 seed면 같은 글)</param>
+    private static (Mat Base, Mat Donor, Mat Mask) SoundWithSmallText(int? donorSmall = 2)
+    {
+        var a = White(); var b = White();
+        Cv2.Rectangle(a, ToneAt, Scalar.All(140), -1); Cv2.Rectangle(b, ToneAt, Scalar.All(140), -1);
+        Glyphs(a, BigSound, seed: 5, cell: 60, thickness: 9); Glyphs(b, BigSound, seed: 5, cell: 60, thickness: 9);
+        Glyphs(a, SmallText, seed: 1, thickness: 5);
+        if (donorSmall is int seed) Glyphs(b, SmallText, seed, cell: seed == 1 ? 30 : 37, thickness: 5);
+        using var inkOnly = White();
+        Glyphs(inkOnly, BigSound, seed: 5, cell: 60, thickness: 9);
+        Glyphs(inkOnly, SmallText, seed: 1, thickness: 5);
+        return (a, b, MaskOf(inkOnly, MixedBlock));
+    }
+
+    [Fact]
+    public void ChangedParts_ASmallTextThatChangesBesideABigSoundEffect_IsFoundOnItsOwn()
+    {
+        var (a, b, mask) = SoundWithSmallText();
+        using var _a = a; using var _b = b; using var _m = mask;
+
+        var parts = EditionOverlay.ChangedParts(a, b, mask, [MixedBlock], Everywhere);
+
+        var (box, parent) = Assert.Single(parts);
+        Assert.Equal(0, parent);
+        Assert.True(Grow(SmallText, 12).Contains(box), $"{box}");                  // 작은 글만 (큰 효과음은 안 듦)
+        Assert.True(box.Width > 100 && box.Height > 50, $"{box}");
+    }
+
+    [Fact]
+    public void ABlockWhoseSmallTextChanges_GetsThatTextAsAPiece_AndTheSoundEffectStays()
+    {
+        // 블록째로는 같은 글(큰 효과음이 대부분)이라 그대로 두던 자리: 바뀐 작은 글만 조각째 가져옴
+        var (a, b, mask) = SoundWithSmallText();
+        using var _a = a; using var _b = b; using var _m = mask;
+        var beside = new Rect(650, 600, 90, 60);
+        Cv2.Rectangle(b, beside, Scalar.All(100), -1);                             // 효과음 곁에서 번역본만 달라진 그림 (따라오면 안 됨)
+        Cv2.Rectangle(b, new Rect(400, 630, 130, 90), Scalar.All(140), -1);        // 번역본이 효과음 한 귀퉁이를 지움 (블록의 다른 차이 — 조각이 블록을 끌어들이면 안 됨)
+
+        using var result = Overlay(a, b, mask, [MixedBlock], out var sites);
+
+        Assert.Equal(2, sites.Count);
+        Assert.Equal(PieceCheck.SameText, sites[0].Piece);                         // 블록은 전처럼 같은 글
+        Assert.Equal(OverlayOutcome.MovedAsPiece, sites[1].Outcome);               // 바뀐 곳은 더한 자리로
+        Assert.True(Differ(a, b, SmallText) > 1000);
+        Assert.Equal(0, Differ(result, b, Grow(SmallText, 4)));                    // 작은 글은 번역본의 것
+        Assert.Equal(0, Differ(result, a, Grow(beside, 10)));                      // 효과음 곁의 다른 차이는 안 옴
+    }
+
+    [Fact]
+    public void ChangedParts_TheSameTextWithACensorBarDrawnBesideIt_HasNone()
+    {
+        // 두 판에 같은 글 곁에 번역본만 막대를 그음: 새 먹은 있어도 사라진 글이 없으니 바뀐 곳이 아님
+        var (a, b, mask) = SoundWithSmallText(donorSmall: 1);
+        using var _a = a; using var _b = b; using var _m = mask;
+        Cv2.Rectangle(b, new Rect(430, 484, 180, 24), Scalar.All(0), -1);
+        Cv2.Rectangle(b, new Rect(596, 390, 24, 90), Scalar.All(0), -1);
+
+        Assert.Empty(EditionOverlay.ChangedParts(a, b, mask, [MixedBlock], Everywhere));
+    }
+
+    [Fact]
+    public void ChangedParts_ACensorBarBetweenTheChangedTextAndTheSoundEffect_DoesNotStretchTheBox()
+    {
+        // 바뀐 작은 글과 같은 효과음 사이에 번역본만 막대를 그음: 효과음 쪽은 새 먹(막대)만 있고 사라진 글이 없어 바뀐 곳에 안 듦
+        var (a, b, mask) = SoundWithSmallText();
+        using var _a = a; using var _b = b; using var _m = mask;
+        Cv2.Rectangle(b, new Rect(410, 500, 220, 26), Scalar.All(0), -1);
+
+        var parts = EditionOverlay.ChangedParts(a, b, mask, [MixedBlock], Everywhere);
+
+        var (box, _) = Assert.Single(parts);
+        Assert.True(Grow(SmallText, 12).Contains(box), $"{box}");
+    }
+
+    [Fact]
+    public void ChangedParts_ATextThatIsOnlyWipedAway_HasNone()
+    {
+        // 번역본이 작은 글을 지우기만 함(새 글 없음): 받는 쪽 글을 지우기만 하는 조각을 만들지 않음
+        var (a, b, mask) = SoundWithSmallText(donorSmall: null);
+        using var _a = a; using var _b = b; using var _m = mask;
+
+        Assert.Empty(EditionOverlay.ChangedParts(a, b, mask, [MixedBlock], Everywhere));
+    }
+
+    [Fact]
+    public void ChangedParts_ABlockThatChangesWhole_IsLeftToTheBlock()
+    {
+        var (a, b, mask) = OverArt();
+        using var _a = a; using var _b = b; using var _m = mask;
+
+        Assert.Empty(EditionOverlay.ChangedParts(a, b, mask, [ToneText], Everywhere));
+    }
+
+    [Fact]
+    public void AChangedPart_OfABlockThatIsMovedWhole_IsNotTakenAgain()
+    {
+        // 닫힌 풍선 안의 블록(큰 효과음 + 바뀐 작은 글): 획으로 통째로 옮겨지니 바뀐 곳을 조각으로 또 보지 않음
+        using var a = White(); using var b = White();
+        var bubble = new Rect(330, 320, 380, 500);
+        Bubble(a, bubble); Bubble(b, bubble);
+        Glyphs(a, BigSound, seed: 5, cell: 60, thickness: 9); Glyphs(b, BigSound, seed: 5, cell: 60, thickness: 9);
+        Glyphs(a, SmallText, seed: 1, thickness: 5); Glyphs(b, SmallText, seed: 2, cell: 37, thickness: 5);
+        using var mask = MaskOf(a, MixedBlock);
+
+        using var result = Overlay(a, b, mask, [MixedBlock], out var sites);
+
+        Assert.True(sites.Count > 1);                                              // 바뀐 곳이 자리로 더해졌고
+        Assert.Equal(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.All(sites.Skip(1), s => Assert.Equal(OverlayOutcome.SameInBoth, s.Outcome));
+        Assert.All(sites.Skip(1), s => Assert.Null(s.Piece));                      // 조각으로는 안 봄
+        Assert.Equal(0, Differ(result, b, Everywhere));
+    }
+
+    [Fact]
+    public void AChangedPart_BesideACensorBarOverTheSoundEffect_ComesWithoutTheBar_AndTheSoundEffectUnderItStays()
+    {
+        // 바뀐 작은 글 곁에서 번역본의 막대가 (두 판에 같은) 큰 효과음을 덮음: 막대 밑의 효과음은 남는 글 —
+        // 그 획이 넓다고 번역본 조각을 그대로 쓰지 않고(막대가 따라옴), 메우지도 않음
+        var (a, b, mask) = SoundWithSmallText();
+        using var _a = a; using var _b = b; using var _m = mask;
+        var bar = new Rect(420, 492, 200, 120);
+        Cv2.Rectangle(b, bar, Scalar.All(0), -1);
+        using var censor = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(censor, bar, Scalar.All(255), -1);
+
+        using var result = Overlay(a, b, mask, [MixedBlock], out var sites, censor: () => censor.Clone());
+
+        Assert.Contains(sites.Skip(1), s => s.Outcome == OverlayOutcome.MovedAsPiece);
+        Assert.Equal(0, Differ(result, b, new Rect(SmallText.X, SmallText.Y, SmallText.Width, 80)));   // 작은 글은 번역본의 것
+        using var d = new Mat(); using var ra = new Mat(a, bar); using var rr = new Mat(result, bar);
+        Cv2.Absdiff(ra, rr, d);
+        Assert.Equal(0, Cv2.CountNonZero(d));                                      // 막대 자리는 받는 쪽 그대로 (막대도 안 오고 효과음도 안 뭉개짐)
     }
 }

@@ -72,6 +72,10 @@ internal static partial class EditionOverlay
     private const int MinInliers = 40;
     /// <summary>맞춘 뒤 크게 다른 픽셀의 몫 상한 (넘으면 다른 그림)</summary>
     private const double AlignedMax = 0.2;
+    /// <summary>특징점이 넉넉히·고루 맞은 쪽: 맞은 점 수, 맞은 점이 든 칸 수(쪽을 3×3으로, 칸마다 SpreadMin개 이상), 그때의 다른 픽셀 몫 상한</summary>
+    /// <remarks>칸 몇이 다시 그려진 같은 쪽. 한 칸만 같은 다른 쪽은 맞은 점이 몰려 있음</remarks>
+    private const int SureInliers = 150, SureSpread = 5, SpreadMin = 4;
+    private const double AlignedMaxSure = 0.3;
 
     // ── 옮길 자리 ──
     /// <summary>두 판이 다르다고 보는 밝기 차 (1px 흐린 뒤)</summary>
@@ -296,7 +300,7 @@ internal static partial class EditionOverlay
         using var a = ToGray(basePage);
         using var b = ToGray(donorPage);
         bool sameSize = a.Size() == b.Size();
-        using var m = Transform(a, b);
+        using var m = Transform(a, b, out int inliers, out int spread);
         if (m == null)
             // 특징점으로 못 맞추면 크기가 같고 거의 같은 그림일 때만 그대로
             return sameSize && Apart(a, b, null) <= AlignedMax ? donorPage.Clone() : null;
@@ -314,7 +318,10 @@ internal static partial class EditionOverlay
             warped.Dispose(); cover.Dispose();
             return Apart(a, b, null) <= AlignedMax ? donorPage.Clone() : null;
         }
-        if (moved > AlignedMax)
+        // 밝기 틀이 다른 판은 틀을 맞춘 뒤 다시 견줌 (검정이 뜬 판은 먹 면이 전부 차이로 보임)
+        if (moved > AlignedMax && ToneCurve(a, wg, cover) is { } tone)
+            using (var toned = WithTone(wg, tone)) moved = Apart(a, toned, cover);
+        if (moved > (inliers >= SureInliers && spread >= SureSpread ? AlignedMaxSure : AlignedMax))
         {
             warped.Dispose(); cover.Dispose();
             return null;
@@ -326,9 +333,12 @@ internal static partial class EditionOverlay
     /// <summary>주는 쪽 → 받는 쪽의 닮음 변환을 특징점으로 구함</summary>
     /// <param name="a">받는 쪽 (회색)</param>
     /// <param name="b">주는 쪽 (회색)</param>
+    /// <param name="inliers">맞아떨어진 특징점 수</param>
+    /// <param name="spread">맞은 점이 SpreadMin개 이상 든 칸 수 (받는 쪽을 3×3으로 나눔)</param>
     /// <returns>2×3 변환. 못 구하면 null</returns>
-    private static Mat? Transform(Mat a, Mat b)
+    private static Mat? Transform(Mat a, Mat b, out int inliers, out int spread)
     {
+        inliers = 0; spread = 0;
         double ka = Math.Min(1.0, FeatureSide / Math.Max(a.Width, a.Height)), kb = Math.Min(1.0, FeatureSide / Math.Max(b.Width, b.Height));
         using var sa = new Mat();
         using var sb = new Mat();
@@ -351,11 +361,20 @@ internal static partial class EditionOverlay
             from[i] = new Point2f((float)(q.X / kb), (float)(q.Y / kb));
             to[i] = new Point2f((float)(t.X / ka), (float)(t.Y / ka));
         }
-        using var inliers = new Mat();
-        var m = Cv2.EstimateAffinePartial2D(InputArray.Create(from), InputArray.Create(to), inliers, RobustEstimationAlgorithms.RANSAC, 2.0, 5000, 0.999, 10);
+        using var agreed = new Mat();
+        var m = Cv2.EstimateAffinePartial2D(InputArray.Create(from), InputArray.Create(to), agreed, RobustEstimationAlgorithms.RANSAC, 2.0, 5000, 0.999, 10);
         if (m == null || m.Empty()) { m?.Dispose(); return null; }
+        inliers = Cv2.CountNonZero(agreed);
         // 맞은 점이 적으면 다른 그림 (흰 바탕이 많으면 어긋나도 비슷해 보임)
-        if (Cv2.CountNonZero(inliers) < MinInliers) { m.Dispose(); return null; }
+        if (inliers < MinInliers) { m.Dispose(); return null; }
+        var cells = new int[9];
+        for (int i = 0; i < to.Length; i++)
+        {
+            if (agreed.At<byte>(i) == 0) continue;
+            int cx = Math.Clamp((int)(to[i].X * 3 / a.Width), 0, 2), cy = Math.Clamp((int)(to[i].Y * 3 / a.Height), 0, 2);
+            cells[cy * 3 + cx]++;
+        }
+        spread = cells.Count(c => c >= SpreadMin);
         return m;
     }
 
@@ -418,6 +437,20 @@ internal static partial class EditionOverlay
         using var b = ToGray(donorPage);
         int width = a.Width, height = a.Height;
         var page = new Rect(0, 0, width, height);
+        // 일부만 바뀐 블록의 바뀐 곳도 엄한 블록으로 더함 (partOf = 그 블록의 번호, 아니면 -1)
+        var parts = ChangedParts(a, b, textMask, blocks, page);
+        var partOf = new int[blocks.Count + parts.Count];
+        Array.Fill(partOf, -1);
+        if (parts.Count > 0)
+        {
+            var all = new List<Rect>(blocks);
+            foreach (var (box, parent) in parts)
+            {
+                partOf[all.Count] = parent;
+                all.Add(box);
+            }
+            blocks = all;
+        }
         using var diff = Differences(a, b, valid);
         using var labels = new Mat();
         using var stats = new Mat();
@@ -435,6 +468,7 @@ internal static partial class EditionOverlay
         var cut = new int[blocks.Count];
         var why = new PieceMark[blocks.Count];
         var second = new bool[blocks.Count];
+        var own = new (Rect Win, Mat Piece, Mat? Fill)?[blocks.Count];
         var fill = new Mat(a.Size(), MatType.CV_8UC1, Scalar.All(0));
         // 번역본 검열 마스크: 처음 필요할 때 한 번만 구해 OracleGrow px 넓힘 (없으면 null)
         Mat? oracle = null;
@@ -531,8 +565,9 @@ internal static partial class EditionOverlay
             // 남는 자리의 획을 가져간 자리는 같이 둠 (옮기는 덩어리 표도 채움)
             LeaveEntangled(a, labels, textMask, blocks.Take(given).ToList(), page, outcome, took, taken);
             // 획으로 못 옮긴 자리는 그림 조각째 가져옴 (검열 자국은 도려냄)
-            TakePieces(a, b, diff, labels, area, boxOf, textMask, valid, blocks, given, page, outcome, hadInk, checks, cut, why, second, pieces, bars, fill, censor == null ? null : new Func<Mat?>(OracleOf));
+            TakePieces(a, b, diff, labels, area, boxOf, textMask, valid, blocks, given, page, outcome, hadInk, checks, cut, why, second, pieces, bars, fill, censor == null ? null : new Func<Mat?>(OracleOf), partOf, own);
         }
+        foreach (var o in own) { o?.Piece.Dispose(); o?.Fill?.Dispose(); }
         var sites = new OverlaySite[blocks.Count];
         for (int i = 0; i < blocks.Count; i++)
             sites[i] = new OverlaySite(blocks[i], outcome[i] ?? (n <= 1 && HasInk(a, textMask, blocks[i] & page) ? OverlayOutcome.SameInBoth : hadInk[i] ? OverlayOutcome.NotOnPaper : OverlayOutcome.NoInk), closedAt[i], checks[i], cut[i], why[i], second[i]);

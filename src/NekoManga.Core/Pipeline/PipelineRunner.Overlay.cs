@@ -109,20 +109,20 @@ public partial class PipelineRunner
         var earlier = PreviousBlocks(pg.OutPath, pg.File, settings.TranslateTarget, out bool unreadable);
         if (unreadable) Warn(cx, pg, Loc.T("전에 손으로 넣은 글을 읽지 못했다냥(식자 정보가 깨졌다냥) — 이 장은 그 글 없이 간다냥"));
         pg.Blocks = earlier == null ? [] : TextBlockInfo.CarryAdded([], earlier, out _);
-        return await Task.Run(() =>
+        var done = await Task.Run(() =>
         {
             using var page = ImgIo.Read(work, ImreadModes.Color);
             if (page.Empty()) throw new InvalidDataException(Loc.F($"이미지를 읽지 못했다냥: {Path.GetFileName(work)}"));
             (pg.SrcW, pg.SrcH) = (page.Width, page.Height);
             var donorFile = cx.Donors!.Find(pg.File);
             // 받는 쪽에만 있는 쪽 (번역자 안내 쪽 등)
-            if (donorFile == null) { Warn(cx, pg, Loc.T("번역본에 같은 쪽이 없어 그대로 뒀다냥")); return work; }
+            if (donorFile == null) return new OverlayDone(work, 0, 0, null, OverlayLeft.NoPair);
             using var donorRaw = ReadOrEmpty(donorFile);
             // 짝지은 뒤 없어졌거나 깨진 그림이면 글 없이 감 (검열 지운 그림은 지킴)
-            if (donorRaw.Empty()) { Warn(cx, pg, Loc.T("번역본의 같은 쪽을 읽지 못해 그대로 뒀다냥")); return work; }
+            if (donorRaw.Empty()) return new OverlayDone(work, 0, 0, null, OverlayLeft.Unreadable);
             using var donor = EditionOverlay.Align(page, donorRaw, out var valid);
             using var cover = valid;
-            if (donor == null) { Warn(cx, pg, Loc.T("번역본의 같은 쪽을 겹쳐 맞추지 못해 그대로 뒀다냥")); return work; }
+            if (donor == null) return new OverlayDone(work, 0, 0, null, OverlayLeft.NotAligned);
             cx.Ct.ThrowIfCancellationRequested();
             // 컬러 표지는 번역본 표지를 통째로 씀 (사용자 결정)
             if (cx.Donors!.IsCover(pg.File) && EditionOverlay.IsColorPage(page) && EditionOverlay.IsColorPage(donorRaw))
@@ -140,27 +140,102 @@ public partial class PipelineRunner
                     else EditionOverlay.Mend(page, marks);
                 }
                 Warn(cx, pg, Loc.T("표지는 번역본 표지를 통째로 썼다냥"));
-                return SaveOverlaid(cx, pg, page);
+                return new OverlayDone(SaveOverlaid(cx, pg, page), 0, 0, null, OverlayLeft.Nothing);
             }
             var (blocks, textMask) = OverlayDetectOverride != null ? OverlayDetectOverride(page) : DetectText(cx.OverlayDetector!, page);
             using var mask = textMask;
-            using var plan = PlanTraced(pg, page, donor, mask, blocks, cover, CensorFor(cx, pg, donor));
+            // 밝기 틀이 다른 판: 옮길 자리는 받는 쪽을 번역본 틀로 옮겨 보고, 얹는 그림은 번역본을 받는 쪽 틀로 옮김
+            var tone = EditionOverlay.ToneCurve(page, donor, cover);
+            using var seen = tone == null ? null : EditionOverlay.WithTone(page, EditionOverlay.InverseTone(tone));
+            using var toned = tone == null ? null : EditionOverlay.WithTone(donor, tone);
+            DumpDonor(pg, seen ?? page, donor, toned ?? donor);
+            using var plan = PlanTraced(pg, seen ?? page, donor, mask, blocks, cover, CensorFor(cx, pg, donor));
             DumpPlan(pg, plan, mask);
             // 두 판이 다른데 못 옮긴 자리 (두 판에 같은 글은 안 셈)
-            int left = plan.Sites.Count(s => s.Outcome is not (OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece or OverlayOutcome.SameInBoth or OverlayOutcome.NoInk)
-                && s.Piece != PieceCheck.SameText);
-            if (plan.Moved == 0)
-            {
-                // 옮길 글이 없으면 말없이 그대로, 못 옮긴 글이 있으면 알림
-                if (left > 0) Warn(cx, pg, Loc.F($"글 {left}곳을 옮기지 못해 그대로 뒀다냥 (번역본의 검열 자국이 닿은 글 등)"));
-                return work;
-            }
-            EditionOverlay.Paste(page, donor, plan.CopyMask);
+            var leftAt = plan.Sites.Where(s => s.Outcome is not (OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece or OverlayOutcome.SameInBoth or OverlayOutcome.NoInk)
+                && s.Piece != PieceCheck.SameText).Select(s => s.Box).ToList();
+            // 옮길 글이 없으면 받은 그림 그대로
+            if (plan.Moved == 0) return new OverlayDone(work, 0, leftAt.Count, leftAt, OverlayLeft.Sites);
+            EditionOverlay.Paste(page, toned ?? donor, plan.CopyMask);
             // 도려낸 검열 자리 밑에 남은 받는 쪽 획은 둘레 그림으로 메움
             EditionOverlay.Mend(page, plan.Fill);
-            if (left > 0) Warn(cx, pg, Loc.F($"글 {plan.Moved}곳을 옮기고 {left}곳은 그대로 뒀다냥 (번역본의 검열 자국이 닿은 글 등)"));
-            return SaveOverlaid(cx, pg, page);
+            return new OverlayDone(SaveOverlaid(cx, pg, page), plan.Moved, leftAt.Count, leftAt, OverlayLeft.Sites);
         }, cx.Ct);
+        return await FillLeftAsync(cx, pg, done, earlier);
+    }
+
+    /// <summary>번역본에서 못 가져온 글이 어떤 것인지</summary>
+    private enum OverlayLeft
+    {
+        /// <summary>없음 (표지 등)</summary>
+        Nothing,
+        /// <summary>몇 자리 (검열이 닿은 글·자를 선 없는 글 등)</summary>
+        Sites,
+        /// <summary>쪽 전체: 번역본에 같은 쪽이 없음</summary>
+        NoPair,
+        /// <summary>쪽 전체: 번역본의 같은 쪽을 못 읽음</summary>
+        Unreadable,
+        /// <summary>쪽 전체: 겹쳐 맞추지 못함</summary>
+        NotAligned,
+    }
+
+    /// <summary>한 쪽을 옮긴 결과</summary>
+    /// <param name="Path">옮긴 그림 (옮긴 것이 없으면 받은 그림)</param>
+    /// <param name="Moved">가져온 자리 수</param>
+    /// <param name="Left">못 가져온 자리 수</param>
+    /// <param name="At">못 가져온 자리의 상자 (쪽 전체면 null)</param>
+    private sealed record OverlayDone(string Path, int Moved, int Left, IReadOnlyList<Rect>? At, OverlayLeft Kind);
+
+    /// <summary>번역본에서 못 가져온 대사를 번역해 넣음 (효과음은 그대로 — 사용자 결정). 못 하면 원문으로 두고 알림</summary>
+    /// <param name="earlier">전에 손으로 넣은 글 (없으면 null)</param>
+    /// <returns>식자할 그림의 경로 (번역해 넣었으면 그 글을 지운 그림)</returns>
+    private async Task<string> FillLeftAsync(RunContext cx, ReviewPage pg, OverlayDone done, IReadOnlyList<TextBlockInfo>? earlier)
+    {
+        // 번역 없이 둘 때의 알림 (전과 같은 글)
+        void SayLeft()
+        {
+            if (done.Kind == OverlayLeft.NoPair) Warn(cx, pg, Loc.T("번역본에 같은 쪽이 없어 그대로 뒀다냥"));
+            else if (done.Kind == OverlayLeft.Unreadable) Warn(cx, pg, Loc.T("번역본의 같은 쪽을 읽지 못해 그대로 뒀다냥"));
+            else if (done.Kind == OverlayLeft.NotAligned) Warn(cx, pg, Loc.T("번역본의 같은 쪽을 겹쳐 맞추지 못해 그대로 뒀다냥"));
+            else if (done.Left > 0 && done.Moved == 0) Warn(cx, pg, Loc.F($"글 {done.Left}곳을 옮기지 못해 그대로 뒀다냥 (번역본의 검열 자국이 닿은 글 등)"));
+            else if (done.Left > 0) Warn(cx, pg, Loc.F($"글 {done.Moved}곳을 옮기고 {done.Left}곳은 그대로 뒀다냥 (번역본의 검열 자국이 닿은 글 등)"));
+        }
+        bool whole = done.Kind is OverlayLeft.NoPair or OverlayLeft.Unreadable or OverlayLeft.NotAligned;
+        // 번역할 글이 없거나 꺼 두었으면 전과 같음
+        if (!settings.EditionFillTranslate || !(whole || done.Left > 0)) { SayLeft(); return done.Path; }
+        if (TranslatePageOverride == null && cx.Translator == null)
+        {
+            SayLeft();
+            // 엔진이 없으면 작업에 한 번만 알림
+            if (!cx.FillWarned) Warn(cx, pg, Loc.F($"못 옮긴 글을 번역하지 못해 원문으로 뒀다냥 — {cx.FillMissing}"));
+            cx.FillWarned = true;
+            return done.Path;
+        }
+        cx.Progress.Report(new(pg.File, Loc.T("번역본에서 못 가져온 대사를 번역하는 중이다냥"), 58));
+        var status = new Progress<string>(m => cx.Progress.Report(new(pg.File, m, 58)));
+        PageTranslation tr;
+        try
+        {
+            tr = TranslatePageOverride != null
+                ? TranslatePageOverride(new TranslateCall(done.Path, cx.WorkDir, pg.WorkKey, null, null, false, Only: whole ? null : done.At, Fill: true))
+                : await cx.Translator!.TranslatePageAsync(done.Path, cx.WorkDir, status, cx.Ct, pg.WorkKey + ".fill", only: whole ? null : done.At);   // loc:none
+        }
+        catch (OperationCanceledException) when (cx.Ct.IsCancellationRequested) { throw; }
+        // 번역 실패는 그 쪽만 원문으로 둠 (가져온 글은 지킴)
+        catch (Exception ex)
+        {
+            SayLeft();
+            Warn(cx, pg, Loc.F($"못 옮긴 글을 번역하지 못해 원문으로 뒀다냥 — {ex.Message}"));
+            return done.Path;
+        }
+        int filled = tr.Blocks.Count;
+        if (filled == 0) { SayLeft(); return done.Path; }
+        pg.Blocks = earlier == null ? tr.Blocks.ToList() : TextBlockInfo.CarryAdded(tr.Blocks, earlier, out _);
+        if (done.Kind == OverlayLeft.NoPair) Warn(cx, pg, Loc.F($"번역본에 같은 쪽이 없어 대사 {filled}곳을 번역해 넣었다냥"));
+        else if (done.Kind == OverlayLeft.Unreadable) Warn(cx, pg, Loc.F($"번역본의 같은 쪽을 읽지 못해 대사 {filled}곳을 번역해 넣었다냥"));
+        else if (done.Kind == OverlayLeft.NotAligned) Warn(cx, pg, Loc.F($"번역본의 같은 쪽을 겹쳐 맞추지 못해 대사 {filled}곳을 번역해 넣었다냥"));
+        else Warn(cx, pg, Loc.F($"가져온 글 {done.Moved}곳 · 번역해 넣은 글 {filled}곳 · 그대로 둔 글 {Math.Max(0, done.Left - filled)}곳"));
+        return tr.InpaintedPath;
     }
 
     /// <summary>글을 옮긴 그림을 작업 폴더에 씀</summary>
@@ -240,6 +315,25 @@ public partial class PipelineRunner
         };
         try { return EditionOverlay.PlanFor(page, donor, mask, blocks, cover, censor); }
         finally { EditionOverlay.PieceTrace = null; }
+    }
+
+    /// <summary>진단용: NEKO_OVERLAY_DBG_DONOR면 옮길 자리를 본 두 그림과 얹은 번역본 쪽을 그 폴더에 남김</summary>
+    /// <param name="seen">옮길 자리를 볼 때의 받는 쪽</param>
+    /// <param name="donor">겹쳐 맞춘 번역본 쪽</param>
+    /// <param name="pasted">얹는 번역본 쪽 (밝기 틀을 맞춘 것)</param>
+    private static void DumpDonor(ReviewPage pg, Mat seen, Mat donor, Mat pasted)
+    {
+        if (Environment.GetEnvironmentVariable("NEKO_OVERLAY_DBG_DONOR") is not { Length: > 0 } dir) return;
+        try
+        {
+            var stem = Path.GetFileNameWithoutExtension(pg.File);
+            foreach (var (sub, img) in new[] { ("base", seen), ("donor", donor), ("paste", pasted) })   // loc:none
+            {
+                Directory.CreateDirectory(Path.Combine(dir, sub));
+                ImgIo.Write(Path.Combine(dir, sub, stem + ".png"), img);
+            }
+        }
+        catch { }   // 진단 파일을 못 써도 작업은 그대로
     }
 
     /// <summary>진단용: NEKO_OVERLAY_DBG면 쪽마다 옮긴 자리·글 마스크·자리별 결과를 남김</summary>

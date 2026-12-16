@@ -119,6 +119,9 @@ internal static partial class EditionOverlay
     private const int SolidArea = 1000;
     /// <summary>다시 볼 때 넓은 볼 창·넓이 한도·띠 허용 몫</summary>
     private const int PieceWindowWide = 640;
+    /// <summary>일부만 바뀐 블록: 둘레 창(px), 창 안 받는 쪽 먹의 하한, 사라진 먹·새 먹의 몫 하한, 바뀐 곳으로 볼 사라진 먹의 하한(px)</summary>
+    private const int PartWindow = 41, PartInk = 30, PartMin = 80;
+    private const double PartGone = 0.5, PartNew = 0.25;
     private const double PiecePageWide = 0.15, BandShareWide = 0.012;
 
     /// <summary>진단용: 블록마다 갈래 그림을 받음 (차이만 그림, <see cref="DrawTrace"/>)</summary>
@@ -158,7 +161,8 @@ internal static partial class EditionOverlay
     /// <param name="fill">얹은 뒤 메울 자리 (여기에 더함)</param>
     /// <param name="oracleOf">그 쪽 번역본의 검열 마스크를 구함 (없으면 null)</param>
     private static void TakePieces(Mat a, Mat b, Mat diff, Mat labels, int[] area, Rect[] boxOf, Mat textMask, Mat? valid, IReadOnlyList<Rect> blocks, int given, Rect page,
-        OverlayOutcome?[] outcome, bool[] hadInk, PieceCheck?[] checks, int[] cut, PieceMark[] why, bool[] second, Mat pieces, Mat bars, Mat fill, Func<Mat?>? oracleOf)
+        OverlayOutcome?[] outcome, bool[] hadInk, PieceCheck?[] checks, int[] cut, PieceMark[] why, bool[] second, Mat pieces, Mat bars, Mat fill, Func<Mat?>? oracleOf, int[] partOf,
+        (Rect Win, Mat Piece, Mat? Fill)?[] own)
     {
         // 획으로 못 옮긴 자리 (결과 없는 것은 먹이 있을 때만)
         bool Left(int i) => outcome[i] == null ? hadInk[i] : outcome[i] is not (OverlayOutcome.Moved or OverlayOutcome.SameInBoth);
@@ -175,7 +179,7 @@ internal static partial class EditionOverlay
         {
             var t = new PieceTry { Win = whole ? page : WindowFor(r, reach, page, boxOf, area, wide) };
             using var excluded = new Mat(t.Win.Size, MatType.CV_8UC1, Scalar.All(0));
-            t.Piece = PieceAround(diff, labels, area, textMask, blocks, outcome, i, r, t.Win, page, reach, excluded, wide, loose);
+            t.Piece = PieceAround(diff, labels, area, textMask, blocks, outcome, i, r, t.Win, page, reach, excluded, wide, loose, partOf[i]);
             if (t.Piece == null) { t.Check = PieceCheck.NoCleanCut; return t; }
             if (valid != null)
             {
@@ -191,7 +195,7 @@ internal static partial class EditionOverlay
             t.Remnant = oracle == null ? null : new Mat(t.Win.Size, MatType.CV_8UC1, Scalar.All(0));
             t.Trace = PieceTrace == null ? null : new Mat(t.Win.Size, MatType.CV_8UC3, Scalar.All(235));
             using var oracleWin = oracle == null ? null : new Mat(oracle, t.Win);
-            t.Check = CheckPiece(a, b, diff, textMask, text7, mean, t.Piece, excluded, ink, r, t.Win, strict, t.Carve, t.Bars, t.Trace, out t.Mark, oracleWin, t.Remnant);
+            t.Check = CheckPiece(a, b, diff, textMask, text7, mean, t.Piece, excluded, ink, r, t.Win, strict, t.Carve, t.Bars, t.Trace, out t.Mark, oracleWin, t.Remnant, partOf[i] >= 0);
             return t;
         }
 
@@ -203,7 +207,10 @@ internal static partial class EditionOverlay
             var ink = InkOf(a, textMask, r);
             // 마스크에만 있는 글(더한 블록)은 엄하게 봄: 글이 안 바뀌면 바로 건너뜀
             bool strict = i >= given;
-            if (strict && !BaseTextGoes(a, b, textMask, r, ink.Dark, out _)) { checks[i] = PieceCheck.SameText; continue; }
+            // 블록의 바뀐 곳: 그 블록이 통째로 옮겨졌으면 같이 간 것
+            bool part = partOf[i] >= 0;
+            if (part && outcome[partOf[i]] is OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece) { outcome[i] = OverlayOutcome.SameInBoth; continue; }
+            if (strict && !part && !BaseTextGoes(a, b, textMask, r, ink.Dark, out _)) { checks[i] = PieceCheck.SameText; continue; }
             int reach = (int)Math.Clamp(Math.Round(ReachGlyphs * ink.Glyph), ReachMin, ReachMax);
             var look = Look(i, r, ink, reach, strict, false, false, null);
             // 규칙이 그만두려는 조각과 검열 먹을 옮기려는 조각은 감지기로 다시 봄
@@ -255,6 +262,8 @@ internal static partial class EditionOverlay
                 // 도려낸 자리 밑 받는 쪽 획은 얹은 뒤 메움
                 if (look.Remnant != null)
                     using (var slot = new Mat(fill, look.Win)) Cv2.BitwiseOr(slot, look.Remnant, slot);
+                // 자리마다의 조각을 따로 적어 둠 (검열이 딸려 오면 그 자리만 물림)
+                own[i] = (look.Win, piece.Clone(), look.Remnant?.Clone());
                 outcome[i] = OverlayOutcome.MovedAsPiece;
             }
         }
@@ -303,7 +312,7 @@ internal static partial class EditionOverlay
     /// <param name="loose">띠에 차이를 더 허용함</param>
     /// <returns>조각 (창 크기, 호출자가 해제). 못 자르면 null</returns>
     private static Mat? PieceAround(Mat diff, Mat labels, int[] area, Mat textMask, IReadOnlyList<Rect> blocks, OverlayOutcome?[] outcome, int self, Rect r, Rect win, Rect page,
-        int reach, Mat excluded, bool wide = false, bool loose = false)
+        int reach, Mat excluded, bool wide = false, bool loose = false, int parent = -1)
     {
         using var diffWin = new Mat(diff, win);
         using var labelsWin = new Mat(labels, win);
@@ -402,7 +411,7 @@ internal static partial class EditionOverlay
             var piece = new Mat();
             Cv2.Threshold(away, piece, PieceGrow, 255, ThresholdTypes.BinaryInv);
             piece.ConvertTo(piece, MatType.CV_8UC1);
-            if (!TakeHalfCoveredBlocks(region, piece, diffWin, maskWin, blocks, outcome, self, win))
+            if (!TakeHalfCoveredBlocks(region, piece, diffWin, maskWin, blocks, outcome, self, win, parent))
             {
                 if (shut.Count > 0)
                     unsafe
@@ -456,13 +465,14 @@ internal static partial class EditionOverlay
 
     /// <summary>조각이 옆 블록의 글을 일부만 덮으면 그 블록 상자를 모은 자리에 더함</summary>
     /// <returns>더했으면 true (더 넓혀 봐야 함)</returns>
-    private static bool TakeHalfCoveredBlocks(Mat region, Mat piece, Mat diffWin, Mat maskWin, IReadOnlyList<Rect> blocks, OverlayOutcome?[] outcome, int self, Rect win)
+    private static bool TakeHalfCoveredBlocks(Mat region, Mat piece, Mat diffWin, Mat maskWin, IReadOnlyList<Rect> blocks, OverlayOutcome?[] outcome, int self, Rect win, int parent = -1)
     {
         bool added = false;
         for (int j = 0; j < blocks.Count; j++)
         {
             // 옮기는 블록은 제 글이 통째로 바뀌니 볼 것 없음
-            if (j == self || outcome[j] is OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece) continue;
+            // 바뀐 곳만 떼어 보는 조각은 제 블록(나머지는 같은 글)을 끌어들이지 않음
+            if (j == self || j == parent || outcome[j] is OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece) continue;
             var rj = blocks[j] & win;
             if (rj.Width < 2 || rj.Height < 2) continue;
             var here = new Rect(rj.X - win.X, rj.Y - win.Y, rj.Width, rj.Height);
@@ -526,10 +536,11 @@ internal static partial class EditionOverlay
     /// <param name="remnant">얹은 뒤 메울 받는 쪽 획 (여기에 적음)</param>
     /// <returns>가져와도 되면 Taken, 아니면 그만둔 까닭</returns>
     private static PieceCheck CheckPiece(Mat a, Mat b, Mat diff, Mat textMask, Mat text7, Mat mean, Mat piece, Mat excluded, BlockInk ink, Rect r, Rect win,
-        bool strict, Mat carve, Mat bars, Mat? trace, out PieceMark touched, Mat? oracle = null, Mat? remnant = null)
+        bool strict, Mat carve, Mat bars, Mat? trace, out PieceMark touched, Mat? oracle = null, Mat? remnant = null, bool part = false)
     {
         touched = PieceMark.None;
-        if (!BaseTextGoes(a, b, textMask, r, ink.Dark, out int baseInk)) return PieceCheck.SameText;
+        // 블록의 바뀐 곳으로 고른 상자는 이미 글이 바뀌는 자리
+        if (!BaseTextGoes(a, b, textMask, r, ink.Dark, out int baseInk) && !part) return PieceCheck.SameText;
         using var aw = new Mat(a, win);
         using var bw = new Mat(b, win);
         using var mw = new Mat(mean, win);
@@ -833,6 +844,14 @@ internal static partial class EditionOverlay
             using var left = new Mat();
             Cv2.BitwiseAnd(carve, tw, left);
             Cv2.BitwiseAnd(left, piece, left);
+            // 블록의 바뀐 곳만 떼어 본 조각: 제 상자 밖의 글(같은 글)은 남는 글이라 메우지 않음
+            if (part)
+            {
+                using var own = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
+                var near = new Rect(box.X - CutMargin, box.Y - CutMargin, box.Width + 2 * CutMargin, box.Height + 2 * CutMargin) & new Rect(0, 0, win.Width, win.Height);
+                using (var slot = new Mat(own, near)) slot.SetTo(Scalar.All(255));
+                Cv2.BitwiseAnd(left, own, left);
+            }
             if (Cv2.CountNonZero(left) > RemnantMax)
             {
                 // 규칙이 본 자국 밑에 넓게 남으면 그대로 둠
@@ -850,7 +869,13 @@ internal static partial class EditionOverlay
                         return PieceCheck.MarkOverText;
                     }
                 }
-                // 감지 자리 밑에 넓게 남으면 안 도려내고 번역본 그대로 씀 (사용자 결정)
+                // 감지 자리 밑에 넓게 남으면 안 도려내고 번역본 그대로 씀 (사용자 결정 — 번역 우선, 띠가 와도 됨). 블록의 바뀐 곳만 본 조각은 그만둠
+                if (part)
+                {
+                    touched = KindOver(left, kinds, kCut);
+                    if (trace != null) DrawTrace(trace, piece, t7w, beds, newInk, kinds, left);
+                    return PieceCheck.MarkOverText;
+                }
                 carve.SetTo(Scalar.All(0));
                 bars.SetTo(Scalar.All(0));
                 if (trace != null) DrawTrace(trace, piece, t7w, beds, newInk, kinds, left);
@@ -1799,5 +1824,114 @@ internal static partial class EditionOverlay
                 Cv2.BitwiseAnd(beds, keep, beds);
             }
         }
+    }
+
+    /// <summary>글이 일부만 바뀐 블록에서 바뀐 곳의 상자를 찾음</summary>
+    /// <remarks>큰 효과음과 작은 글이 한 블록이면 블록째로는 같은 글로 보여 작은 글이 남음.
+    /// 받는 쪽 먹이 사라지고 새 먹도 생긴 곳만 고름 (새 먹만 생긴 곳은 검열 자국일 수 있음)</remarks>
+    /// <param name="a">받는 쪽 그림</param>
+    /// <param name="b">주는 쪽 그림 (겹쳐 맞춘 것)</param>
+    /// <param name="blocks">글 블록 (감지기 블록과 더한 블록)</param>
+    /// <returns>바뀐 곳의 상자와 그 블록의 번호</returns>
+    internal static List<(Rect Box, int Parent)> ChangedParts(Mat a, Mat b, Mat textMask, IReadOnlyList<Rect> blocks, Rect page)
+    {
+        var found = new List<(Rect, int)>();
+        using var k3 = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 3));
+        using var k15 = Ellipse(15);
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            var r = blocks[i] & page;
+            if (r.Width < 2 || r.Height < 2) continue;
+            bool dark = InkOf(a, textMask, r).Dark;
+            // 블록째로 바뀌는 글은 그 블록이 맡음
+            if (BaseTextGoes(a, b, textMask, r, dark, out int baseInk) || baseInk < MinInk) continue;
+            using var ar = new Mat(a, r);
+            using var br = new Mat(b, r);
+            using var tr = new Mat(textMask, r);
+            var inkKind = dark ? ThresholdTypes.BinaryInv : ThresholdTypes.Binary;
+            using var ia = new Mat();
+            using var ib = new Mat();
+            Cv2.Threshold(ar, ia, 127, 255, inkKind);
+            Cv2.Threshold(br, ib, 127, 255, inkKind);
+            using var notA = new Mat();
+            using var notB = new Mat();
+            Cv2.BitwiseNot(ia, notA);
+            Cv2.BitwiseNot(ib, notB);
+            // 받는 쪽 글의 먹 · 그 가운데 사라진 먹 · 글 둘레에 새로 생긴 먹 (가장자리 1px은 겹침 오차라 깎음)
+            using var ink = new Mat();
+            using var gone = new Mat();
+            using var fresh = new Mat();
+            Cv2.BitwiseAnd(ia, tr, ink);
+            Cv2.BitwiseAnd(ink, notB, gone);
+            using (var zone = new Mat())
+            {
+                Cv2.Dilate(tr, zone, k15);
+                Cv2.BitwiseAnd(ib, notA, fresh);
+                Cv2.BitwiseAnd(fresh, zone, fresh);
+            }
+            Cv2.Erode(ink, ink, k3);
+            Cv2.Erode(gone, gone, k3);
+            Cv2.Erode(fresh, fresh, k3);
+            if (Cv2.CountNonZero(gone) < PartMin) continue;
+            // 둘레 창 안의 몫으로 바뀐 곳을 가림
+            using var inkSum = WindowSum(ink);
+            using var goneSum = WindowSum(gone);
+            using var freshSum = WindowSum(fresh);
+            using var changed = new Mat(r.Size, MatType.CV_8UC1, Scalar.All(0));
+            unsafe
+            {
+                for (int y = 0; y < r.Height; y++)
+                {
+                    byte* pi = (byte*)ink.Ptr(y);
+                    float* si = (float*)inkSum.Ptr(y);
+                    float* sg = (float*)goneSum.Ptr(y);
+                    float* sf = (float*)freshSum.Ptr(y);
+                    byte* ch = (byte*)changed.Ptr(y);
+                    for (int x = 0; x < r.Width; x++)
+                        if (pi[x] != 0 && si[x] >= PartInk && sg[x] >= PartGone * si[x] && sf[x] >= PartNew * si[x]) ch[x] = 255;
+                }
+            }
+            if (Cv2.CountNonZero(changed) == 0) continue;
+            // 가까운 곳끼리 한 상자로
+            Cv2.Dilate(changed, changed, k15);
+            using var lab = new Mat();
+            int n = Cv2.ConnectedComponents(changed, lab, PixelConnectivity.Connectivity8, MatType.CV_32S);
+            var lost = new int[n];
+            var x0 = new int[n]; var y0 = new int[n]; var x1 = new int[n]; var y1 = new int[n];
+            Array.Fill(x0, int.MaxValue); Array.Fill(y0, int.MaxValue); Array.Fill(x1, -1); Array.Fill(y1, -1);
+            unsafe
+            {
+                for (int y = 0; y < r.Height; y++)
+                {
+                    int* l = (int*)lab.Ptr(y);
+                    byte* pi = (byte*)ink.Ptr(y);
+                    byte* pg = (byte*)gone.Ptr(y);
+                    for (int x = 0; x < r.Width; x++)
+                    {
+                        int k = l[x];
+                        if (k == 0 || pi[x] == 0) continue;
+                        if (pg[x] != 0) lost[k]++;
+                        if (x < x0[k]) x0[k] = x;
+                        if (x > x1[k]) x1[k] = x;
+                        if (y < y0[k]) y0[k] = y;
+                        if (y > y1[k]) y1[k] = y;
+                    }
+                }
+            }
+            for (int k = 1; k < n; k++)
+                if (lost[k] >= PartMin)
+                    found.Add((new Rect(r.X + x0[k] - 2, r.Y + y0[k] - 2, x1[k] - x0[k] + 5, y1[k] - y0[k] + 5) & page, i));
+        }
+        return found;
+    }
+
+    /// <summary>픽셀마다 둘레 창(PartWindow) 안의 켜진 픽셀 수</summary>
+    private static Mat WindowSum(Mat mask)
+    {
+        using var f = new Mat();
+        mask.ConvertTo(f, MatType.CV_32FC1, 1.0 / 255);
+        var sum = new Mat();
+        Cv2.BoxFilter(f, sum, MatType.CV_32FC1, new Size(PartWindow, PartWindow), null, false, BorderTypes.Constant);
+        return sum;
     }
 }

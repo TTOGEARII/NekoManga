@@ -1,3 +1,4 @@
+using NekoManga.Core.Engine;
 using NekoManga.Core.Pipeline;
 using OpenCvSharp;
 using static NekoManga.Core.Tests.EditionOverlayTests;
@@ -705,5 +706,282 @@ public class EditionOverlayRunTests
         s.TranslatedEditionDir = @"D:\books\ko";
         Assert.False(s.UsesTextRegen);
         Assert.False(s.UsesComfy);
+    }
+
+    /// <summary>쪽 D: 풍선이 위에, 톤 위의 글이 아래에, 그 글 양옆에 바짝 붙은 넓은 새까만 먹 면 둘 (합치면 조각 넓이 한도를 넘음)</summary>
+    private static Mat PageD(int textSeed)
+    {
+        var img = White();
+        Cv2.Rectangle(img, new Rect(100, 850, 800, 450), Scalar.All(140), -1);
+        Cv2.Rectangle(img, new Rect(135, 660, LowerText.Left - 10 - 135, 730), Scalar.All(0), -1);
+        Cv2.Rectangle(img, new Rect(LowerText.Right + 12, 660, 765 - LowerText.Right - 12, 730), Scalar.All(0), -1);
+        Bubble(img, UpperBubble);
+        Glyphs(img, UpperText, textSeed);
+        Glyphs(img, LowerText, textSeed + 100);
+        return img;
+    }
+
+    [Fact]
+    public async Task Run_AReceiverWithLiftedBlacks_StillGetsTheTextOverTone_OnItsOwnLevels()
+    {
+        // 받는 쪽은 검정이 뜬 판(38 + 0.85v), 번역본은 새까만 판: 글 곁의 먹 면이 통째로 차이로 보이면 조각이 그 면들을 삼켜 너무 커짐(자를 선 없음) —
+        // 밝기 틀을 맞춰 보고, 얹는 글은 받는 쪽 틀로 옮김 (먹 면은 받는 쪽 그대로)
+        using var t = new TempDir();
+        using (var clean = PageD(textSeed: 1)) Save(t.At("vol1", "01.png"), Lifted(clean));
+        var a = t.At("vol1", "01.png");
+        Save(t.At("ko", "k.png"), PageD(textSeed: 11));
+        var s = Settings(t, t.At("ko"));
+        using var runner = Runner(s, t);
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        Assert.DoesNotContain("그대로 뒀다냥", log.FinalOf(a).Stage);
+        using var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, a), ImreadModes.Grayscale);
+        using var donor = PageD(11);
+        using var expected = Lifted(donor);
+        Assert.Equal(0, Differ(result, expected, new Rect(0, 0, W, H)));           // 두 글 다 번역본의 것, 밝기는 받는 쪽 틀
+        Cv2.MinMaxLoc(result, out double darkest, out _);
+        Assert.True(darkest >= 30, $"darkest {darkest}");                          // 새까만 픽셀이 안 들어옴
+    }
+
+    // ── 못 가져온 대사는 번역해 넣음 (사용자 결정 2026-12-16 — 효과음은 그대로) ──
+
+    /// <summary>번역 대역: 정해 준 자리(쪽 전체면 글이 있는 자리)의 글을 흰색으로 지우고 그 자리마다 번역 블록 하나. sfx로 준 자리는 효과음이라 건드리지 않음</summary>
+    private static PageTranslation FillStub(PipelineRunner.TranslateCall call, List<PipelineRunner.TranslateCall> seen, params Rect[] sfx)
+    {
+        lock (seen) seen.Add(call);
+        using var img = ImgIo.Read(call.Work, ImreadModes.Grayscale);
+        IEnumerable<Rect> places = call.Only ?? new[] { UpperText, LowerText }.Where(r => { using var roi = new Mat(img, r); using var ink = new Mat(); Cv2.Threshold(roi, ink, 127, 255, ThresholdTypes.BinaryInv); return Cv2.CountNonZero(ink) > 50; }).ToList();
+        var blocks = new List<TextBlockInfo>();
+        foreach (var r in places)
+        {
+            if (sfx.Any(x => (x & r).Width > 0 && (x & r).Height > 0)) continue;
+            Cv2.Rectangle(img, r, Scalar.All(255), -1);
+            blocks.Add(new TextBlockInfo(r.X, r.Y, r.Right, r.Bottom, "原文", "번역", 22, false, "#000000"));
+        }
+        var path = Path.Combine(call.WorkDir, call.Key + ".fill.png");
+        Directory.CreateDirectory(call.WorkDir);
+        Assert.True(ImgIo.Write(path, img));
+        return new PageTranslation(path, blocks, Width: img.Width, Height: img.Height);
+    }
+
+    /// <summary>톤 위 글 자리에 번역본의 막대가 걸친 쌍 (그 글은 못 가져옴, 풍선의 글은 가져옴)</summary>
+    private static string BarPair(TempDir t)
+    {
+        var a = Save(t.At("vol1", "01.png"), PageC(textSeed: 1));
+        Save(t.At("ko", "k.png"), PageC(textSeed: 11, barX: LowerText.Right - 15));
+        return a;
+    }
+
+    [Fact]
+    public async Task Run_ATextThatCouldNotBeBrought_IsTranslatedAndLettered_TheBroughtTextIsLeftAlone()
+    {
+        using var t = new TempDir();
+        var a = BarPair(t);
+        var s = Settings(t, t.At("ko"));
+        var seen = new List<PipelineRunner.TranslateCall>();
+        Mat? given = null;
+        using var runner = Runner(s, t);
+        runner.TranslatePageOverride = call => { given = ImgIo.Read(call.Work, ImreadModes.Grayscale); return FillStub(call, seen); };
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        var call = Assert.Single(seen);
+        Assert.True(call.Fill);
+        Assert.False(call.EraseOnly);
+        Assert.Equal(LowerText, Assert.Single(call.Only!));                         // 못 가져온 자리만 번역함
+        using var donor = PageC(11, barX: LowerText.Right - 15);
+        using var mine = PageC(1);
+        using (given) Assert.Equal(0, Differ(given!, donor, UpperInside));           // 번역은 글을 옮긴 그림에서
+        var outPath = PipelineRunner.OutputPathFor(s, a);
+        using var result = ImgIo.Read(outPath, ImreadModes.Grayscale);
+        Assert.Equal(0, Differ(result, donor, UpperInside));                        // 가져온 글은 그대로
+        Assert.Equal(0, CopiedBlack(result, mine, donor, Grow(BarAt(LowerText.Right - 15), 3)));   // 막대는 안 옴
+        var record = LetterSidecar.Load(outPath)!;
+        var block = Assert.Single(record.Blocks);
+        Assert.Equal("번역", block.Translation);
+        Assert.Equal((LowerText.X, LowerText.Y), (block.X1, block.Y1));
+        using var before = ImgIo.Read(record.BasePath, ImreadModes.Grayscale);
+        using var gone = new Mat(before, LowerText);
+        Assert.True(Cv2.Mean(gone).Val0 > 250);                                    // 식자 전 원고에서 그 원문은 지워짐
+        Assert.Contains("가져온 글 1곳 · 번역해 넣은 글 1곳 · 그대로 둔 글 0곳", log.FinalOf(a).Stage);
+        Assert.DoesNotContain("그대로 뒀다냥", log.FinalOf(a).Stage);
+    }
+
+    [Fact]
+    public async Task Run_ALeftoverTheEngineTakesForASoundEffect_StaysUntouched()
+    {
+        // 못 가져온 글이 효과음이면(번역 엔진이 대사로 안 봄) 번역도 지우기도 안 함: 받는 쪽 그대로, 식자 블록 없음
+        using var t = new TempDir();
+        var a = BarPair(t);
+        var s = Settings(t, t.At("ko"));
+        var seen = new List<PipelineRunner.TranslateCall>();
+        using var runner = Runner(s, t);
+        runner.TranslatePageOverride = call => FillStub(call, seen, LowerText);
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Single(seen);
+        var outPath = PipelineRunner.OutputPathFor(s, a);
+        using var result = ImgIo.Read(outPath, ImreadModes.Grayscale);
+        using var mine = PageC(1);
+        Assert.Equal(0, Differ(result, mine, new Rect(100, 850, 800, 450)));       // 톤 위는 받은 그림 그대로
+        Assert.Empty(LetterSidecar.Load(outPath)!.Blocks);
+        Assert.Contains("1곳은 그대로 뒀다냥", log.FinalOf(a).Stage);
+    }
+
+    [Fact]
+    public void FillSettings_KeepSoundEffectsAsTheyAre_WhateverTheUsersSoundEffectMode()
+    {
+        // 못 가져온 글 번역은 대사만: 사용자의 효과음 설정이 무엇이든 풍선 밖 효과음은 번역·지우기 대상이 아님
+        foreach (var mode in new[] { "Keep", "Replace", "Review" })
+        {
+            var user = new AppSettings { EnableTranslate = true, SfxMode = mode, TranslateBubbleOnly = false };
+            var fill = PipelineRunner.FillSettings(user);
+            Assert.Equal(NekoManga.Core.Engine.BlockRole.Drop, NekoManga.Core.Engine.EmbeddedTranslator.Decide(looksSfx: true, inBubble: false, fill));
+            Assert.Equal(NekoManga.Core.Engine.BlockRole.Dialogue, NekoManga.Core.Engine.EmbeddedTranslator.Decide(looksSfx: false, inBubble: false, fill));   // 풍선 밖 대사는 대사
+            Assert.False(fill.SfxFlowInUse);
+            Assert.Equal(mode, user.SfxMode);                                      // 사용자의 설정은 안 건드림
+        }
+    }
+
+    [Theory]
+    [InlineData(100, 100, 50, 80, true)]      // 같은 자리
+    [InlineData(110, 120, 20, 20, true)]      // 자리 안의 작은 블록
+    [InlineData(60, 60, 200, 200, true)]      // 자리를 품은 큰 블록
+    [InlineData(140, 100, 50, 80, false)]     // 조금 걸침 (작은 쪽의 절반 아래)
+    [InlineData(300, 300, 50, 50, false)]     // 딴 자리
+    public void InAny_TellsWhetherABlockBelongsToAPlace(int x, int y, int w, int h, bool expected) =>
+        Assert.Equal(expected, NekoManga.Core.Engine.EmbeddedTranslator.InAny(new Rect(x, y, w, h), [new Rect(100, 100, 50, 80)]));
+
+    [Fact]
+    public async Task Run_ATextThatIsTheSameInBothEditions_IsNotTranslated()
+    {
+        // 두 판에 같은 글(번역본도 그대로 둔 효과음)은 못 가져온 글이 아님: 번역을 부르지도 않음
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageA(textSeed: 1));
+        Save(t.At("ko", "k.png"), PageA(textSeed: 11));
+        var s = Settings(t, t.At("ko"));
+        var seen = new List<PipelineRunner.TranslateCall>();
+        using var runner = Runner(s, t);
+        runner.TranslatePageOverride = call => FillStub(call, seen);
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        Assert.Empty(seen);
+        Assert.Empty(LetterSidecar.Load(PipelineRunner.OutputPathFor(s, a))!.Blocks);
+    }
+
+    [Fact]
+    public async Task Run_APageTheTranslatedEditionDoesNotHave_IsTranslatedWhole()
+    {
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageA(textSeed: 1));
+        var lone = Save(t.At("vol1", "02.png"), PageB(textSeed: 2));
+        Save(t.At("ko", "k.png"), PageA(textSeed: 11));
+        var s = Settings(t, t.At("ko"));
+        var seen = new List<PipelineRunner.TranslateCall>();
+        using var runner = Runner(s, t);
+        runner.TranslatePageOverride = call => FillStub(call, seen);
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a, lone], log, CancellationToken.None);
+
+        var call = Assert.Single(seen);                                            // 가져온 쪽은 번역 안 부름
+        Assert.Equal(lone, call.Work);
+        Assert.Null(call.Only);                                                    // 쪽 전체
+        Assert.True(call.Fill);
+        Assert.Null(log.FinalOf(lone).Error);
+        var blocks = LetterSidecar.Load(PipelineRunner.OutputPathFor(s, lone))!.Blocks;
+        Assert.NotEmpty(blocks);
+        Assert.All(blocks, b => Assert.Equal("번역", b.Translation));
+        Assert.Contains($"번역본에 같은 쪽이 없어 대사 {blocks.Count}곳을 번역해 넣었다냥", log.FinalOf(lone).Stage);
+        Assert.DoesNotContain("그대로 뒀다냥", log.FinalOf(lone).Stage);
+    }
+
+    [Fact]
+    public async Task Run_WithoutATranslationEngine_LeavesTheTextInItsLanguage_AndSaysSoOnce()
+    {
+        // 번역 엔진(모델)이 없어도 작업은 돎: 못 가져온 글은 원문으로 두고 작업에 한 번만 알림
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageA(textSeed: 1));
+        var lone1 = Save(t.At("vol1", "02.png"), PageB(textSeed: 2));
+        var lone2 = Save(t.At("vol1", "03.png"), PageC(textSeed: 3));
+        Save(t.At("ko", "k.png"), PageA(textSeed: 11));
+        var s = Settings(t, t.At("ko"));
+        using var runner = Runner(s, t);
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a, lone1, lone2], log, CancellationToken.None);
+
+        var ends = new[] { log.FinalOf(lone1), log.FinalOf(lone2) };
+        Assert.All(ends, e => Assert.Null(e.Error));
+        Assert.All(ends, e => Assert.Contains("번역본에 같은 쪽이 없어 그대로 뒀다냥", e.Stage));
+        Assert.Single(ends, e => e.Stage.Contains("못 옮긴 글을 번역하지 못해 원문으로 뒀다냥 — 번역 엔진 모델이 아직 없다냥"));
+        using var baseB = PageB(2);
+        using var kept = ImgIo.Read(PipelineRunner.AsIsPathFor(PipelineRunner.OutputPathFor(s, lone1), lone1), ImreadModes.Grayscale);
+        AssertSamePixels(baseB, kept);
+    }
+
+    [Fact]
+    public async Task Run_WithTheFillTurnedOff_LeavesTheTextAsBefore()
+    {
+        using var t = new TempDir();
+        var a = BarPair(t);
+        var s = Settings(t, t.At("ko"));
+        s.EditionFillTranslate = false;
+        var seen = new List<PipelineRunner.TranslateCall>();
+        using var runner = Runner(s, t);
+        runner.TranslatePageOverride = call => FillStub(call, seen);
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Empty(seen);
+        Assert.Contains("글 1곳을 옮기고 1곳은 그대로 뒀다냥", log.FinalOf(a).Stage);
+        Assert.DoesNotContain("번역하지 못해", log.FinalOf(a).Stage);
+        Assert.Empty(LetterSidecar.Load(PipelineRunner.OutputPathFor(s, a))!.Blocks);
+    }
+
+    [Fact]
+    public async Task Run_WhenTheTranslationOfTheLeftoverFails_ThatPageKeepsTheBroughtText_AndSaysWhy()
+    {
+        using var t = new TempDir();
+        var a = BarPair(t);
+        var s = Settings(t, t.At("ko"));
+        using var runner = Runner(s, t);
+        runner.TranslatePageOverride = _ => throw new InvalidOperationException("번역기 오류");
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        var end = log.FinalOf(a);
+        Assert.Null(end.Error);                                                    // 그 쪽의 실패가 아님
+        Assert.Contains("못 옮긴 글을 번역하지 못해 원문으로 뒀다냥 — 번역기 오류", end.Stage);
+        Assert.Contains("글 1곳을 옮기고 1곳은 그대로 뒀다냥", end.Stage);
+        using var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, a), ImreadModes.Grayscale);
+        using var donor = PageC(11, barX: LowerText.Right - 15);
+        Assert.Equal(0, Differ(result, donor, UpperInside));                        // 가져온 글은 지킴
+    }
+
+    [Fact]
+    public async Task Run_StoppedWhileTranslatingTheLeftover_Stops()
+    {
+        // [멈추기]는 번역 실패로 삼키지 않음 (작업이 멈춤)
+        using var t = new TempDir();
+        var a = BarPair(t);
+        var s = Settings(t, t.At("ko"));
+        using var stop = new CancellationTokenSource();
+        using var runner = Runner(s, t);
+        runner.TranslatePageOverride = _ => { stop.Cancel(); throw new OperationCanceledException(stop.Token); };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.RunAsync([a], new ProgressLog(), stop.Token));
     }
 }

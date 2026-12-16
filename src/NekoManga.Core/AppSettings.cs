@@ -50,6 +50,8 @@ public class AppSettings
     /// <summary>결과 창·검수 표로 고친 번역은 다시 돌려도 그대로 둠 (사용자 결정). 끄면 전부 새 번역</summary>
     /// <remarks>고친 글 = 식자 정보에 남은 번역기 글(TextBlockInfo.Machine)과 다른 글. 이 기능 전의 결과는 알 수 없어 못 지킴</remarks>
     public bool TranslateKeepEdited { get; set; } = true;
+    /// <summary>번역본에서 말풍선을 가져올 때 못 가져온 대사(검열이 닿은 글·짝 없는 쪽 등)는 번역해서 넣음 (효과음은 그대로)</summary>
+    public bool EditionFillTranslate { get; set; } = true;
     /// <summary>작업이 끝나면 화 전체 검수도 함 (시험 중, 기본 끔)</summary>
     /// <remarks>
     /// 끝난 장의 원문·번역을 LLM 번역기에 통째로 보내 이름·용어·말투가 쪽마다 흔들린 줄만 고침 (ChapterReview)

@@ -310,6 +310,20 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         catch { img.Dispose(); throw; }
     }
 
+    /// <summary>블록이 정해 준 자리 가운데 하나와 겹치는지 (겹친 넓이가 둘 중 작은 쪽의 절반 이상)</summary>
+    internal static bool InAny(Rect block, IReadOnlyList<Rect> places)
+    {
+        foreach (var p in places)
+        {
+            var both = block & p;
+            if (both.Width <= 0 || both.Height <= 0) continue;
+            long shared = (long)both.Width * both.Height;
+            long smaller = Math.Min((long)block.Width * block.Height, (long)p.Width * p.Height);
+            if (shared * 2 >= smaller) return true;
+        }
+        return false;
+    }
+
     /// <summary>한 쪽을 처리함. 글자 지운 그림을 workDir에 저장하고 블록·번역을 돌려줌</summary>
     /// <param name="workDir">작업 폴더 (글자 지운 그림·다시 그릴 자리 마스크를 저장)</param>
     /// <param name="stem">작업 폴더에 남길 중간 파일 이름 (확장자 없이). 비우면 원고 이름, 러너는 결과물 이름을 넘겨 01.jpg·01.png가 안 덮이게 함</param>
@@ -318,10 +332,12 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="eraseFor">글만 다시 지울 때 넘기는 식자 블록 (이때는 번역기를 안 부르고 돌려주는 블록은 빔). 지울 블록은 이것이 정함 (<see cref="LetteredAs"/>)</param>
     /// <param name="order">이 쪽의 차례 (0부터). 번역이 쪽 차례대로 돌지 않아 앞 쪽 문맥을 차례가 앞인 쪽에서 고르려고 받음</param>
     /// <param name="sfxRegions">효과음 자리 (쪽을 0~1000으로 잰 값, Carrot 방식) — 겹친 블록은 원문 그대로 둠. null이면 거르지 않음</param>
+    /// <param name="only">번역할 자리 (쪽 좌표). 있으면 이 자리와 겹치는 블록만 다루고 나머지 글은 그대로 둠 (번역본에서 못 가져온 글만 번역할 때). null이면 전부</param>
     /// <returns>글자 지운 그림 경로·블록·다시 그릴 자리 마스크 (<see cref="PageTranslation"/>)</returns>
     public async Task<PageTranslation> TranslatePageAsync(
         string imagePath, string workDir, IProgress<string>? status, CancellationToken ct, string? stem = null,
-        string? nextImagePath = null, IReadOnlyList<TextBlockInfo>? previous = null, IReadOnlyList<TextBlockInfo>? eraseFor = null, int? order = null, IReadOnlyList<Rect2d>? sfxRegions = null)
+        string? nextImagePath = null, IReadOnlyList<TextBlockInfo>? previous = null, IReadOnlyList<TextBlockInfo>? eraseFor = null, int? order = null, IReadOnlyList<Rect2d>? sfxRegions = null,
+        IReadOnlyList<Rect>? only = null)
     {
         bool eraseOnly = eraseFor != null;
         int at = order ?? _calls;   // 이 쪽의 차례 (안 주면 부른 순서)
@@ -336,7 +352,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         var detBlocks = page.DetBlocks;
         var blocks = page.Blocks;
         // 늦은 단계: 남는 목소리 꼴 글·놓친 글만 본 단계 뒤에 따로 다룸
-        bool lateOn = LateBlocks.On(settings, TranslatorOverride != null || TranslatorFactory.IsLlm(settings));
+        // 정해 준 자리만 다루는 부름은 늦은 단계를 안 돎 (그 밖의 글은 건드리지 않음)
+        bool lateOn = only == null && LateBlocks.On(settings, TranslatorOverride != null || TranslatorFactory.IsLlm(settings));
         var lateVoice = new List<(DetectedBlock Box, string Text)>();   // 풍선 밖 효과음으로 빠진 목소리 꼴 블록
         var lateAgain = new List<Rect>();                               // 다시 지울 때 첫 감지에 있는 늦은 블록
         var lateSeek = new List<TextBlockInfo>();                       // 다시 지울 때 다시 감지해야 찾는 늦은 블록
@@ -408,6 +425,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             {
                 var (b, text) = blocks[k];
                 var rect = new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1);
+                // 정해 준 자리 밖의 글은 그대로 둠 (번역본에서 이미 가져온 글 등)
+                if (only != null && !InAny(rect, only)) { keptAsIs.Add(rect); continue; }
                 // 그대로 둘 글이면 옆 블록 지우기에 안 걸리게 자리만 남김
                 if (asDrawn[k]) { titleKept++; keptAsIs.Add(rect); continue; }
                 // 효과음 자리와 겹친 블록은 원문 그대로 (번역·지우기·식자 안 함, 사용자 결정)
