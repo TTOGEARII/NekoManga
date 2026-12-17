@@ -1703,6 +1703,7 @@
   "번역본에 같은 쪽이 없어 그대로 뒀다냥": "No matching page in the translated edition — left as it is",
   "번역본의 같은 쪽을 겹쳐 맞추지 못해 그대로 뒀다냥": "Could not line this page up with the translated edition — left as it is",
   "검열 감지가 실패해 이 장은 감지기 없이 봤다냥": "Censor detection failed — this page was checked without it",
+  "글 자리 짝짓기가 실패해 이 장은 전의 방식으로만 옮겼다냥": "Text-region matching failed — this page used only the earlier method",
   "표지는 번역본 표지를 통째로 썼다냥": "Used the cover of the translated edition as it is",
   "글 {0}곳을 옮기지 못해 그대로 뒀다냥 (번역본의 검열 자국이 닿은 글 등)": "Could not take {0} text spots — left as they are (text touched by the translated edition's censor marks etc.)",
   "옮길 글 없음 — 원본 그대로다냥": "Nothing to take — the original as it is",

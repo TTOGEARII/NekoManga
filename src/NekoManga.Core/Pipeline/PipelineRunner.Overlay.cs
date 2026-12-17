@@ -149,17 +149,49 @@ public partial class PipelineRunner
             using var seen = tone == null ? null : EditionOverlay.WithTone(page, EditionOverlay.InverseTone(tone));
             using var toned = tone == null ? null : EditionOverlay.WithTone(donor, tone);
             DumpDonor(pg, seen ?? page, donor, toned ?? donor);
-            using var plan = PlanTraced(pg, seen ?? page, donor, mask, blocks, cover, CensorFor(cx, pg, donor));
+            var censor = CensorFor(cx, pg, donor);
+            using var plan = PlanTraced(pg, seen ?? page, donor, mask, blocks, cover, censor);
             DumpPlan(pg, plan, mask);
+            bool PlanMoved(int k) => plan.Sites[k].Outcome is OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece;
             // 두 판이 다른데 못 옮긴 자리 (두 판에 같은 글은 안 셈)
-            var leftAt = plan.Sites.Where(s => s.Outcome is not (OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece or OverlayOutcome.SameInBoth or OverlayOutcome.NoInk)
-                && s.Piece != PieceCheck.SameText).Select(s => s.Box).ToList();
-            // 옮길 글이 없으면 받은 그림 그대로
-            if (plan.Moved == 0) return new OverlayDone(work, 0, leftAt.Count, leftAt, OverlayLeft.Sites);
-            EditionOverlay.Paste(page, toned ?? donor, plan.CopyMask);
-            // 도려낸 검열 자리 밑에 남은 받는 쪽 획은 둘레 그림으로 메움
-            EditionOverlay.Mend(page, plan.Fill);
-            return new OverlayDone(SaveOverlaid(cx, pg, page), plan.Moved, leftAt.Count, leftAt, OverlayLeft.Sites);
+            var left = Enumerable.Range(0, plan.Sites.Count).Where(k => plan.Sites[k].Outcome is not (OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece or OverlayOutcome.SameInBoth or OverlayOutcome.NoInk)
+                && plan.Sites[k].Piece != PieceCheck.SameText).ToList();
+            var swaps = new List<RegionSwap>();
+            try
+            {
+                // 한국어판이 칸을 옮겨 앉혀 그 자리만 어긋난 블록 (전의 방식이 옮긴 블록도 그 어긋남만큼 당겨 갈아 끼워 봄)
+                var shifted = EditionOverlay.ShiftedBlocks(seen ?? page, donor, mask, blocks);
+                // 갈아 끼워 볼 자리: 못 옮긴 자리(규칙이 새 글 없음을 보고 그만둔 자리는 빼고)와 어긋난 블록 — 규칙이 검열 자국을 보고 그만둔 자리는 안 봄
+                var tryAgain = Enumerable.Range(0, plan.Sites.Count).Where(k =>
+                    !(plan.Sites[k].Piece == PieceCheck.MarkOverText && plan.Sites[k].Mark is not (PieceMark.None or PieceMark.Far))
+                    && (shifted.Any(m => m.Site == k) ? plan.Sites[k].Outcome != OverlayOutcome.NoInk : left.Contains(k) && plan.Sites[k].Piece != PieceCheck.NoNewText)).ToList();
+                if (tryAgain.Count > 0) swaps = SwapLeft(cx, pg, seen ?? page, donor, cover, mask, plan, tryAgain, censor, shifted);
+            }
+            // 덧붙인 걸음이 실패하면 전의 방식의 결과만 씀
+            catch (Exception ex) when (ex is not OperationCanceledException || !cx.Ct.IsCancellationRequested)
+            {
+                foreach (var w in swaps) w.Dispose();
+                swaps = [];
+                Warn(cx, pg, Loc.T("글 자리 짝짓기가 실패해 이 장은 전의 방식으로만 옮겼다냥"));
+            }
+            try
+            {
+                // 전의 방식이 옮긴 블록을 갈아 끼웠으면 그 블록만 가져온 덩어리는 버림 (그 상자 안은 덮어씀)
+                var redone = swaps.Select(w => w.Site).Where(PlanMoved).ToHashSet();
+                using var copy = redone.Count == 0 ? null : EditionOverlay.WithoutSites(plan.CopyMask, plan.Sites, redone);
+                var leftAt = left.Where(k => !swaps.Any(w => w.Site == k)).Select(k => plan.Sites[k].Box).ToList();
+                int moved = plan.Moved + swaps.Count(w => !PlanMoved(w.Site));
+                // 옮길 글이 없으면 받은 그림 그대로
+                if (moved == 0) return new OverlayDone(work, 0, leftAt.Count, leftAt, OverlayLeft.Sites);
+                EditionOverlay.Paste(page, toned ?? donor, copy ?? plan.CopyMask);
+                // 도려낸 검열 자리 밑에 남은 받는 쪽 획은 둘레 그림으로 메움
+                EditionOverlay.Mend(page, plan.Fill);
+                // 전의 방식이 옮긴 픽셀은 덮지 않음 (갈아 끼운 어긋난 블록의 상자 안은 덮음)
+                using var keep = redone.Count == 0 ? null : EditionOverlay.Blanked(copy, page.Size(), redone.Select(k => plan.Sites[k].Box));
+                EditionOverlay.PasteSwaps(page, toned ?? donor, swaps, keep ?? plan.CopyMask);
+                return new OverlayDone(SaveOverlaid(cx, pg, page), moved, leftAt.Count, leftAt, OverlayLeft.Sites);
+            }
+            finally { foreach (var w in swaps) w.Dispose(); }
         }, cx.Ct);
         return await FillLeftAsync(cx, pg, done, earlier);
     }
@@ -352,6 +384,62 @@ public partial class PipelineRunner
             if (plan.Censor != null) ImgIo.Write(Path.Combine(dir, stem + ".censor.png"), plan.Censor);
             File.WriteAllLines(Path.Combine(dir, stem + ".sites.txt"),   // loc:none
                 plan.Sites.Select(s => $"{s.Box.X},{s.Box.Y},{s.Box.Width},{s.Box.Height} {s.Outcome} closed={s.Closed} piece={s.Piece} cut={s.Cut} mark={s.Mark} second={s.Second}"));
+        }
+        catch { }   // 진단 파일을 못 써도 작업은 그대로
+    }
+
+    /// <summary>못 옮긴 자리를 두 판의 글자 감지 자리끼리 갈아 끼울 자리로 정함 (번역본 쪽에도 글자 감지기를 돌림)</summary>
+    /// <param name="basePage">옮길 자리를 본 받는 쪽</param>
+    /// <param name="donor">겹쳐 맞춘 번역본 쪽</param>
+    /// <param name="left">못 옮긴 자리 번호</param>
+    /// <param name="censor">번역본 검열 감지 (계획이 안 구했으면 여기서 구함, 없으면 null)</param>
+    /// <param name="shifted">그 자리만 어긋난 블록 (진단 덤프에 적음)</param>
+    private List<RegionSwap> SwapLeft(RunContext cx, ReviewPage pg, Mat basePage, Mat donor, Mat? cover, Mat mask, OverlayPlan plan, List<int> left, Func<Mat?>? censor,
+        List<(int Site, Rect Box, Point Shift)> shifted)
+    {
+        // 번역본은 글 마스크만 씀 (블록은 안 나눔)
+        var donorMask = OverlayDetectOverride != null ? OverlayDetectOverride(donor).TextMask : cx.OverlayDetector!.Detect(donor).TextMask;
+        using (donorMask)
+        {
+            // 계획이 검열 감지기에 안 물었으면 여기서 한 번 (계획과 같은 꼴로 고침)
+            var found = plan.CensorAsked ? null : EditionOverlay.CensorMask(censor?.Invoke(), donor.Size());
+            try
+            {
+                var why = Environment.GetEnvironmentVariable("NEKO_OVERLAY_DBG") is { Length: > 0 } ? shifted.Select(m => $"shifted {m.Site} {m.Shift.X},{m.Shift.Y}").ToList() : null;   // loc:none
+                var swaps = EditionOverlay.SwapRegions(basePage, donor, cover, mask, plan.Sites.Select(s => s.Box).ToList(), left, donorMask, plan.Censor ?? found, why, plan.Bars);
+                // 전의 방식이 옮긴 블록은 그 어긋남만큼 당겨 갈아 끼울 때만 바꿈 (제자리로 갈아 끼우면 전의 결과 그대로)
+                foreach (var w in swaps.Where(w => !EditionOverlay.UsesSwap(plan.Sites[w.Site], w)).ToList())
+                {
+                    why?.Add($"skip {w.Site} shift={w.Shift.X},{w.Shift.Y} kept earlier");   // loc:none
+                    swaps.Remove(w);
+                    w.Dispose();
+                }
+                DumpSwaps(pg, swaps, donorMask, why);
+                return swaps;
+            }
+            finally { found?.Dispose(); }
+        }
+    }
+
+    /// <summary>진단용: NEKO_OVERLAY_DBG면 갈아 끼운 자리(자리 번호·어긋남·픽셀 수)와 번역본 글 마스크를 남김</summary>
+    private static void DumpSwaps(ReviewPage pg, List<RegionSwap> swaps, Mat donorMask, List<string>? why)
+    {
+        if (Environment.GetEnvironmentVariable("NEKO_OVERLAY_DBG") is not { Length: > 0 } dir) return;
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var stem = Path.GetFileNameWithoutExtension(pg.File);
+            ImgIo.Write(Path.Combine(dir, stem + ".donortext.png"), donorMask);
+            using var all = new Mat(donorMask.Size(), MatType.CV_8UC1, Scalar.All(0));
+            foreach (var w in swaps)
+                using (var at = new Mat(all, w.Window))
+                {
+                    Cv2.BitwiseOr(at, w.Mask, at);
+                    if (w.Erase != null) Cv2.BitwiseOr(at, w.Erase, at);
+                }
+            ImgIo.Write(Path.Combine(dir, stem + ".swap.png"), all);
+            File.WriteAllLines(Path.Combine(dir, stem + ".swaps.txt"),   // loc:none
+                swaps.Select(w => $"{w.Site} shift={w.Shift.X},{w.Shift.Y} px={Cv2.CountNonZero(w.Mask)}" + (w.Erase != null ? $" erase={Cv2.CountNonZero(w.Erase)}" : "")).Concat(why ?? []));   // loc:none
         }
         catch { }   // 진단 파일을 못 써도 작업은 그대로
     }

@@ -221,6 +221,88 @@ public class EditionOverlayRunTests
         Assert.DoesNotContain("그대로 뒀다냥", log.FinalOf(a).Stage);
     }
 
+
+    private static readonly Rect PanelText = new(390, 1000, 120, 240);
+
+    /// <summary>칸 옮긴 쪽: 위에 그림 띠와 풍선, 아래에 옅은 선이 지나가는 톤 칸과 그 위의 글 (글 둘레 80px은 선 없는 톤 — 어긋나도 조각째 가져가짐).
+    /// shift면 아래 칸(글째)만 오른쪽으로 그만큼 옮겨 앉힘 (한국어판이 칸을 옮긴 판)</summary>
+    private static Mat PanelPage(int textSeed, int shift = 0)
+    {
+        var img = White();
+        Art(img, new Rect(50, 50, 900, 200), seed: 5);
+        Bubble(img, UpperBubble);
+        Glyphs(img, UpperText, textSeed);
+        using var panel = new Mat(450, 800, MatType.CV_8UC1, Scalar.All(140));
+        var rnd = new Random(8);
+        for (int k = 0; k < 30; k++)
+            Cv2.Line(panel, new Point(rnd.Next(800), rnd.Next(450)), new Point(rnd.Next(800), rnd.Next(450)), Scalar.All(210), 2, LineTypes.AntiAlias);
+        Cv2.Rectangle(panel, Grow(new Rect(PanelText.X - 100, PanelText.Y - 820, PanelText.Width, PanelText.Height), 80), Scalar.All(140), -1);
+        using (var slot = new Mat(img, new Rect(100 + shift, 820, 800, 450))) panel.CopyTo(slot);
+        Glyphs(img, new Rect(PanelText.X + shift, PanelText.Y, PanelText.Width, PanelText.Height), textSeed + 100);
+        return img;
+    }
+
+    /// <summary>칸 옮긴 쪽의 글자 감지 대역: 아래 글은 옮겨진 판도 잡게 블록 둘레 40px까지의 어두운 픽셀을 마스크로</summary>
+    private static (IReadOnlyList<Rect>, Mat) DetectPanel(Mat page)
+    {
+        using var gray = new Mat();
+        if (page.Channels() == 1) page.CopyTo(gray); else Cv2.CvtColor(page, gray, ColorConversionCodes.BGR2GRAY);
+        using var upper = MaskOf(gray, UpperText);
+        var mask = MaskOf(gray, Grow(PanelText, 40));
+        Cv2.BitwiseOr(mask, upper, mask);
+        return ([UpperText, PanelText], mask);
+    }
+
+    [Fact]
+    public async Task Run_ATextInAPanelTheTranslatedEditionMoved_IsTakenFromWhereItMoved_AndTheBubbleInPlaceIsAsBefore()
+    {
+        // 한국어판이 아래 칸만 오른쪽으로 30px 옮겨 앉힘: 그 칸의 글은 옮긴 만큼 당겨 가져오고, 제자리 풍선은 전의 방식 그대로 — 그대로 둔 글이 없으니 알림도 없음
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PanelPage(textSeed: 1));
+        Save(t.At("ko", "k.png"), PanelPage(textSeed: 11, shift: 30));
+        var s = Settings(t, t.At("ko"));
+        using var runner = new PipelineRunner(s) { WorkRootOverride = t.At("work"), OverlayDetectOverride = DetectPanel };
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        using var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, a), ImreadModes.Grayscale);
+        using var donor = PanelPage(11);
+        using var mine = PanelPage(1);
+        Assert.Equal(0, Differ(result, donor, UpperInside));                       // 제자리 풍선은 번역본의 글
+        Assert.Equal(0, Differ(result, donor, Grow(PanelText, 40)));               // 옮겨진 칸의 글은 옮긴 만큼 당겨 온 번역본의 글 (어긋난 채 가져온 전의 조각은 버림)
+        Assert.Equal(0, Differ(result, mine, new Rect(0, 0, W, 280)));             // 그림 띠는 받은 그림 그대로
+        Assert.DoesNotContain("그대로 뒀다냥", log.FinalOf(a).Stage);
+    }
+
+
+    [Fact]
+    public async Task Run_WhenMatchingTextRegionsFails_ThePageKeepsWhatTheEarlierWayMoved_AndSaysSo()
+    {
+        // 번역본 쪽의 글자 감지가 던짐(모델·그래픽카드 오류): 그 쪽은 전의 방식으로 옮긴 것만 저장하고 알림, 작업은 안 멈춤
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PanelPage(textSeed: 1));
+        Save(t.At("ko", "k.png"), PanelPage(textSeed: 11, shift: 30));
+        var s = Settings(t, t.At("ko"));
+        int calls = 0;
+        using var runner = new PipelineRunner(s)
+        {
+            WorkRootOverride = t.At("work"),
+            OverlayDetectOverride = p => ++calls == 1 ? DetectPanel(p) : throw new InvalidOperationException("gpu"),   // loc:none
+        };
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        using var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, a), ImreadModes.Grayscale);
+        using var donor = PanelPage(11);
+        using var mine = PanelPage(1);
+        Assert.Equal(0, Differ(result, donor, UpperInside));                       // 전의 방식이 옮긴 풍선은 그대로 옴
+        Assert.Contains("글 자리 짝짓기가 실패해", log.FinalOf(a).Stage);
+    }
+
     [Fact]
     public async Task Run_ATextWithACensorBarBesideIt_ComesWithoutTheBar()
     {

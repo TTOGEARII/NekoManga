@@ -460,6 +460,81 @@ public class EditionOverlayTests
         Assert.Equal(0, Differ(result, a, new Rect(bar.X + 3, bar.Y + 3, bar.Width - 6, bar.Height - 6)));   // 막대는 안 옮김
     }
 
+
+    /// <summary>쪽 가장자리의 흰 테(border px)만 남기고 톤을 깐 쪽: 위 끝에 걸친 풍선과 왼쪽 아래 끝에 걸친 큰 풍선이 그 테로 한 면이 됨</summary>
+    private static Mat EdgeBubbles(int border, int tone = 140)
+    {
+        var img = White();
+        Cv2.Rectangle(img, new Rect(0, 0, W, H), Scalar.All(tone), -1);
+        Bubble(img, new Rect(280, -140, 440, 400));
+        Bubble(img, new Rect(-150, 1090, 600, 520));
+        // 인쇄 밖 종이의 흰 테는 풍선 테두리도 끊음
+        Cv2.Rectangle(img, new Rect(0, 0, W, H), Scalar.All(255), 2 * border);
+        return img;
+    }
+
+    private static readonly Rect EdgeText = new(440, 50, 120, 120);
+
+    [Fact]
+    public void ABubbleCutByThePageEdge_JoinedToOthersByAThinBorder_IsStillAClosedBubble()
+    {
+        // 쪽 끝에 걸친 풍선은 쪽 가장자리의 가는 흰 테로 다른 풍선과 한 면이 되어 넓이를 못 넘음. 새 글이 옛 글에서 멀어 열린 종이로는 못 옮김:
+        // 가는 목을 끊고 보면 닫힌 풍선이라 안쪽의 새 글을 통째로 가져옴
+        using var a = EdgeBubbles(4); using var b = EdgeBubbles(4);
+        Glyphs(a, EdgeText, seed: 1); Glyphs(b, new Rect(300, 30, 100, 60), seed: 2);
+        using var mask = MaskOf(a, EdgeText);
+
+        using var plan = EditionOverlay.PlanFor(a, b, mask, [EdgeText]);
+        using var result = a.Clone();
+        EditionOverlay.Paste(result, b, plan.CopyMask);
+
+        Assert.Equal(OverlayOutcome.Moved, plan.Sites[0].Outcome);
+        Assert.True(plan.Sites[0].Closed);
+        Assert.Equal(0, Differ(result, b, Everywhere));
+    }
+
+    [Fact]
+    public void ABubbleJoinedToAWidePageMargin_IsNotTakenForAClosedBubble()
+    {
+        // 넓은 여백(30px)으로 이어진 면은 가는 목이 아님: 닫힌 풍선으로 안 봄
+        using var a = EdgeBubbles(30); using var b = EdgeBubbles(30);
+        Glyphs(a, EdgeText, seed: 1); Glyphs(b, EdgeText, seed: 2);
+        using var mask = MaskOf(a, EdgeText);
+
+        using var plan = EditionOverlay.PlanFor(a, b, mask, [EdgeText]);
+
+        Assert.False(plan.Sites[0].Closed);
+    }
+
+
+    [Fact]
+    public void ABubbleSeenAgainThroughItsNeck_DoesNotLeaveABlockBesideItHalfChanged()
+    {
+        // 목을 끊고 다시 본 풍선의 안쪽에 곁 블록(풍선 테두리를 넘어 톤 위까지 걸친 글)의 획 일부가 듦: 그 블록이 반쯤 바뀌면 다시 보기를 그만둠
+        using var a = EdgeBubbles(4); using var b = EdgeBubbles(4, tone: 95);
+        var beside = new Rect(330, 140, 90, 120);
+        Glyphs(a, EdgeText, seed: 1); Glyphs(b, new Rect(300, 30, 100, 60), seed: 2);
+        Glyphs(a, beside, seed: 5); Glyphs(b, beside, seed: 6, cell: 40);
+        using var mask = MaskOf(a, EdgeText);
+        using (var more = MaskOf(a, beside)) Cv2.BitwiseOr(mask, more, mask);
+
+        using var plan = EditionOverlay.PlanFor(a, b, mask, [EdgeText, beside]);
+
+        // 곁 블록의 바뀐 받는 쪽 획 가운데 옮길 자리에 든 몫이 없거나 거의 다
+        using var changed = new Mat();
+        Cv2.Absdiff(a, b, changed);
+        Cv2.Threshold(changed, changed, 30, 255, ThresholdTypes.Binary);
+        using var ink = new Mat();
+        Cv2.Threshold(a, ink, 127, 255, ThresholdTypes.BinaryInv);
+        Cv2.BitwiseAnd(ink, changed, ink);
+        using var own = new Mat(ink, beside);
+        using var copied = new Mat();
+        using (var c = new Mat(plan.CopyMask, beside)) Cv2.BitwiseAnd(own, c, copied);
+        double part = Cv2.CountNonZero(copied) / (double)Cv2.CountNonZero(own);
+        Assert.True(part < 0.1 || part > 0.9, $"{part:0.00}");
+    }
+
+
     [Fact]
     public void OpenPaper_ABigBlockOfText_IsStillOpenPaper_AFarDifferenceStays()
     {
@@ -945,6 +1020,145 @@ public class EditionOverlayTests
 
         Assert.Equal(PieceCheck.Taken, site.Piece);
         Assert.Equal(0, Differ(result, b, Everywhere));
+    }
+
+
+    /// <summary>흰 종이 위 검은 상자의 흰 글: 번역본 상자는 오른쪽으로 extend px 넓음 (letters면 넓어진 쪽까지 흰 글, 아니면 통으로 검은 면)</summary>
+    private static (Mat Base, Mat Donor, Rect BaseBox, Rect DonorBox) WiderBlackBox(int extend, bool letters = true)
+    {
+        var baseBox = new Rect(430, 400, 140, 260);
+        var donorBox = new Rect(430, 400, 140 + extend, 260);
+        var a = White(); var b = White();
+        Cv2.Rectangle(a, baseBox, Scalar.All(0), -1);
+        Cv2.Rectangle(b, donorBox, Scalar.All(0), -1);
+        Glyphs(a, new Rect(440, 410, 120, 240), seed: 1, ink: 255);
+        Glyphs(b, new Rect(440, 410, letters ? 120 + extend : 120, 120), seed: 2, ink: 255, cell: 40);
+        return (a, b, baseBox, donorBox);
+    }
+
+    [Fact]
+    public void Piece_ATranslatedBlackBoxWiderThanTheBaseOne_OverWhitePaper_ComesWhole()
+    {
+        // 번역본의 검은 상자가 흰 종이 쪽으로 90px 넓고 흰 글이 거기까지 이어짐: 원고가 이미 희던 자리의 흰 글자도 검은 면 속 글자 꼴 구멍이라 상자는 새 글의 바탕 — 막대로 잘라 글자를 끊지 않음
+        var (a, b, _, donorBox) = WiderBlackBox(90);
+        using var _a = a; using var _b = b;
+        using var mask = MaskOf(a, new Rect(440, 410, 120, 240), lightInk: true);
+
+        var (site, result) = TryPiece(a, b, new Rect(440, 410, 120, 240), textMask: mask);
+        using var _r = result;
+
+        Assert.Equal(PieceCheck.Taken, site.Piece);
+        Assert.Equal(0, Differ(result, b, Grow(donorBox, 2)));
+    }
+
+    [Fact]
+    public void Piece_ATranslatedBlackBoxWiderWithoutLettersInTheWiderPart_ComesWhole()
+    {
+        // 번역본 상자가 흰 종이 쪽으로 90px 넓지만 넓어진 쪽엔 글자가 없음: 그래도 새 글을 품은 네모난 검은 글 상자의 일부라 같이 옴 (상자 테가 끊기지 않게)
+        var (a, b, _, donorBox) = WiderBlackBox(90, letters: false);
+        using var _a = a; using var _b = b;
+        using var mask = MaskOf(a, new Rect(440, 410, 120, 240), lightInk: true);
+
+        var (site, result) = TryPiece(a, b, new Rect(440, 410, 120, 240), textMask: mask);
+        using var _r = result;
+
+        Assert.Equal(PieceCheck.Taken, site.Piece);
+        Assert.Equal(0, Differ(result, b, Grow(donorBox, 2)));
+    }
+
+    [Fact]
+    public void Piece_ABlackBarStickingOutOfTheBox_OverWhitePaper_IsStillCutAsABar()
+    {
+        // 번역본 상자 옆구리에 굵은 검은 막대(120×30)가 붙어 삐져나옴: 상자와 합친 꼴이 네모가 아니라 글 상자로 안 봄 — 막대는 안 가져옴
+        var (a, b, baseBox, _) = WiderBlackBox(0);
+        using var _a = a; using var _b = b;
+        var bar = new Rect(baseBox.Right, baseBox.Y + 110, 120, 30);
+        Cv2.Rectangle(b, bar, Scalar.All(0), -1);
+        using var mask = MaskOf(a, new Rect(440, 410, 120, 240), lightInk: true);
+
+        var (_, result) = TryPiece(a, b, new Rect(440, 410, 120, 240), textMask: mask);
+        using var _r = result;
+
+        Assert.Equal(0, Differ(result, a, new Rect(bar.X + 12, bar.Y, bar.Width - 12, bar.Height)));
+    }
+
+
+    [Fact]
+    public void Piece_ATranslatedBlackBoxWiderThanTheBaseOne_WithLettersAcrossTheOldEdge_ComesWhole()
+    {
+        // 넓어진 쪽(40px)의 흰 글자가 모두 원래 상자 끝을 가로지름 (막힌 구멍이 아님): 원래 상자 쪽의 새 흰 글과 이어진 글자라 넓어진 쪽도 새 글의 바탕
+        var (a, b, _, donorBox) = WiderBlackBox(40);
+        using var _a = a; using var _b = b;
+        using var mask = MaskOf(a, new Rect(440, 410, 120, 240), lightInk: true);
+
+        var (site, result) = TryPiece(a, b, new Rect(440, 410, 120, 240), textMask: mask);
+        using var _r = result;
+
+        Assert.Equal(PieceCheck.Taken, site.Piece);
+        Assert.Equal(0, Differ(result, b, Grow(donorBox, 2)));
+    }
+
+    /// <summary>검은 글 상자 판정에 손으로 지은 창 (400×300): draw가 번역본 검정·흰 글을 그림, newText면 '원래 상자'(50~150) 안의 흰 획은 새 흰 먹.
+    /// 점 (100, 60)이 든 검정 면을 봄</summary>
+    private static bool IsTextBox(Action<Mat> draw, bool newText = true)
+    {
+        using var donor = new Mat(300, 400, MatType.CV_8UC1, Scalar.All(255));
+        draw(donor);
+        using var white = new Mat();
+        Cv2.Threshold(donor, white, 214, 255, ThresholdTypes.Binary);
+        using var newLight = new Mat(donor.Size(), MatType.CV_8UC1, Scalar.All(0));
+        if (newText)
+            using (var w = new Mat(white, new Rect(50, 50, 100, 150)))
+            using (var n = new Mat(newLight, new Rect(50, 50, 100, 150))) w.CopyTo(n);
+        using var blackLab = EditionOverlay.BlackRegions(donor);
+        using var inside = EditionOverlay.TextBoxArea(blackLab, blackLab.At<int>(60, 100), newLight);
+        return inside != null;
+    }
+
+    /// <summary>원래 상자(50~150)와 넓어진 쪽(150~300)이 이어진 네모 검은 상자, 원래 상자 쪽에 흰 글</summary>
+    private static void WideBox(Mat d)
+    {
+        d.Rectangle(new Rect(50, 50, 250, 150), Scalar.All(0), -1);
+        Glyphs(d, new Rect(60, 60, 80, 120), seed: 3, ink: 255);
+    }
+
+    [Fact]
+    public void TextBox_ARectangularBlackBoxWithNewWhiteLetters_IsATextBox()
+    {
+        // 네모난 검은 상자(흰 글자는 구멍)에 새 흰 글 — 넓어진 쪽까지 상자
+        Assert.True(IsTextBox(WideBox));
+    }
+
+    [Fact]
+    public void TextBox_WithoutNewWhiteText_IsNotATextBox()
+    {
+        // 새 흰 먹이 없음 (원고도 그 흰 글) — 번역본이 새 글을 쓴 상자가 아님
+        Assert.False(IsTextBox(WideBox, newText: false));
+    }
+
+    [Fact]
+    public void TextBox_WithABarStickingOut_IsNotATextBox()
+    {
+        // 상자 옆구리에 붙어 삐져나온 굵은 막대: 합친 꼴이 네모가 아님
+        Assert.False(IsTextBox(d =>
+        {
+            d.Rectangle(new Rect(50, 50, 100, 150), Scalar.All(0), -1);
+            Glyphs(d, new Rect(60, 60, 80, 120), seed: 3, ink: 255);
+            d.Rectangle(new Rect(150, 110, 150, 30), Scalar.All(0), -1);
+        }));
+    }
+
+    [Fact]
+    public void TextBox_AMosaicLikeGrid_IsNotATextBox()
+    {
+        // 상자에 이어진 촘촘한 격자(작은 네모 구멍 10px — 모자이크 꼴): 검정이 꽉 차지 않음
+        Assert.False(IsTextBox(d =>
+        {
+            WideBox(d);
+            for (int y = 54; y < 196; y += 16)
+                for (int x = 154; x < 296; x += 16) d.Rectangle(new Rect(x, y, 10, 10), Scalar.All(255), -1);
+            d.Rectangle(new Rect(50, 50, 100, 150), Scalar.All(0), 4);
+        }));
     }
 
     [Fact]
@@ -1482,6 +1696,27 @@ public class EditionOverlayTests
 
         Assert.Equal(PieceCheck.OutsideDonor, site.Piece);
         Assert.Equal(0, Differ(result, a, Everywhere));
+    }
+
+    [Fact]
+    public void Piece_ReachingWhereTheTranslatedEditionHasNoPicture_AwayFromTheText_IsTakenWithoutThatPart()
+    {
+        // 번역본 그림이 없는 자리(칸을 다시 맞춰 비게 된 아래 띠)가 조각 끝에만 걸리고 받는 쪽 글 자리에는 안 닿음: 그 띠만 빼고 가져옴
+        // (글은 블록 상자의 위쪽에만 있어 상자 아래 끝까지 자란 조각만 띠에 걸림)
+        using var a = White(); using var b = White();
+        Cv2.Rectangle(a, ToneAt, Scalar.All(140), -1); Cv2.Rectangle(b, ToneAt, Scalar.All(140), -1);
+        var glyphs = new Rect(440, 410, 120, 180);
+        Glyphs(a, glyphs, seed: 1); Glyphs(b, glyphs, seed: 2);
+        using var valid = new Mat(H, W, MatType.CV_8UC1, Scalar.All(255));
+        var none = new Rect(0, 640, W, H - 640);
+        Cv2.Rectangle(valid, none, Scalar.All(0), -1);
+
+        var (site, result) = TryPiece(a, b, ToneText, valid);
+        using var _r = result;
+
+        Assert.Equal(PieceCheck.Taken, site.Piece);
+        Assert.Equal(0, Differ(result, b, new Rect(420, 390, 160, 240)));          // 글 자리는 주는 쪽
+        Assert.Equal(0, Differ(result, a, none));                                  // 그림이 없는 띠는 받는 쪽 그대로
     }
 
     [Fact]

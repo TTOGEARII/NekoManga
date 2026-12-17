@@ -79,6 +79,8 @@ internal static partial class EditionOverlay
     /// <summary>굵은 흰 자리 잣대: 새 글이 없거나 새 글에서 먼 흰 면은 도려냄</summary>
     private const int PatchOpen = 13, PatchArea = 600, PatchFar = 200, BedMin = 40, BedMax = 120;
     private const double PatchInk = 0.005, BedGlyphs = 1.5;
+    /// <summary>검은 글 상자: 번역본 검정 면의 바깥 테두리 안이 최소 네모의 이 몫 넘게 네모이고, 검정이 그 안의 이 몫을 넘으면 (흰 글자는 구멍)</summary>
+    private const double TextBoxRect = 0.9, TextBoxSolid = 0.75;
     /// <summary>지워진 먹·뭉갠 먹 잣대 (새 글 곁·흰 자리 곁은 뺌)</summary>
     private const int PaperInk = 127, PaperMean = 190, NearNewInk = 6, NearWhite = 24, GreyClose = 15;
     /// <summary>이 크기(px)로 열면 사라지는 새 먹만 새 글의 근거로 셈</summary>
@@ -183,12 +185,17 @@ internal static partial class EditionOverlay
             if (t.Piece == null) { t.Check = PieceCheck.NoCleanCut; return t; }
             if (valid != null)
             {
-                // 주는 쪽 그림이 없는 자리에 걸친 조각은 못 가져옴
+                // 주는 쪽 그림이 없는 자리에 걸친 조각: 받는 쪽 글 자리가 닿으면 못 가져오고, 안 닿으면 그 자리만 빼고 가져옴
                 using var have = new Mat(valid, t.Win);
                 using var gap = new Mat();
                 Cv2.BitwiseNot(have, gap);
                 Cv2.BitwiseAnd(gap, t.Piece, gap);
-                if (Cv2.CountNonZero(gap) > 0) { t.Check = PieceCheck.OutsideDonor; return t; }
+                if (Cv2.CountNonZero(gap) > 0)
+                {
+                    using (var textWin = new Mat(text7, t.Win)) Cv2.BitwiseAnd(gap, textWin, gap);
+                    if (Cv2.CountNonZero(gap) > 0) { t.Check = PieceCheck.OutsideDonor; return t; }
+                    Cv2.BitwiseAnd(t.Piece, have, t.Piece);
+                }
             }
             t.Carve = new Mat(t.Win.Size, MatType.CV_8UC1, Scalar.All(0));
             t.Bars = new Mat(t.Win.Size, MatType.CV_8UC1, Scalar.All(0));
@@ -1495,7 +1502,10 @@ internal static partial class EditionOverlay
             newLimit = own.Count == 0 ? BarThickMin : Math.Max(BarThickMin, BarThick * Quantile(own, 0.5));
         }
         var bounds = new Rect(0, 0, darkOut.Width, darkOut.Height);
-        var kind = new int[n];   // 0 글, 1 막대, 2 톤, 3 막대 곁 조각 후보, 4 바짝 붙어야 조각
+        var kind = new int[n];   // 0 글, 1 막대, 2 톤, 3 막대 곁 조각 후보, 4 바짝 붙어야 조각, 5 검은 글 상자의 일부
+        // 번역본 검정의 이어진 면 번호와 면마다 검은 글 상자인지 (처음 물을 때 셈)
+        using var blackLab = BlackRegions(bw);
+        var boxes = new Dictionary<int, Mat?>();
         using var k11 = Ellipse(11);
         using var k3 = Ellipse(3);
         for (int k = 1; k < n; k++)
@@ -1529,6 +1539,14 @@ internal static partial class EditionOverlay
                     Cv2.BitwiseOr(bedHere, filled, bedHere);
                     continue;
                 }
+            }
+            // 새 흰 글을 품은 검은 글 상자의 일부 (원고 상자보다 넓어진 자리·테 — 그 자리 흰 글자는 원고도 희어 새 흰 먹이 아님): 막대로 안 봄
+            if (InTextBox(comp, box, blackLab, boxes, newLight))
+            {
+                kind[k] = 5;
+                using var bedHere = new Mat(beds, box);
+                Cv2.BitwiseOr(bedHere, comp, bedHere);
+                continue;
             }
             // 둘레(1.5~5.5px)의 흰 몫
             double edge = 1;
@@ -1644,13 +1662,14 @@ internal static partial class EditionOverlay
                     int* l = (int*)lab.Ptr(y);
                     byte* g = (byte*)grow.Ptr(y);
                     for (int x = 0; x < cols; x++)
-                        if (g[x] != 0 && l[x] > 0 && kind[l[x]] != 2) reached.Add(l[x]);
+                        if (g[x] != 0 && l[x] > 0 && kind[l[x]] is not (2 or 5)) reached.Add(l[x]);
                 }
             }
             foreach (int k in reached) kind[k] = 1;
             barMask.SetTo(Scalar.All(0));
             PaintKinds(lab, kind, 1, barMask);
         }
+        foreach (var inside in boxes.Values) inside?.Dispose();
         Cv2.BitwiseOr(bars, barMask, bars);
         // 톤이 바뀐 면은 검지 않은 픽셀만 (면 안의 검은 획은 새 글)
         using var toneMask = new Mat(darkOut.Size(), MatType.CV_8UC1, Scalar.All(0));
@@ -1661,6 +1680,80 @@ internal static partial class EditionOverlay
             Cv2.BitwiseAnd(toneMask, notBlack, toneMask);
         }
         Cv2.BitwiseOr(tones, toneMask, tones);
+    }
+
+
+    /// <summary>번역본 검정(Black 이하)의 이어진 면 번호 (창 크기, CV_32S)</summary>
+    internal static Mat BlackRegions(Mat bw)
+    {
+        using var black = new Mat();
+        Cv2.Threshold(bw, black, Black, 255, ThresholdTypes.BinaryInv);
+        var lab = new Mat();
+        Cv2.ConnectedComponents(black, lab, PixelConnectivity.Connectivity8, MatType.CV_32S);
+        return lab;
+    }
+
+    /// <summary>덩어리가 새 흰 글을 품은 검은 글 상자의 일부인지 (가장 많이 겹치는 번역본 검정 면을 봄)</summary>
+    /// <param name="comp">덩어리 (box 크기)</param>
+    /// <param name="box">덩어리 둘레 상자 (창 좌표)</param>
+    /// <param name="blackLab">번역본 검정의 이어진 면 번호 (창 크기)</param>
+    /// <param name="boxes">면마다 글 상자의 바깥 테두리 안 (글 상자가 아니면 null — 여기에 모아 둠, 호출자가 해제)</param>
+    private static bool InTextBox(Mat comp, Rect box, Mat blackLab, Dictionary<int, Mat?> boxes, Mat newLight)
+    {
+        var count = new Dictionary<int, int>();
+        using (var labHere = new Mat(blackLab, box))
+            unsafe
+            {
+                for (int y = 0; y < box.Height; y++)
+                {
+                    int* l = (int*)labHere.Ptr(y);
+                    byte* c = (byte*)comp.Ptr(y);
+                    for (int x = 0; x < box.Width; x++)
+                        if (c[x] != 0 && l[x] > 0) count[l[x]] = count.GetValueOrDefault(l[x]) + 1;
+                }
+            }
+        if (count.Count == 0) return false;
+        int region = count.MaxBy(kv => kv.Value).Key;
+        if (!boxes.TryGetValue(region, out var inside)) boxes[region] = inside = TextBoxArea(blackLab, region, newLight);
+        return inside != null;
+    }
+
+    /// <summary>번역본 검정 면 하나가 새 흰 글을 품은 검은 글 상자면 그 바깥 테두리 안을 돌려줌</summary>
+    /// <remarks>테두리 안이 거의 네모(TextBoxRect)이고, 검정이 TextBoxSolid 몫 넘고(흰 글자는 구멍 — 모자이크 격자·빗금은 덜 참), 원고가 검던 자리의 새 흰 먹(가는 획)을 품을 때.
+    /// 상자에 붙어 삐져나온 막대는 네모를 깨뜨려 글 상자로 안 봄</remarks>
+    /// <param name="blackLab">번역본 검정의 이어진 면 번호 (창 크기)</param>
+    /// <param name="region">면 번호</param>
+    /// <returns>테두리 안 마스크 (창 크기, 호출자가 해제 — 글 상자가 아니면 null)</returns>
+    internal static Mat? TextBoxArea(Mat blackLab, int region, Mat newLight)
+    {
+        var inside = new Mat(blackLab.Size(), MatType.CV_8UC1, Scalar.All(0));
+        int px;
+        Point[][] outline;
+        using (var part = new Mat())
+        {
+            Cv2.InRange(blackLab, new Scalar(region), new Scalar(region), part);
+            px = Cv2.CountNonZero(part);
+            Cv2.FindContours(part, out outline, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+            Cv2.DrawContours(inside, outline, -1, Scalar.All(255), -1);
+        }
+        int area = Cv2.CountNonZero(inside);
+        bool ok = area >= MinInk && px >= TextBoxSolid * area;
+        if (ok)
+        {
+            // 네모다움: 테두리 안 넓이 / 그 점들을 두르는 최소 네모
+            var rect = Cv2.MinAreaRect(outline.SelectMany(c => c).ToArray());
+            ok = area >= TextBoxRect * rect.Size.Width * rect.Size.Height;
+        }
+        if (ok)
+            using (var held = new Mat())
+            {
+                Cv2.BitwiseAnd(inside, newLight, held);
+                int ink = ThinInk(held);
+                ok = ink >= MinInk && ink >= PatchInk * area;
+            }
+        if (ok) return inside;
+        inside.Dispose();
+        return null;
     }
 
     /// <summary>자국 가운데 넓고 굵은 덩어리만 남김</summary>
