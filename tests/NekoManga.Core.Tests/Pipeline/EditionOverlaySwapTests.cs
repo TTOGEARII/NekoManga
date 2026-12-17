@@ -177,6 +177,190 @@ public class EditionOverlaySwapTests
         Assert.Equal(onlyKept.Width * onlyKept.Height, Cv2.CountNonZero(new Mat(kept, onlyKept)));
     }
 
+
+    [Fact]
+    public void WithoutSites_JudgesPiecesByTheirShapeBeforeTheStrayInkWasTakenOut()
+    {
+        // 조각에서 떠돌이 먹을 빼면 한 덩어리가 끊길 수 있음: 덩어리 주인은 빼기 전 꼴(옮길 자리 ∪ 떠돌이)로 봐 계속 옮기는 블록과 이어진 쪽을 안 버림
+        using var copy = new Mat(600, 600, MatType.CV_8UC1, Scalar.All(0));
+        var nearShifted = new Rect(20, 20, 80, 80);
+        var nearKept = new Rect(300, 20, 80, 80);
+        var bridge = new Rect(100, 50, 200, 6);                                     // 두 덩어리를 잇던 떠돌이 먹 (빼고 나면 끊김)
+        copy.Rectangle(nearShifted, Scalar.All(255), -1);
+        copy.Rectangle(nearKept, Scalar.All(255), -1);
+        using var joined = copy.Clone();
+        joined.Rectangle(bridge, Scalar.All(255), -1);
+        var sites = new List<OverlaySite>
+        {
+            new(new Rect(30, 30, 40, 40), OverlayOutcome.MovedAsPiece, false),    // 빼는 블록
+            new(new Rect(310, 30, 40, 40), OverlayOutcome.MovedAsPiece, false),   // 계속 옮기는 블록
+        };
+
+        using var split = EditionOverlay.WithoutSites(copy, sites, new HashSet<int> { 0 });
+        using var whole = EditionOverlay.WithoutSites(copy, sites, new HashSet<int> { 0 }, joined);
+
+        Assert.Equal(0, Cv2.CountNonZero(new Mat(split, nearShifted)));             // (끊긴 꼴로 보면 버려짐)
+        Assert.Equal(nearShifted.Width * nearShifted.Height, Cv2.CountNonZero(new Mat(whole, nearShifted)));
+        Assert.Equal(0, Cv2.CountNonZero(new Mat(whole, bridge)));                  // 잇던 떠돌이는 그대로 안 옮김
+    }
+
+
+    [Fact]
+    public void WithoutStale_DropsTheEarlierCopyWhereTheShiftedSwapTookItsTextFrom()
+    {
+        // 어긋남 (30,0)으로 갈아 끼운 자리: 번역본의 그 글은 원래 자리(얹을 자리 + 30)에 있고 전의 방식이 그 자리를 그대로 옮겼음 →
+        // 그 자리를 옮길 자리에서 빼 두 겹이 안 되게. 계속 옮기는 다른 블록의 상자 둘레는 그대로
+        using var copy = new Mat(400, 400, MatType.CV_8UC1, Scalar.All(0));
+        var pasted = new Rect(100, 100, 60, 40);
+        var stale = new Rect(130, 100, 60, 40);
+        var elsewhere = new Rect(200, 300, 50, 50);
+        copy.Rectangle(stale, Scalar.All(255), -1);
+        copy.Rectangle(elsewhere, Scalar.All(255), -1);
+        using var mask = new Mat(60, 80, MatType.CV_8UC1, Scalar.All(0));
+        mask.Rectangle(new Rect(10, 10, 60, 40), Scalar.All(255), -1);
+        var swaps = new List<RegionSwap> { new(0, new Rect(90, 90, 80, 60), new Point(30, 0), mask) };
+        var sites = new List<OverlaySite>
+        {
+            new(pasted, OverlayOutcome.MovedAsPiece, false),                       // 갈아 끼운 블록
+            new(elsewhere, OverlayOutcome.Moved, false),                           // 계속 옮기는 블록 (멂)
+            new(new Rect(185, 95, 20, 50), OverlayOutcome.MovedAsPiece, false),    // 계속 옮기는 블록 — 원래 글 자리 끝에 걸침
+        };
+
+        using var kept = EditionOverlay.WithoutStale(copy, sites, swaps);
+
+        Assert.Equal(0, Cv2.CountNonZero(new Mat(kept, new Rect(130, 100, 47, 40))));          // 원래 글 자리는 뺌
+        Assert.Equal(13 * 40, Cv2.CountNonZero(new Mat(kept, new Rect(177, 100, 13, 40))));    // 걸친 블록 상자 둘레 8px 안은 그대로
+        Assert.Equal(50 * 50, Cv2.CountNonZero(new Mat(kept, elsewhere)));
+    }
+
+
+    [Fact]
+    public void WithoutStale_AlsoClearsWhereTheShiftedSwapLaysItsText()
+    {
+        // 어긋남 (30,0)으로 갈아 끼울 자리에 전의 방식이 어긋난 번역본을 깔아 둠: 그 픽셀은 덮지 않는 자리라 바른 획이 막혀 흰 띠로 빠짐 →
+        // 얹을 자리(갈아 끼울 마스크)도 옮길 자리에서 뺌. 계속 옮기는 블록의 상자 둘레는 그대로
+        using var copy = new Mat(400, 400, MatType.CV_8UC1, Scalar.All(0));
+        copy.Rectangle(new Rect(100, 100, 60, 40), Scalar.All(255), -1);
+        using var mask = new Mat(60, 80, MatType.CV_8UC1, Scalar.All(0));
+        mask.Rectangle(new Rect(10, 10, 60, 40), Scalar.All(255), -1);
+        var swaps = new List<RegionSwap> { new(0, new Rect(90, 90, 80, 60), new Point(30, 0), mask) };
+        var sites = new List<OverlaySite>
+        {
+            new(new Rect(100, 100, 60, 40), OverlayOutcome.NotOnPaper, false),     // 갈아 끼운 블록 (전에 못 옮김)
+            new(new Rect(95, 95, 10, 50), OverlayOutcome.Moved, false),            // 계속 옮기는 블록 — 얹을 자리 왼쪽 끝에 걸침
+        };
+
+        using var kept = EditionOverlay.WithoutStale(copy, sites, swaps);
+
+        Assert.Equal(0, Cv2.CountNonZero(new Mat(kept, new Rect(113, 100, 17, 40))));          // 얹을 자리만인 곳 (원래 글 자리는 130부터)도 뺌
+        Assert.Equal(13 * 40, Cv2.CountNonZero(new Mat(kept, new Rect(100, 100, 13, 40))));    // 걸친 블록 상자 둘레 8px 안은 그대로
+    }
+
+
+    [Fact]
+    public void WithoutStale_ClearsWhereTheShiftedSwapErasesTheOriginal_Too()
+    {
+        // 흰 바탕 갈아 끼우기(원문은 지우고 새 글 획만 얹음): 지울 원문 자리에 깐 어긋난 번역본도 빼야 원문 자리가 깨끗이 지워짐
+        using var copy = new Mat(400, 400, MatType.CV_8UC1, Scalar.All(0));
+        copy.Rectangle(new Rect(100, 100, 60, 40), Scalar.All(255), -1);
+        using var mask = new Mat(60, 80, MatType.CV_8UC1, Scalar.All(0));
+        mask.Rectangle(new Rect(40, 10, 10, 40), Scalar.All(255), -1);            // 새 글 획 (쪽 130~140)
+        using var erase = new Mat(60, 80, MatType.CV_8UC1, Scalar.All(0));
+        erase.Rectangle(new Rect(10, 10, 20, 40), Scalar.All(255), -1);           // 지울 원문 (쪽 100~120)
+        var swaps = new List<RegionSwap> { new(0, new Rect(90, 90, 80, 60), new Point(30, 0), mask, erase) };
+        var sites = new List<OverlaySite> { new(new Rect(100, 100, 60, 40), OverlayOutcome.NotOnPaper, false) };
+
+        using var kept = EditionOverlay.WithoutStale(copy, sites, swaps);
+
+        Assert.Equal(0, Cv2.CountNonZero(new Mat(kept, new Rect(100, 100, 20, 40))));          // 지울 원문 자리
+        Assert.Equal(10 * 40, Cv2.CountNonZero(new Mat(kept, new Rect(145, 100, 10, 40))));    // 마스크·원래 글 자리 밖은 그대로
+    }
+
+
+    [Fact]
+    public void WithoutStale_RectsRunningOffThePage_AreClipped()
+    {
+        // 쪽 끝의 갈아 끼우기: 원래 글 자리가 쪽 밖으로 나가도 쪽 안 몫만 뺌
+        using var copy = new Mat(200, 200, MatType.CV_8UC1, Scalar.All(255));
+        using var mask = new Mat(40, 40, MatType.CV_8UC1, Scalar.All(255));
+        var swaps = new List<RegionSwap> { new(0, new Rect(150, 150, 40, 40), new Point(30, 30), mask) };
+        var sites = new List<OverlaySite> { new(new Rect(155, 155, 30, 30), OverlayOutcome.NotOnPaper, false) };
+
+        using var kept = EditionOverlay.WithoutStale(copy, sites, swaps);
+
+        Assert.Equal(0, Cv2.CountNonZero(new Mat(kept, new Rect(150, 150, 40, 40))));          // 얹을 자리
+        Assert.Equal(0, Cv2.CountNonZero(new Mat(kept, new Rect(180, 180, 20, 20))));          // 원래 글 자리의 쪽 안 몫
+        Assert.Equal(200 * 200 - (40 * 40 + 20 * 20 - 10 * 10), Cv2.CountNonZero(kept));
+    }
+
+    [Fact]
+    public void WithoutStale_LeavesTheCopyAlone_ForASwapInPlace()
+    {
+        // 제자리 갈아 끼우기(어긋남 0)는 원래 글 자리 = 얹을 자리라 뺄 것 없음
+        using var copy = new Mat(400, 400, MatType.CV_8UC1, Scalar.All(0));
+        copy.Rectangle(new Rect(100, 100, 60, 40), Scalar.All(255), -1);
+        using var mask = new Mat(60, 80, MatType.CV_8UC1, Scalar.All(255));
+        var swaps = new List<RegionSwap> { new(0, new Rect(90, 90, 80, 60), new Point(0, 0), mask) };
+        var sites = new List<OverlaySite> { new(new Rect(100, 100, 60, 40), OverlayOutcome.NotOnPaper, false) };
+
+        using var kept = EditionOverlay.WithoutStale(copy, sites, swaps);
+
+        Assert.Equal(60 * 40, Cv2.CountNonZero(kept));
+    }
+
+
+    [Fact]
+    public void CopyBeforeSwaps_DropsWhatTheSwappedBlockAloneBrought_AndWhereItsShiftedTextCameFrom()
+    {
+        // 갈아 끼우기와 같이 얹을 옮길 자리: 갈아 끼운 블록만 가져온 덩어리는 빠지고, 계속 옮기는 블록에 닿아 남는 덩어리에서도 어긋난 채 옮긴 같은 글 자리는 빠짐 (두 겹 방지)
+        var copy = new Mat(400, 400, MatType.CV_8UC1, Scalar.All(0));
+        var alone = new Rect(95, 145, 30, 20);                                      // 갈아 끼운 블록 상자 둘레에만 닿음
+        var stale = new Rect(130, 100, 60, 40);                                     // 어긋난 채 옮긴 같은 글 — 계속 옮기는 블록 상자에 걸침
+        copy.Rectangle(alone, Scalar.All(255), -1);
+        copy.Rectangle(stale, Scalar.All(255), -1);
+        var sites = new List<OverlaySite>
+        {
+            new(new Rect(100, 100, 60, 40), OverlayOutcome.MovedAsPiece, false),   // 갈아 끼운 블록
+            new(new Rect(185, 95, 20, 50), OverlayOutcome.MovedAsPiece, false),    // 계속 옮기는 블록
+        };
+        using var plan = new OverlayPlan(copy, sites);
+        using var mask = new Mat(60, 80, MatType.CV_8UC1, Scalar.All(0));
+        mask.Rectangle(new Rect(10, 10, 60, 40), Scalar.All(255), -1);
+        var swaps = new List<RegionSwap> { new(0, new Rect(90, 90, 80, 60), new Point(30, 0), mask) };
+
+        using var copied = EditionOverlay.CopyBeforeSwaps(plan, swaps, new HashSet<int> { 0 });
+
+        Assert.Equal(0, Cv2.CountNonZero(new Mat(copied, alone)));
+        Assert.Equal(0, Cv2.CountNonZero(new Mat(copied, new Rect(130, 100, 47, 40))));        // 원래 글 자리는 뺌
+        Assert.Equal(13 * 40, Cv2.CountNonZero(new Mat(copied, new Rect(177, 100, 13, 40))));  // 계속 옮기는 블록 상자 둘레 8px 안은 그대로
+    }
+
+    [Fact]
+    public void CopyBeforeSwaps_JudgesPiecesByTheirShapeBeforeTheStrayInkWasTakenOut()
+    {
+        // 떠돌이 먹을 빼 끊긴 조각: 덩어리 주인은 빼기 전 꼴(옮길 자리 ∪ 떠돌이)로 봐 계속 옮기는 블록과 이어진 쪽을 안 버림
+        var copy = new Mat(600, 600, MatType.CV_8UC1, Scalar.All(0));
+        var nearShifted = new Rect(20, 20, 80, 80);
+        var nearKept = new Rect(300, 20, 80, 80);
+        copy.Rectangle(nearShifted, Scalar.All(255), -1);
+        copy.Rectangle(nearKept, Scalar.All(255), -1);
+        var stray = new Mat(600, 600, MatType.CV_8UC1, Scalar.All(0));
+        stray.Rectangle(new Rect(100, 50, 200, 6), Scalar.All(255), -1);            // 두 덩어리를 잇던 떠돌이 먹
+        var sites = new List<OverlaySite>
+        {
+            new(new Rect(30, 30, 40, 40), OverlayOutcome.MovedAsPiece, false),    // 갈아 끼운 블록 (제자리)
+            new(new Rect(310, 30, 40, 40), OverlayOutcome.MovedAsPiece, false),   // 계속 옮기는 블록
+        };
+        using var plan = new OverlayPlan(copy, sites, stray: stray);
+        using var mask = new Mat(40, 40, MatType.CV_8UC1, Scalar.All(255));
+        var swaps = new List<RegionSwap> { new(0, new Rect(30, 30, 40, 40), new Point(0, 0), mask) };
+
+        using var copied = EditionOverlay.CopyBeforeSwaps(plan, swaps, new HashSet<int> { 0 });
+
+        Assert.Equal(nearShifted.Width * nearShifted.Height, Cv2.CountNonZero(new Mat(copied, nearShifted)));
+        Assert.Equal(0, Cv2.CountNonZero(new Mat(copied, new Rect(100, 50, 200, 6))));          // 잇던 떠돌이는 그대로 안 옮김
+    }
+
     [Fact]
     public void ABarTheDetectorTookForText_BesideTheTranslatedText_IsNotBroughtOver()
     {

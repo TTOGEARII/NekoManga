@@ -41,7 +41,7 @@ public record Component(
     bool ColorOnly = false,
     /// <summary>OCR 엔진 모델이면 그 엔진 이름 (쓸 때만 받음), 아니면 null</summary>
     string? Ocr = null,
-    /// <summary>효과음 Carrot 방식(AppSettings.SfxFlowInUse)에서만 쓰는 구성요소 — 그 작업의 준비가 묻지 않고 받음 (앱 시작의 준비 창은 안 띄움)</summary>
+    /// <summary>효과음 Carrot 방식(AppSettings.SfxFlowInUse)·번역본 가져오기에서만 쓰는 구성요소 — 그 작업의 준비가 묻지 않고 받음 (앱 시작의 준비 창은 안 띄움)</summary>
     bool SfxOnly = false
 )
 {
@@ -204,7 +204,7 @@ public static class ComponentCatalog
         "models/aletheia_mosaic.onnx", "models/aletheia_mosaic.onnx", 14_647_000,
         Sha256: "339503F625AD0AEA902B5ACD4ADC491741E53235E47B6C4DDD77AA3CC1D351F2");
 
-    // ── 효과음 자리 찾기: Koharu Layout HighRes (Carrot 방식 작업의 준비가 묻지 않고 받음) ──
+    // ── 효과음 자리 찾기: Koharu Layout HighRes (Carrot 방식·번역본 가져오기 작업의 준비가 묻지 않고 받음) ──
     // 원 모델 Apache-2.0(NOTICE), 학습 그림은 Manga109 약관을 따름. 우리 릴리스에 다시 올리지 않고 HF 변환본을 바로 받음 (사용자 결정, Carrot과 같은 고정 판)
     public static readonly Component ModelKoharuLayout = new(
         "model-koharu-layout", Loc.Key("효과음 자리 찾기 모델 (Koharu Layout)"), ComponentKind.File,

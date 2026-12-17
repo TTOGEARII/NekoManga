@@ -48,7 +48,11 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         IReadOnlyList<Rect>? Only = null, bool Fill = false);
     /// <summary>시험용: 효과음 자리 찾기(Koharu)를 모델 없이 갈아 끼움 (원고 쪽 → 효과음 영역)</summary>
     internal Func<Mat, KoharuManifest>? KoharuOverride { get; set; }
-    /// <summary>시험용: 구성요소 받기를 HTTP 없이 갈아 끼움 (효과음 자리 찾기 모델)</summary>
+    /// <summary>시험용: 번역본 가져오기의 글줄 감지(PP-OCR)를 모델 없이 갈아 끼움 (겹쳐 맞춘 번역본 쪽 → 글줄 상자)</summary>
+    internal Func<Mat, IReadOnlyList<Rect>>? OverlayLinesOverride { get; set; }
+    /// <summary>시험용: 번역본 가져오기의 효과음 글자 찾기(Koharu)를 모델 없이 갈아 끼움 (겹쳐 맞춘 번역본 쪽 → 효과음 글자 마스크, 쪽 크기)</summary>
+    internal Func<Mat, Mat?>? OverlaySfxOverride { get; set; }
+    /// <summary>시험용: 구성요소 받기를 HTTP 없이 갈아 끼움 (효과음 자리 찾기·글줄 감지 모델)</summary>
     internal Func<Runtime.Component, IProgress<Runtime.InstallProgress>, CancellationToken, Task>? InstallOverride { get; set; }
     /// <summary>시험용: 번역본 가져오기의 글자 감지 대역 (쪽 → 블록·획 마스크)</summary>
     internal Func<Mat, (IReadOnlyList<Rect> Blocks, Mat TextMask)>? OverlayDetectOverride { get; set; }
@@ -116,7 +120,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         public bool SfxFlow;
         /// <summary>기록이 있어도 효과음 자리를 다시 찾는지 ('효과음 다시 찾기')</summary>
         public bool SfxRefind;
-        /// <summary>효과음 자리 찾기 (흐름이고 시험 대역이 없을 때)</summary>
+        /// <summary>효과음 자리 찾기 (효과음 흐름이나 번역본 가져오기이고 시험 대역이 없을 때)</summary>
         public KoharuLayout? Koharu;
         /// <summary>미리 찾기 시작한 다음 쪽의 효과음 자리 (원고 경로 → 찾는 일)</summary>
         public readonly Dictionary<string, Task<KoharuManifest>> SfxAhead = [];
@@ -126,6 +130,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         public string? FillMissing;
         public bool FillWarned;
         public Engine.TextDetector? OverlayDetector;
+        /// <summary>번역본 쪽의 글줄 감지 (번역본 가져오기의 글 자리 — 진짜 감지기일 때만)</summary>
+        public Engine.PpOcr? OverlayLines;
         /// <summary>번역본에서 말풍선을 가져올 때 규칙이 그만두려는 조각을 다시 보는 검열 감지기 (모델이 없으면 null — 그때는 규칙만)와, 쪽끼리 같이 쓰는 잠금</summary>
         public Engine.AletheiaDetector? OverlayCensor;
         public readonly object OverlayCensorGate = new();
@@ -252,15 +258,31 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <summary>효과음 자리 찾기 모델이 없으면 받음 (작업 준비 — 묻지 않음)</summary>
     /// <exception cref="InvalidOperationException">못 받음 (다시 시작하면 이어받음)</exception>
     /// <exception cref="OperationCanceledException">멈춤</exception>
-    private async Task EnsureKoharuAsync(IReadOnlyList<string> files, IProgress<PageProgress> progress, CancellationToken ct)
+    private Task EnsureKoharuAsync(IReadOnlyList<string> files, IProgress<PageProgress> progress, CancellationToken ct) =>
+        EnsureModelAsync(Runtime.ComponentCatalog.ModelKoharuLayout, m => Loc.F($"효과음 자리 찾기 모델 받는 중이다냥 — {m}"),
+            m => Loc.F($"효과음 자리 찾기 모델을 못 받았다냥 — 다시 시작하면 이어받는다냥: {m}"), files, progress, ct);
+
+    /// <summary>번역본 가져오기의 글줄 감지 모델이 없으면 받음 (작업 준비 — 묻지 않음)</summary>
+    /// <exception cref="InvalidOperationException">못 받음 (다시 시작하면 이어받음)</exception>
+    /// <exception cref="OperationCanceledException">멈춤</exception>
+    private Task EnsurePpOcrDetAsync(IReadOnlyList<string> files, IProgress<PageProgress> progress, CancellationToken ct) =>
+        EnsureModelAsync(Runtime.ComponentCatalog.ModelPpOcrDet, m => Loc.F($"글줄 감지 모델 받는 중이다냥 — {m}"),
+            m => Loc.F($"글줄 감지 모델을 못 받았다냥 — 다시 시작하면 이어받는다냥: {m}"), files, progress, ct);
+
+    /// <summary>구성요소 모델이 없으면 받음 (작업 준비 — 묻지 않음)</summary>
+    /// <param name="getting">받는 중 글 (받기의 진행 글을 넣음)</param>
+    /// <param name="failed">못 받은 글 (오류 글을 넣음)</param>
+    /// <exception cref="InvalidOperationException">못 받음 (다시 시작하면 이어받음)</exception>
+    /// <exception cref="OperationCanceledException">멈춤</exception>
+    private async Task EnsureModelAsync(Runtime.Component model, Func<string, string> getting, Func<string, string> failed,
+        IReadOnlyList<string> files, IProgress<PageProgress> progress, CancellationToken ct)
     {
-        var model = Runtime.ComponentCatalog.ModelKoharuLayout;
         var installer = new Runtime.ComponentInstaller(settings);
         if (installer.IsInstalled(model)) return;
-        var got = new Relay<Runtime.InstallProgress>(p => Report(progress, files, Loc.F($"효과음 자리 찾기 모델 받는 중이다냥 — {p.Message}"), 5));
+        var got = new Relay<Runtime.InstallProgress>(p => Report(progress, files, getting(p.Message), 5));
         try { await (InstallOverride ?? ((c, p, t) => installer.InstallAsync(c, p, t)))(model, got, ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) { throw new InvalidOperationException(Loc.F($"효과음 자리 찾기 모델을 못 받았다냥 — 다시 시작하면 이어받는다냥: {ex.Message}"), ex); }
+        catch (Exception ex) { throw new InvalidOperationException(failed(ex.Message), ex); }
     }
 
     /// <summary>받은 자리에서 바로 알리는 진행 (Progress&lt;T&gt;처럼 다른 스레드로 미루지 않음)</summary>
@@ -296,6 +318,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         string? fillMissing = null;
         Engine.TextDetector? overlayDetector = null;
         Engine.AletheiaDetector? overlayCensor = null;
+        Engine.PpOcr? overlayLines = null;
         if (overlay)
         {
             // 옮긴 글이 채색에 뭉개져 같이 못 씀
@@ -334,6 +357,13 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         if (settings.EnableAutoColor && !colorCustom && MissingColorPart(settings) is { } missingColor) throw new FileNotFoundException(missingColor);
         // 효과음 Carrot 방식: 효과음 자리 찾기 모델은 묻지 않고 받음 (끊기면 다음 작업이 이어받음)
         if (needTranslator && settings.SfxFlowInUse) await EnsureKoharuAsync(files, progress, ct);
+        // 번역본 가져오기: 번역본의 글줄 감지·효과음 자리 찾기 모델도 묻지 않고 받음 (조각에서 글이 아닌 새 먹을 가림 — 진짜 감지기로 돌 때만, 다른 확인을 다 지난 뒤)
+        if (overlay && OverlayDetectOverride == null)
+        {
+            await EnsurePpOcrDetAsync(files, progress, ct);
+            await EnsureKoharuAsync(files, progress, ct);
+            overlayLines = new Engine.PpOcr(_onnx);
+        }
 
         var cx = new RunContext
         {
@@ -342,8 +372,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             Translate = needTranslator,
             SfxFlow = needTranslator && settings.SfxFlowInUse,
             SfxRefind = needTranslator && settings.SfxFlowInUse && settings.SfxRefind,
-            Koharu = needTranslator && settings.SfxFlowInUse && KoharuOverride == null ? new KoharuLayout(_onnx) : null,
-            Donors = donors, FillMissing = fillMissing, OverlayDetector = overlayDetector, OverlayCensor = overlayCensor,
+            Koharu = (needTranslator && settings.SfxFlowInUse || overlayLines != null) && KoharuOverride == null ? new KoharuLayout(_onnx) : null,
+            Donors = donors, FillMissing = fillMissing, OverlayDetector = overlayDetector, OverlayCensor = overlayCensor, OverlayLines = overlayLines,
             Lama = lama,
             ComfyRegen = comfyRegen, ComfyCustom = comfyCustom,
             BodyParts = (comfyRegen || comfyCustom) && settings.RegenWholeRegion ? new BodyPartDetector(_onnx) : null,

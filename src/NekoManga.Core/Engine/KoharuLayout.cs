@@ -23,9 +23,9 @@ internal sealed class KoharuLayout(OnnxEnv env)
     private static readonly string GpuName = OnnxEnv.Unfused(ModelFile);
     private static readonly string[] Outputs = ["dets", "labels", "masks"];
 
-    /// <summary>쓸 세션 (이름, CPU 전용) — GPU 설정을 따르는 융합 끈 세션 (Carrot과 같음, 사용자 결정)</summary>
+    /// <summary>쓸 세션 (이름, CPU 전용) — GPU 설정을 따르는 융합 끈 세션 (Carrot과 같음, 사용자 결정). NEKO_KOHARU_CPU=1이면 CPU만 (진단용)</summary>
     /// <remarks>DirectML이 예외 없이 틀린 값을 내는 GPU에서는 그 쪽 결과가 틀리고, 장치가 멈추면 Guard가 CPU로 내림</remarks>
-    internal static (string Name, bool CpuOnly) Session => (GpuName, false);
+    internal static (string Name, bool CpuOnly) Session => (GpuName, Environment.GetEnvironmentVariable("NEKO_KOHARU_CPU") == "1");   // loc:none
 
     /// <summary>모델 파일이 있는지</summary>
     public bool IsReady => env.ModelExists(ModelFile);

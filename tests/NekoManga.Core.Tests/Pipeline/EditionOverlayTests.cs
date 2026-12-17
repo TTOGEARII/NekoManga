@@ -76,15 +76,15 @@ public class EditionOverlayTests
         return result;
     }
 
-    /// <summary>두 그림이 크게(60 넘게) 다른 픽셀 수 (area 안에서)</summary>
-    internal static int Differ(Mat a, Mat b, Rect area)
+    /// <summary>두 그림이 크게(by 넘게, 기본 60) 다른 픽셀 수 (area 안에서)</summary>
+    internal static int Differ(Mat a, Mat b, Rect area, int by = 60)
     {
         using var ra = new Mat(a, area);
         using var rb = new Mat(b, area);
         using var d = new Mat();
         Cv2.Absdiff(ra, rb, d);
         using var big = new Mat();
-        Cv2.Threshold(d, big, 60, 255, ThresholdTypes.Binary);
+        Cv2.Threshold(d, big, by, 255, ThresholdTypes.Binary);
         return Cv2.CountNonZero(big);
     }
 
@@ -2416,6 +2416,948 @@ public class EditionOverlayTests
 
         Assert.Equal(OverlayOutcome.MovedAsPiece, sites[0].Outcome);
         Assert.Equal(0, Differ(result, b, Everywhere));
+    }
+
+    // ── 조각의 떠돌이 먹: 번역본의 글·바탕·효과음 자리 밖에서 새로 어두워진 먹은 받는 쪽 그대로 ──
+
+    private static readonly Rect StrayLine = new(626, 505, 48, 40);             // 새 글 곁의 가는 사선이 드는 네모 (조각에 딸려 듦)
+    private static readonly Rect SfxAt = new(624, 440, 90, 60);                 // 새 글 곁의 굵은 획 묶음 (효과음 흉내)
+
+    /// <summary>새 글 곁(조각 띠 안)에 번역본만 가는 사선을 그음 (검열선 흉내 — 규칙은 가는 줄을 글로 봄)</summary>
+    private static void ThinLine(Mat donor) =>
+        Cv2.Line(donor, new Point(StrayLine.Left + 2, StrayLine.Top + 2), new Point(StrayLine.Right - 3, StrayLine.Bottom - 3), Scalar.All(0), 3, LineTypes.AntiAlias);
+
+    /// <summary>새 글 곁에 번역본만 흰 테 두른 굵은 획 묶음을 그림 (효과음 흉내)</summary>
+    private static void SoundEffect(Mat donor)
+    {
+        Glyphs(donor, SfxAt, seed: 9, ink: 255, thickness: 16);
+        Glyphs(donor, SfxAt, seed: 9, thickness: 10);
+    }
+
+    /// <summary>번역본 글 자리 흉내: 새 글만 그린 판의 감지 마스크 (곁의 다른 먹은 글로 안 잡음)</summary>
+    private static Mat WideTextZone()
+    {
+        using var ink = White();
+        Glyphs(ink, WideText, seed: 2);
+        return MaskOf(ink, WideText);
+    }
+
+    /// <summary>쪽 크기 판에 네모들을 칠함</summary>
+    private static Mat Boxes(params Rect[] boxes)
+    {
+        var m = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        foreach (var r in boxes) Cv2.Rectangle(m, r, Scalar.All(255), -1);
+        return m;
+    }
+
+    /// <summary>글 한 자리를 번역본 글·효과음 자리와 함께 옮겨 봄</summary>
+    /// <returns>계획과 얹은 그림 (둘 다 받는 쪽이 치움)</returns>
+    private static (OverlayPlan Plan, Mat Result) TryWithZones(Mat a, Mat b, Rect text, Func<Mat?>? textZone, Func<Mat?>? sfxZone = null)
+    {
+        using var mask = MaskOf(a, text);
+        var plan = EditionOverlay.PlanFor(a, b, mask, [text], textZone: textZone, sfxZone: sfxZone);
+        var result = a.Clone();
+        EditionOverlay.Paste(result, b, plan.CopyMask);
+        EditionOverlay.Mend(result, plan.Fill);
+        return (plan, result);
+    }
+
+    [Fact]
+    public void Piece_AThinDarkLine_WithoutTheTranslatedTextsPlace_ComesAlongAsBefore()
+    {
+        // 번역본 글 자리를 모르면 전과 같음: 가는 사선은 새 글로 보고 가져옴
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        ThinLine(b);
+
+        var (site, result) = TryPiece(a, b, ToneText);
+        using var _r = result;
+
+        Assert.Equal(OverlayOutcome.MovedAsPiece, site.Outcome);
+        Assert.True(Differ(a, b, StrayLine) > 50);                                 // (번역본에 실제로 사선이 있음)
+        Assert.Equal(0, Differ(result, b, StrayLine));
+    }
+
+    [Fact]
+    public void Piece_AThinDarkLineOutsideTheTranslatedTextsPlace_StaysAsTheBase()
+    {
+        // 번역본만 새 글 곁에 가는 사선(검열선)을 그음: 번역본 글 자리 밖의 새 먹이니 받는 쪽 그대로 두고 새 글은 가져옴
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        ThinLine(b);
+
+        var (plan, result) = TryWithZones(a, b, ToneText, WideTextZone);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(OverlayOutcome.MovedAsPiece, plan.Sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, StrayLine));                             // 사선 자리는 받는 쪽 그대로
+        Assert.Equal(0, Differ(result, a, Grow(StrayLine, 3), by: 30));            // 옅게 번진 가장자리까지
+        Assert.Equal(0, Differ(result, b, NewTextArea));                           // 새 글은 옴 (받는 쪽 글 자리보다 넓게 놓인 획까지)
+        Assert.True(Cv2.CountNonZero(plan.Stray) > 0);
+    }
+
+    [Fact]
+    public void Piece_StrayInk_DoesNotChangeWhatIsDecidedForTheSite()
+    {
+        // 떠돌이 먹은 얹을 때만 빠짐: 자리의 결과·도려낸 수는 번역본 글 자리를 알든 모르든 같음
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        ThinLine(b);
+        using var mask = MaskOf(a, ToneText);
+
+        using var before = EditionOverlay.PlanFor(a, b, mask, [ToneText]);
+        using var after = EditionOverlay.PlanFor(a, b, mask, [ToneText], textZone: WideTextZone);
+
+        Assert.Equal(before.Sites, after.Sites);
+        Assert.Equal(0, Cv2.CountNonZero(before.Stray));
+    }
+
+    [Fact]
+    public void Piece_DarkInkInsideTheTranslatedTextsPlace_ComesAlong()
+    {
+        // 같은 사선이라도 번역본 글 자리 안이면 글로 보고 가져옴
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        ThinLine(b);
+        Mat Zone()
+        {
+            var zone = WideTextZone();
+            Cv2.Rectangle(zone, StrayLine, Scalar.All(255), -1);
+            return zone;
+        }
+
+        var (plan, result) = TryWithZones(a, b, ToneText, Zone);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(0, Differ(result, b, StrayLine));
+    }
+
+    [Fact]
+    public void Piece_TheOutlineOfTheNewTextsWhiteCloud_ComesAlong()
+    {
+        // 번역본이 받는 쪽 글 곁에 검은 테두리 두른 흰 구름과 새 글을 놓음: 테두리는 번역본 글 자리 밖이어도 새 글 바탕의 테라 같이 가져옴
+        var (a, b) = OverTone(donorText: false);
+        using var _a = a; using var _b = b;
+        var beside = new Rect(566, 410, 120, 240);
+        Glyphs(b, beside, seed: 2, thickness: 33);
+        Glyphs(b, beside, seed: 2, ink: 255, thickness: 27);
+        Glyphs(b, beside, seed: 2);
+        Mat Zone()
+        {
+            using var ink = White();
+            Glyphs(ink, beside, seed: 2);
+            return MaskOf(ink, beside);
+        }
+
+        var (plan, result) = TryWithZones(a, b, ToneText, Zone);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(PieceCheck.Taken, plan.Sites[0].Piece);
+        Assert.Equal(0, Differ(result, b, Everywhere));
+    }
+
+    [Fact]
+    public void Piece_ThickInkOutsideTheTextsPlace_IsKeptWhereTheSoundEffectFinderSeesOne()
+    {
+        // 글 자리 밖의 굵은 획 묶음: 효과음 자리를 물어 그 안이면 통째로 가져옴
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        SoundEffect(b);
+        int asked = 0;
+        Mat Sfx() { asked++; return Boxes(Grow(SfxAt, 6)); }
+
+        var (plan, result) = TryWithZones(a, b, ToneText, WideTextZone, Sfx);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(1, asked);
+        Assert.True(Differ(a, b, SfxAt) > 500);                                    // (번역본에 실제로 굵은 획이 있음)
+        Assert.Equal(0, Differ(result, b, SfxAt));
+        Assert.Equal(0, Differ(result, b, NewTextArea));
+    }
+
+    [Fact]
+    public void Piece_ThickInkOutsideTheTextsPlace_StaysAsTheBaseWhereTheSoundEffectFinderSeesNone()
+    {
+        // 효과음 자리가 아니라고 하면 굵은 획도 받는 쪽 그대로
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        SoundEffect(b);
+        int asked = 0;
+        Mat Sfx() { asked++; return Boxes(); }
+
+        var (plan, result) = TryWithZones(a, b, ToneText, WideTextZone, Sfx);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(1, asked);
+        Assert.Equal(0, Differ(result, a, SfxAt));                                 // 굵은 획과 두른 흰 테는 받는 쪽 그대로
+        Assert.Equal(0, Differ(result, b, WideText));
+    }
+
+    [Fact]
+    public void Piece_OnlyThinStrayInk_DoesNotAskTheSoundEffectFinder()
+    {
+        // 가는 떠돌이 먹만 있으면 효과음 자리를 묻지 않고 받는 쪽 그대로 (효과음 찾기는 느림)
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        ThinLine(b);
+        int asked = 0;
+        Mat Sfx() { asked++; return Boxes(StrayLine); }
+
+        var (plan, result) = TryWithZones(a, b, ToneText, WideTextZone, Sfx);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(0, asked);
+        Assert.Equal(0, Differ(result, a, StrayLine));
+    }
+
+    [Fact]
+    public void Plan_WithNoPieceTaken_NeverAsksForTheZones()
+    {
+        // 닫힌 풍선의 글은 획으로 옮김: 조각이 없으니 번역본 글·효과음 자리를 안 구함 (감지기를 안 돌림)
+        using var a = White(); using var b = White();
+        Bubble(a, BubbleAt); Bubble(b, BubbleAt);
+        Glyphs(a, BaseText, seed: 1); Glyphs(b, DonorText, seed: 2);
+        using var mask = MaskOf(a, BaseText);
+        int text = 0, sfx = 0;
+
+        using var plan = EditionOverlay.PlanFor(a, b, mask, [BaseText], textZone: () => { text++; return Boxes(); }, sfxZone: () => { sfx++; return Boxes(); });
+
+        Assert.Equal(OverlayOutcome.Moved, plan.Sites[0].Outcome);
+        Assert.Equal(0, text);
+        Assert.Equal(0, sfx);
+    }
+
+
+    [Fact]
+    public void Plan_TwoPiecesWithStrayInk_AskForTheTranslatedTextsPlaceOnce()
+    {
+        // 번역본 글 자리는 조각마다 묻지 않고 쪽에서 한 번만 구함 (글자 감지는 느림)
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        ThinLine(b);
+        var second = new Rect(240, 330, 90, 90);
+        Glyphs(a, second, seed: 3);
+        Glyphs(b, second, seed: 4);
+        Cv2.Line(b, new Point(second.Right + 12, second.Top + 10), new Point(second.Right + 50, second.Top + 50), Scalar.All(0), 3, LineTypes.AntiAlias);
+        using var mask = MaskOf(a, ToneText);
+        using (var mask2 = MaskOf(a, second)) Cv2.BitwiseOr(mask, mask2, mask);
+        int asked = 0;
+        Mat Zone()
+        {
+            asked++;
+            var zone = WideTextZone();
+            using var ink = White();
+            Glyphs(ink, second, seed: 4);
+            using var more = MaskOf(ink, second);
+            Cv2.BitwiseOr(zone, more, zone);
+            return zone;
+        }
+
+        using var plan = EditionOverlay.PlanFor(a, b, mask, [ToneText, second], textZone: Zone);
+
+        Assert.Equal(2, plan.Sites.Count(s => s.Outcome == OverlayOutcome.MovedAsPiece));
+        Assert.Equal(1, asked);
+        Assert.True(Cv2.CountNonZero(plan.Stray) > 0);
+    }
+
+    [Fact]
+    public void TextZone_ReachesALittleBeyondTheDetectedStrokes_AndCoversTheLineBoxes()
+    {
+        // 번역본 글 자리 = 글자 감지 마스크의 곁(획 끝·번진 가장자리)까지 + 글줄 상자
+        using var detected = new Mat(100, 100, MatType.CV_8UC1, Scalar.All(0));
+        detected.Set<byte>(50, 50, 255);
+
+        using var zone = EditionOverlay.TextZone(detected, [new Rect(5, 5, 10, 8)]);
+
+        Assert.Equal(255, zone.At<byte>(50, 54));                                   // 감지 곁 4px은 글 자리
+        Assert.Equal(0, zone.At<byte>(50, 70));                                     // 20px 떨어진 곳은 아님
+        Assert.Equal(255, zone.At<byte>(12, 14));                                   // 글줄 상자 안
+        Assert.Equal(0, zone.At<byte>(12, 15));                                     // 글줄 상자 밖
+    }
+
+
+    [Fact]
+    public void SfxZone_IsTheSoundEffectMasksGrown_NotTheirBoxes()
+    {
+        // 효과음 자리 = Koharu가 효과음으로 본 글자 마스크를 조금 넓힌 것 — 영역 상자 전체가 아님 (큰 상자는 쪽의 절반을 덮어 그 안의 검열선이 따라옴). 글(라벨 0) 마스크는 안 셈
+        const int w = 400, h = 200, gw = 480, gh = 240;                          // 마스크 격자 = 쪽 비율, 긴 변 480
+        static float[] Grid(Rect on)
+        {
+            var g = new float[gw * gh];
+            Array.Fill(g, -5f);
+            for (int y = on.Top; y < on.Bottom; y++)
+                for (int x = on.Left; x < on.Right; x++) g[y * gw + x] = 5f;
+            return g;
+        }
+        var sfx = new Engine.KoharuDetection { LabelId = 1, Box = [0, 0, w, h], Score = 0.9, Mask = new Engine.KoharuMask { Logits = Grid(new Rect(100, 100, 40, 20)), Width = gw, Height = gh } };
+        var text = new Engine.KoharuDetection { LabelId = 0, Box = [0, 0, w, h], Score = 0.9, Mask = new Engine.KoharuMask { Logits = Grid(new Rect(300, 40, 40, 20)), Width = gw, Height = gh } };
+
+        using var zone = EditionOverlay.SfxZone(new Engine.KoharuPage(w, h, [sfx, text], false));
+
+        Assert.Equal(new Size(w, h), zone.Size());
+        Assert.Equal(255, zone.At<byte>(91, 100));                                  // 효과음 글자 안 (격자 100~140 → 쪽 83~117)
+        Assert.Equal(255, zone.At<byte>(91, 121));                                  // 글자 곁 4px
+        Assert.Equal(0, zone.At<byte>(91, 160));                                    // 먼 곳
+        Assert.Equal(0, zone.At<byte>(41, 266));                                    // 글(라벨 0) 마스크 자리
+        Assert.Equal(0, zone.At<byte>(5, 5));                                       // 상자 안이어도 글자 밖
+    }
+
+
+    private static readonly Rect SecondText = new(240, 680, 90, 90);            // 톤 위 둘째 글 (첫 글의 조각과 안 겹침)
+    private static readonly Rect SecondSfx = new(SecondText.Right + 8, SecondText.Y + 10, 70, 50);
+
+    /// <summary>톤 위 둘째 글 자리: 받는 쪽 글과 다른 새 글, 곁(조각 띠 안)에 번역본만 흰 테 두른 굵은 획 묶음</summary>
+    private static void SecondTextWithSoundEffect(Mat a, Mat b)
+    {
+        Glyphs(a, SecondText, seed: 3);
+        Glyphs(b, SecondText, seed: 4);
+        Glyphs(b, SecondSfx, seed: 9, ink: 255, thickness: 16);
+        Glyphs(b, SecondSfx, seed: 9, thickness: 10);
+    }
+
+    /// <summary>두 글 자리의 받는 쪽 글 마스크</summary>
+    private static Mat TwoMasks(Mat a)
+    {
+        var mask = MaskOf(a, ToneText);
+        using (var second = MaskOf(a, SecondText)) Cv2.BitwiseOr(mask, second, mask);
+        return mask;
+    }
+
+    /// <summary>두 글 자리의 번역본 글 자리</summary>
+    private static Mat TwoZones()
+    {
+        var zone = WideTextZone();
+        using var ink = White();
+        Glyphs(ink, SecondText, seed: 4);
+        using (var second = MaskOf(ink, SecondText)) Cv2.BitwiseOr(zone, second, zone);
+        return zone;
+    }
+
+    [Fact]
+    public void Piece_AThinLineInsideASoundEffectsBox_ComesAlong_WhicheverPieceAskedForIt()
+    {
+        // 효과음 자리는 쪽에서 한 번 구하면 모든 조각에 씀: 굵은 획 없는 앞 조각의 가는 사선도 그 효과음 상자 안이면 옴 (조각 차례와 상관없음)
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        ThinLine(b);
+        SecondTextWithSoundEffect(a, b);
+        using var mask = TwoMasks(a);
+        int asked = 0;
+        Mat Sfx() { asked++; return Boxes(Grow(SecondSfx, 6), Grow(StrayLine, 4)); }
+
+        using var plan = EditionOverlay.PlanFor(a, b, mask, [ToneText, SecondText], textZone: TwoZones, sfxZone: Sfx);
+        using var result = a.Clone();
+        EditionOverlay.Paste(result, b, plan.CopyMask);
+
+        Assert.Equal(1, asked);
+        Assert.Equal(2, plan.Sites.Count(s => s.Outcome == OverlayOutcome.MovedAsPiece));
+        Assert.Equal(0, Differ(result, b, StrayLine));                             // 앞 조각의 사선도 효과음 상자 안이라 옴
+        Assert.Equal(0, Differ(result, b, SecondSfx));
+    }
+
+    [Fact]
+    public void Piece_TwoPiecesWithThickInk_AskForTheSoundEffectsOnce()
+    {
+        // 굵은 떠돌이 먹이 조각 둘에 있어도 효과음 자리는 쪽에서 한 번만 물음 (효과음 찾기는 쪽당 수십 초)
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        SoundEffect(b);
+        SecondTextWithSoundEffect(a, b);
+        using var mask = TwoMasks(a);
+        int asked = 0;
+        Mat Sfx() { asked++; return Boxes(); }
+
+        using var plan = EditionOverlay.PlanFor(a, b, mask, [ToneText, SecondText], textZone: TwoZones, sfxZone: Sfx);
+
+        Assert.Equal(2, plan.Sites.Count(s => s.Outcome == OverlayOutcome.MovedAsPiece));
+        Assert.Equal(1, asked);
+    }
+
+    [Fact]
+    public void Piece_StrayInkRunningOutOfTheReceiversTextPlace_LeavesThatPlaceAsTheDonors()
+    {
+        // 받는 쪽 글 자리 안에서 밖으로 이어진 사선: 밖의 떠돌이만 받는 쪽 그대로, 글 자리 안은 한 픽셀도 안 깎음 (받는 쪽 글이 드러나지 않게)
+        var (a, b) = OverTone();
+        using var _a = a; using var _b = b;
+        Cv2.Line(b, new Point(ToneText.Right - 40, ToneText.Y + 190), new Point(ToneText.Right + 40, ToneText.Y + 230), Scalar.All(0), 3, LineTypes.AntiAlias);
+        Mat Zone()
+        {
+            using var ink = White();
+            Glyphs(ink, ToneText, seed: 2);
+            return MaskOf(ink, ToneText);
+        }
+        using var place = MaskOf(a, ToneText);
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(15, 15))) Cv2.Dilate(place, place, k);
+
+        var (plan, result) = TryWithZones(a, b, ToneText, Zone);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(OverlayOutcome.MovedAsPiece, plan.Sites[0].Outcome);
+        Assert.True(Cv2.CountNonZero(plan.Stray) > 0);                             // (밖의 사선은 떠돌이로 뺌)
+        using var differ = new Mat();
+        Cv2.Absdiff(result, b, differ);
+        Cv2.Threshold(differ, differ, 60, 255, ThresholdTypes.Binary);
+        Cv2.BitwiseAnd(differ, place, differ);
+        Assert.Equal(0, Cv2.CountNonZero(differ));                                 // 받는 쪽 글 자리 안은 번역본 그대로
+    }
+
+
+    [Fact]
+    public void Piece_ALongThickLineOutsideTheTextsPlace_IsTakenOutWithoutAskingTheSoundEffectFinder()
+    {
+        // 글 자리 밖의 곧고 굵은 긴 줄(굵은 검열선): 효과음 글자 꼴이 아니라 효과음 자리를 묻지 않고 받는 쪽 그대로 (효과음 찾기는 쪽당 수십 초)
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        var line = new Rect(626, 505, 90, 70);
+        Cv2.Line(b, new Point(line.Left + 4, line.Top + 4), new Point(line.Right - 5, line.Bottom - 5), Scalar.All(0), 8, LineTypes.AntiAlias);
+        int asked = 0;
+        Mat Sfx() { asked++; return Boxes(); }
+
+        var (plan, result) = TryWithZones(a, b, ToneText, WideTextZone, Sfx);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(OverlayOutcome.MovedAsPiece, plan.Sites[0].Outcome);
+        Assert.True(Differ(a, b, line) > 500);                                     // (번역본에 실제로 굵은 줄이 있음)
+        Assert.Equal(0, asked);
+        Assert.Equal(0, Differ(result, a, line));                                  // 줄 자리는 받는 쪽 그대로
+    }
+
+    [Fact]
+    public void Piece_ThinCurvyStrayInk_DoesNotAskTheSoundEffectFinder()
+    {
+        // 가는 굽은 획(테두리·잔선)은 길어도 굵은 덩어리가 아니라 효과음 자리를 안 물음
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        Cv2.Ellipse(b, new Point(664, 542), new Size(40, 34), 0, 0, 300, Scalar.All(0), 2, LineTypes.AntiAlias);
+        int asked = 0;
+        Mat Sfx() { asked++; return Boxes(); }
+
+        var (plan, result) = TryWithZones(a, b, ToneText, WideTextZone, Sfx);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(OverlayOutcome.MovedAsPiece, plan.Sites[0].Outcome);
+        Assert.True(Differ(a, b, new Rect(622, 506, 84, 72)) > 500);              // (번역본에 실제로 긴 굽은 획이 있음)
+        Assert.Equal(0, asked);
+    }
+
+    [Fact]
+    public void Piece_ASoftEdgedStrayLine_LeavesNoFaintHalo()
+    {
+        // 번진 가장자리가 옅은 사선: 진한 속만이 아니라 옅게 번진 둘레까지 받는 쪽 그대로 (옅은 잔상이 안 남게)
+        var (a, b) = WideOverTone();
+        using var _a = a; using var _b = b;
+        using var ink = new Mat(H, W, MatType.CV_8UC1, Scalar.All(255));
+        Cv2.Line(ink, new Point(StrayLine.Left + 2, StrayLine.Top + 2), new Point(StrayLine.Right - 3, StrayLine.Bottom - 3), Scalar.All(0), 3, LineTypes.AntiAlias);
+        Cv2.GaussianBlur(ink, ink, new Size(0, 0), 1.2);
+        using (var roi = new Mat(b, Grow(StrayLine, 8)))
+        using (var inkRoi = new Mat(ink, Grow(StrayLine, 8)))
+        using (var shade = new Mat())
+        {
+            inkRoi.ConvertTo(shade, MatType.CV_8UC1, 140.0 / 255);
+            Cv2.Min(roi, shade, roi);
+        }
+
+        var (plan, result) = TryWithZones(a, b, ToneText, WideTextZone);
+        using var _p = plan; using var _r = result;
+
+        Assert.True(Differ(a, b, Grow(StrayLine, 4), by: 10) > 300);               // (번진 둘레가 실제로 있음)
+        Assert.Equal(0, Differ(result, a, Grow(StrayLine, 4), by: 10));
+    }
+
+
+    // ── 검은 말풍선의 흰 글: 글 둘레 띠가 풍선 밖 흰 테로 넘어가도 닫힌 검은 풍선이면 통째로 바꿈 ──
+
+    private static readonly Rect DarkBubbleAt = new(400, 400, 90, 100);
+    private static readonly Rect DarkBubbleText = new(400, 405, 90, 90);      // 풍선에 꽉 참 — 굵은 획이 풍선 끝까지 옴
+    private static readonly Rect DarkBubbleBlock = new(370, 370, 150, 160);   // 감지 블록 상자는 풍선보다 넓음 — 상자 안 글 둘레 3~10px 띠가 흰 테·톤으로 넘어감
+
+    /// <summary>톤 위에 흰 테(6px) 두른 작은 검은 말풍선과 그 안의 굵은 흰 글 (seed가 다르면 다른 글 — 칸 짜임은 같아 새 획이 옛 획 자리에 겹침)</summary>
+    private static Mat DarkBubblePage(int seed)
+    {
+        var img = White();
+        Cv2.Rectangle(img, new Rect(250, 250, 400, 400), Scalar.All(140), -1);
+        Cv2.Rectangle(img, Grow(DarkBubbleAt, 6), Scalar.All(255), -1);
+        Cv2.Rectangle(img, DarkBubbleAt, Scalar.All(0), -1);
+        Glyphs(img, DarkBubbleText, seed, ink: 255, cell: 30, thickness: 6);
+        return img;
+    }
+
+    /// <summary>검은 말풍선 흰 글의 감지 마스크 흉내: 흰 획 둘레의 검은 면까지 넓게 덮음 (풍선 밖 흰 테는 안 잡음)</summary>
+    private static Mat DarkBubbleMask(int seed)
+    {
+        using var ink = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        Glyphs(ink, DarkBubbleText, seed, ink: 255, cell: 30, thickness: 6);
+        var mask = MaskOf(ink, DarkBubbleText, lightInk: true);
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(11, 11))) Cv2.Dilate(mask, mask, k);
+        return mask;
+    }
+
+
+    /// <summary>번역본의 풍선 바깥 톤을 옅게 (다른 스캔 — 둘레가 온통 차이라 조각을 자를 선이 없어 검은 풍선 다시 보기까지 옴)</summary>
+    private static void LighterToneAround(Mat b, Rect? tone = null)
+    {
+        using var toneB = new Mat(b, tone ?? new Rect(250, 250, 400, 400));
+        using var lighter = new Mat();
+        Cv2.InRange(toneB, Scalar.All(130), Scalar.All(150), lighter);
+        toneB.SetTo(Scalar.All(175), lighter);
+    }
+
+    [Fact]
+    public void DarkBubble_SmallWithWhiteText_TheTextBecomesTheDonors()
+    {
+        // 작은 검은 말풍선 속 흰 글: 글이 풍선에 꽉 차 둘레 띠가 풍선 밖으로 넘어가도 닫힌 검은 풍선이라 안쪽을 통째로 번역본 것으로
+        using var a = DarkBubblePage(1);
+        using var b = DarkBubblePage(2);
+        using var mask = DarkBubbleMask(1);
+
+        using var result = Overlay(a, b, mask, [DarkBubbleBlock], out var sites);
+
+        Assert.True(Differ(a, b, DarkBubbleText) > 500);                          // (두 판의 흰 글이 실제로 다름)
+        Assert.Equal(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.True(sites[0].Closed);
+        Assert.Equal(0, Differ(result, b, DarkBubbleAt));                         // 풍선 안은 번역본 글
+        Assert.Equal(0, Differ(result, a, new Rect(0, 0, W, 380)));               // 풍선 밖은 그대로
+    }
+
+    [Fact]
+    public void DarkBubble_WithTheSameTextInBothEditions_StaysAsItWas()
+    {
+        // 두 판의 흰 글이 같은 검은 말풍선은 그대로 (번역본 둘레 톤만 옅어 다시 보기까지 옴)
+        using var a = DarkBubblePage(1);
+        using var b = DarkBubblePage(1);
+        LighterToneAround(b);
+        using var mask = DarkBubbleMask(1);
+
+        using var result = Overlay(a, b, mask, [DarkBubbleBlock], out var sites);
+
+        Assert.NotEqual(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, new Rect(0, 0, W, H)));
+    }
+
+
+    [Fact]
+    public void DarkBubbleOf_TakesAClosedBlackShape_NotABlackAreaRunningPastTheWindow()
+    {
+        // 같은 흰 글: 닫힌 검은 풍선 안이면 그 풍선, 볼 창 밖까지 이어진 검은 면(검은 칸 바탕·머리칼)이면 아님 — 창에 잘린 네모를 풍선으로 가져가지 않게
+        using var bubble = DarkBubblePage(1);
+        using var area = DarkBubblePage(1);
+        Cv2.Rectangle(area, new Rect(0, DarkBubbleAt.Y, W, H - DarkBubbleAt.Y), Scalar.All(0), -1);
+        Glyphs(area, DarkBubbleText, 1, ink: 255, cell: 30, thickness: 6);
+        using var ink = new Mat();
+        using (var at = new Mat(bubble, DarkBubbleText)) Cv2.Threshold(at, ink, 127, 255, ThresholdTypes.Binary);
+
+        using var inside = EditionOverlay.DarkBubbleOf(bubble, bubble, ink, DarkBubbleText, out var box);
+        using var none = EditionOverlay.DarkBubbleOf(area, area, ink, DarkBubbleText, out _);
+
+        Assert.NotNull(inside);
+        Assert.Equal(DarkBubbleAt, box);
+        Assert.Null(none);
+    }
+
+
+    [Fact]
+    public void DarkBubbleOf_OnDottedTone_DoesNotLookAtEachDotOnItsOwn()
+    {
+        // 망점 톤 위의 글: 창 안의 검은 점 수천 개를 하나씩 창 크기로 그려 닫으면 자리마다 몇 초 — 흰 글을 품을 수 없는 덩어리는 먼저 거름
+        using var a = White();
+        for (int y = 300; y < 700; y += 5)
+            for (int x = 300; x < 700; x += 5)
+                Cv2.Circle(a, new Point(x, y), 1, Scalar.All(0), -1);
+        var r = new Rect(450, 450, 100, 100);
+        using var ink = new Mat();
+        using (var at = new Mat(a, r)) Cv2.Threshold(at, ink, 127, 255, ThresholdTypes.Binary);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        using var none = EditionOverlay.DarkBubbleOf(a, a, ink, r, out _);
+
+        Assert.Null(none);
+        Assert.True(clock.ElapsedMilliseconds < 1500, $"{clock.ElapsedMilliseconds} ms");
+    }
+
+
+    [Fact]
+    public void DarkBubbleOf_TheInsideOfARoundBubble_IsTheBubbleItself()
+    {
+        // 둥근 검은 풍선: 메우고 닫은 안쪽이 풍선 꼴 그대로 — 상자만 잘라 닫아도 닫기가 상자 끝 쪽 풍선 밖을 안 메움
+        using var a = White();
+        var c = new Point(500, 500);
+        var axes = new Size(70, 50);
+        Cv2.Ellipse(a, c, axes, 0, 0, 360, Scalar.All(0), -1);
+        var r = new Rect(460, 480, 80, 40);
+        Glyphs(a, r, 1, ink: 255, cell: 20, thickness: 4);
+        using var ink = new Mat();
+        using (var at = new Mat(a, r)) Cv2.Threshold(at, ink, 127, 255, ThresholdTypes.Binary);
+        using var round = new Mat(a.Size(), MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Ellipse(round, c, axes, 0, 0, 360, Scalar.All(255), -1);
+        using (var k3 = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(3, 3))) Cv2.Dilate(round, round, k3);
+
+        using var inside = EditionOverlay.DarkBubbleOf(a, a, ink, r, out var box);
+
+        Assert.NotNull(inside);
+        using var roundHere = new Mat(round, box);
+        using var outside = new Mat();
+        Cv2.BitwiseNot(roundHere, outside);
+        Cv2.BitwiseAnd(outside, inside!, outside);
+        Assert.Equal(0, Cv2.CountNonZero(outside));
+    }
+
+
+    [Fact]
+    public void DarkBubble_TextTheDetectorGaveNoBoxFor_IsStillTaken()
+    {
+        // 검은 풍선의 흰 글은 감지기가 마스크만 내고 블록 상자는 안 내기 일쑤 (풍선 곁 흰 하트까지 한 묶음): 마스크로 더한 블록도 닫힌 검은 풍선으로 봄
+        using var a = DarkBubblePage(1);
+        using var b = DarkBubblePage(2);
+        LighterToneAround(b);
+        var heart = new Point(DarkBubbleAt.Right + 22, DarkBubbleAt.Y + 60);
+        Cv2.Circle(a, heart, 9, Scalar.All(255), -1);
+        Cv2.Circle(b, heart, 9, Scalar.All(255), -1);
+        using var mask = DarkBubbleMask(1);
+        Cv2.Circle(mask, heart, 12, Scalar.All(255), -1);
+
+        using var result = Overlay(a, b, mask, [], out var sites);
+
+        var site = Assert.Single(sites);
+        Assert.Equal(OverlayOutcome.Moved, site.Outcome);
+        Assert.Equal(0, Differ(result, b, DarkBubbleAt));
+    }
+
+
+    [Fact]
+    public void DarkBubble_WhiteInkBesideIt_ThatOnlyTheBaseHas_DoesNotStopIt()
+    {
+        // 블록 상자·글 마스크가 풍선 곁 흰 하트까지 덮었는데 번역본에는 그 하트가 없음: 풍선 다시 보기는 풍선 안의 흰 획만 글로 셈 — 곁의 하트 때문에 반쯤 옮김으로 안 봄 (하트는 받는 쪽 그대로)
+        using var a = DarkBubblePage(1);
+        using var b = DarkBubblePage(2);
+        LighterToneAround(b);
+        var heart = new Point(DarkBubbleAt.Right + 19, DarkBubbleAt.Y + 50);
+        Cv2.Circle(a, heart, 13, Scalar.All(255), -1);
+        using var mask = DarkBubbleMask(1);
+        Cv2.Circle(mask, heart, 16, Scalar.All(255), -1);
+
+        using var result = Overlay(a, b, mask, [DarkBubbleBlock], out var sites);
+
+        Assert.True(Differ(a, b, new Rect(heart.X - 6, heart.Y - 6, 12, 12)) > 100);   // (번역본에는 하트가 없음)
+        Assert.Equal(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.Equal(0, Differ(result, b, DarkBubbleAt));                         // 풍선 안은 번역본 글
+        Assert.Equal(0, Differ(result, a, new Rect(heart.X - 12, heart.Y - 12, 25, 25)));   // 곁의 하트는 받는 쪽 그대로
+    }
+
+
+    /// <summary>검은 풍선 시험의 넓은 톤 칸 (풍선 둘·긴 풍선이 들어감)</summary>
+    private static readonly Rect DarkTone = new(250, 250, 450, 400);
+
+    [Fact]
+    public void DarkBubble_TwoInOneBlock_AreBothTaken()
+    {
+        // 감지기가 붙은 검은 풍선 둘을 한 블록으로 묶음: 둘 다 번역본 글로 — 하나만 바꾸고 옮겼다고 치면 남은 풍선이 원문인 채 번역으로도 안 넘어감
+        var bubA = new Rect(400, 400, 90, 100);
+        var bubB = new Rect(520, 400, 90, 100);
+        var txtA = new Rect(400, 405, 90, 90);
+        var txtB = new Rect(520, 405, 90, 90);
+        Mat Page(int seed)
+        {
+            var img = White();
+            Cv2.Rectangle(img, DarkTone, Scalar.All(140), -1);
+            foreach (var r in new[] { bubA, bubB }) Cv2.Rectangle(img, Grow(r, 6), Scalar.All(255), -1);
+            foreach (var r in new[] { bubA, bubB }) Cv2.Rectangle(img, r, Scalar.All(0), -1);
+            Glyphs(img, txtA, seed, ink: 255, cell: 30, thickness: 6);
+            Glyphs(img, txtB, seed + 100, ink: 255, cell: 30, thickness: 6);
+            return img;
+        }
+        using var a = Page(1);
+        using var b = Page(2);
+        LighterToneAround(b, DarkTone);
+        using var glyphs = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        Glyphs(glyphs, txtA, 1, ink: 255, cell: 30, thickness: 6);
+        Glyphs(glyphs, txtB, 101, ink: 255, cell: 30, thickness: 6);
+        using var mask = MaskOf(glyphs, new Rect(txtA.X, txtA.Y, txtB.Right - txtA.X, txtA.Height), lightInk: true);
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(11, 11))) Cv2.Dilate(mask, mask, k);
+
+        using var result = Overlay(a, b, mask, [new Rect(370, 370, 270, 160)], out var sites);
+
+        Assert.Equal(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.Equal(0, Differ(result, b, bubA));
+        Assert.Equal(0, Differ(result, b, bubB));
+    }
+
+    [Fact]
+    public void DarkBubble_SplitByAWhiteStroke_IsTakenWhole()
+    {
+        // 흰 획이 가로질러 둘로 갈린 검은 풍선: 두 덩어리를 한 풍선으로 봐 위아래 글을 다 번역본 것으로
+        var bub = new Rect(400, 400, 120, 110);
+        var top = new Rect(400, 405, 120, 30);
+        var bottom = new Rect(400, 470, 120, 30);
+        Mat Page(int seed)
+        {
+            var img = White();
+            Cv2.Rectangle(img, DarkTone, Scalar.All(140), -1);
+            Cv2.Rectangle(img, Grow(bub, 6), Scalar.All(255), -1);
+            Cv2.Rectangle(img, bub, Scalar.All(0), -1);
+            Cv2.Line(img, new Point(bub.X - 2, 452), new Point(bub.Right + 2, 452), Scalar.All(255), 6);
+            Glyphs(img, top, seed, ink: 255, cell: 30, thickness: 6);
+            Glyphs(img, bottom, seed + 100, ink: 255, cell: 30, thickness: 6);
+            return img;
+        }
+        using var a = Page(1);
+        using var b = Page(2);
+        LighterToneAround(b, DarkTone);
+        using var mask = MaskOf(a, bub, lightInk: true);
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(11, 11))) Cv2.Dilate(mask, mask, k);
+        using (var inBubble = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0)))
+        {
+            Cv2.Rectangle(inBubble, Grow(bub, 2), Scalar.All(255), -1);
+            Cv2.BitwiseAnd(mask, inBubble, mask);
+        }
+
+        using var result = Overlay(a, b, mask, [new Rect(370, 370, 180, 170)], out var sites);
+
+        Assert.Equal(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.Equal(0, Differ(result, b, top));
+        Assert.Equal(0, Differ(result, b, bottom));
+    }
+
+    [Fact]
+    public void DarkArt_TheDetectorMistookForText_IsNotTaken_WhenTheTranslatedEditionMosaickedIt()
+    {
+        // 흰 결이 든 검은 그림(머리칼 흉내)을 감지기가 마스크로만 글로 잡음 + 번역본은 그 안을 모자이크로 가림: 검은 풍선으로 보고 모자이크를 무검열 원고에 붙이면 안 됨
+        var blob = new Rect(415, 410, 110, 80);
+        var center = new Point(blob.X + blob.Width / 2, blob.Y + blob.Height / 2);
+        Mat Art()
+        {
+            var img = White();
+            Cv2.Rectangle(img, DarkTone, Scalar.All(140), -1);
+            Cv2.Ellipse(img, center, new Size(blob.Width / 2, blob.Height / 2), 0, 0, 360, Scalar.All(20), -1);
+            var rnd = new Random(5);
+            for (int k = 0; k < 14; k++)
+            {
+                int x0 = blob.X + 20 + rnd.Next(blob.Width - 40), y0 = blob.Y + 15 + rnd.Next(blob.Height - 30);
+                Cv2.Line(img, new Point(x0, y0), new Point(x0 + rnd.Next(-15, 15), y0 + rnd.Next(-10, 10)), Scalar.All(255), 2, LineTypes.AntiAlias);
+            }
+            return img;
+        }
+        using var a = Art();
+        using var b = Art();
+        LighterToneAround(b, DarkTone);
+        using (var inside = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0)))
+        using (var roi = new Mat(b, blob))
+        using (var small = new Mat())
+        using (var big = new Mat())
+        {
+            Cv2.Ellipse(inside, center, new Size(blob.Width / 2 - 6, blob.Height / 2 - 6), 0, 0, 360, Scalar.All(255), -1);
+            Cv2.Resize(roi, small, new Size(blob.Width / 8, blob.Height / 8), 0, 0, InterpolationFlags.Area);
+            Cv2.Resize(small, big, blob.Size, 0, 0, InterpolationFlags.Nearest);
+            using var inRoi = new Mat(inside, blob);
+            big.CopyTo(roi, inRoi);
+        }
+        using var mask = MaskOf(a, new Rect(435, 425, 70, 50), lightInk: true);
+
+        using var result = Overlay(a, b, mask, [], out _);
+
+        Assert.True(Differ(a, b, blob) > 300);                                    // (번역본에 모자이크가 실제로 있음)
+        Assert.Equal(0, Differ(result, a, blob));
+    }
+
+
+    [Fact]
+    public void DarkBubble_ThatTheTranslatedEditionRepaintedGrey_IsNotTaken()
+    {
+        // 번역본은 같은 자리 풍선을 회색으로 칠하고 흰 글을 씀(덧칠·다시 칠함): 검은 풍선 안쪽을 통째로 옮기면 원고 풍선이 회색이 됨 — 그대로 둠
+        using var a = DarkBubblePage(1);
+        using var b = DarkBubblePage(2);
+        LighterToneAround(b);
+        using (var inside = new Mat(b, DarkBubbleAt))
+        using (var body = new Mat())
+        {
+            Cv2.InRange(inside, Scalar.All(0), Scalar.All(60), body);
+            inside.SetTo(Scalar.All(110), body);
+        }
+        using var mask = DarkBubbleMask(1);
+
+        using var result = Overlay(a, b, mask, [DarkBubbleBlock], out var sites);
+
+        Assert.NotEqual(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, DarkBubbleAt));
+    }
+
+    [Fact]
+    public void DarkBubble_WithTheSameText_AndAMarkOnlyTheTranslatedEditionHas_StaysAsItWas()
+    {
+        // 두 판의 흰 글이 같고 번역본에만 풍선 안 글 아래 흰 줄이 있음: 글이 안 바뀐 풍선은 옮기지 않음 — 흰 줄을 원고에 붙이면 안 됨
+        var bub = new Rect(400, 400, 120, 130);
+        var text = new Rect(410, 410, 90, 60);
+        Mat Page()
+        {
+            var img = White();
+            Cv2.Rectangle(img, DarkTone, Scalar.All(140), -1);
+            Cv2.Rectangle(img, Grow(bub, 6), Scalar.All(255), -1);
+            Cv2.Rectangle(img, bub, Scalar.All(0), -1);
+            Glyphs(img, text, 1, ink: 255, cell: 30, thickness: 6);
+            return img;
+        }
+        using var a = Page();
+        using var b = Page();
+        LighterToneAround(b, DarkTone);
+        Cv2.Rectangle(b, new Rect(430, 500, 40, 8), Scalar.All(255), -1);
+        using var glyphs = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        Glyphs(glyphs, text, 1, ink: 255, cell: 30, thickness: 6);
+        using var mask = MaskOf(glyphs, text, lightInk: true);
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(11, 11))) Cv2.Dilate(mask, mask, k);
+
+        using var result = Overlay(a, b, mask, [new Rect(380, 380, 160, 170)], out var sites);
+
+        Assert.NotEqual(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, bub));
+    }
+
+    [Fact]
+    public void DarkBubble_WhereTheTranslatedEditionDrewABarAcrossIt_IsNotLookedAtAgain()
+    {
+        // 번역본이 검은 풍선을 가로질러 톤 위까지 검은 막대를 그음: 조각 걸음이 검열 자국으로 그만둔 자리는 검은 풍선으로도 다시 안 봄
+        using var a = DarkBubblePage(1);
+        using var b = DarkBubblePage(2);
+        Cv2.Rectangle(b, new Rect(DarkBubbleAt.X - 60, DarkBubbleAt.Y + 40, DarkBubbleAt.Width + 120, 16), Scalar.All(0), -1);
+        using var mask = DarkBubbleMask(1);
+
+        using var result = Overlay(a, b, mask, [DarkBubbleBlock], out var sites);
+
+        Assert.Equal(PieceCheck.MarkOverText, sites[0].Piece);                    // (조각 걸음이 막대를 봄)
+        Assert.NotEqual(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, DarkBubbleAt));
+    }
+
+    [Fact]
+    public void DarkBubble_WithTranslatedWhiteTextBesideItOnTheTone_IsNotHalfTaken()
+    {
+        // 블록이 검은 풍선 곁 톤 위의 흰 글까지 덮었고 번역본은 그 자리에 새 흰 글을 씀: 풍선만 바꾸면 곁의 글이 원문인 채 남음 — 블록째 그대로 둠
+        using var a = DarkBubblePage(1);
+        using var b = DarkBubblePage(2);
+        LighterToneAround(b);
+        var beside = new Rect(DarkBubbleAt.Right + 14, DarkBubbleAt.Y + 10, 56, 80);
+        Glyphs(a, beside, 7, ink: 255, cell: 20, thickness: 4);
+        Glyphs(b, beside, 8, ink: 255, cell: 40, thickness: 6);                     // 번역본 글은 다른 칸 짜임 (옛 획과 덜 겹침)
+        using var mask = DarkBubbleMask(1);
+        using (var more = new Mat(mask, beside)) more.SetTo(Scalar.All(255));        // 감지기 마스크는 곁 글 자리를 덮음
+
+        using var result = Overlay(a, b, mask, [new Rect(370, 370, 200, 160)], out var sites);
+
+        Assert.NotEqual(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, DarkBubbleAt));
+    }
+
+
+    [Fact]
+    public void DarkBubble_BesideDottedToneThatScansDifferently_IsStillTaken()
+    {
+        // 블록 상자·글 마스크가 풍선 곁 망점 톤까지 덮었고 두 판의 망점 결이 다름(번역본은 점 사이가 흼): 점 하나하나의 차이는 새 흰 글이 아님 — 풍선은 옮김
+        using var a = DarkBubblePage(1);
+        using var b = DarkBubblePage(2);
+        LighterToneAround(b);
+        var dots = new Rect(DarkBubbleAt.Right + 10, DarkBubbleAt.Y, 40, 100);
+        using (var paperA = new Mat(a, dots)) paperA.SetTo(Scalar.All(255));
+        using (var paperB = new Mat(b, dots)) paperB.SetTo(Scalar.All(255));
+        for (int y = dots.Y; y < dots.Bottom; y += 4)
+            for (int x = dots.X; x < dots.Right; x += 4)
+            {
+                a.Set(y, x, (byte)0);                                                // 받는 쪽 점
+                b.Set(y + 2, x + 2, (byte)0);                                        // 번역본 점은 반 칸 어긋남
+            }
+        using var mask = DarkBubbleMask(1);
+        using (var more = new Mat(mask, dots)) more.SetTo(Scalar.All(255));
+
+        using var result = Overlay(a, b, mask, [new Rect(370, 370, 200, 160)], out var sites);
+
+        Assert.Equal(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.Equal(0, Differ(result, b, DarkBubbleAt));
+    }
+
+
+    [Fact]
+    public void DarkBubble_ASmallBlackShapeHoldingLittleOfTheBlocksText_DoesNotTakeTheBlock()
+    {
+        // 블록의 흰 글은 거의 톤 위에 있고 작은 검은 덩어리 하나가 그 글 몇 획만 품음 (번역본은 톤 위 글을 검은 글로 바꿈 — 새 흰 글 없음): 덩어리만 바꾸고 옮겼다고 치면 반쯤 옮김
+        var art = new Rect(400, 400, 160, 100);
+        var shape = new Rect(410, 410, 40, 40);
+        Mat Page(int seed, bool darkOutside)
+        {
+            var img = White();
+            Cv2.Rectangle(img, DarkTone, Scalar.All(140), -1);
+            Glyphs(img, art, seed, ink: darkOutside ? 0 : 255, cell: 30, thickness: 6);
+            Cv2.Rectangle(img, Grow(shape, 4), Scalar.All(255), -1);
+            Cv2.Rectangle(img, shape, Scalar.All(0), -1);
+            Glyphs(img, shape, seed + 50, ink: 255, cell: 20, thickness: 6);
+            return img;
+        }
+        using var a = Page(1, darkOutside: false);
+        using var b = Page(2, darkOutside: true);
+        LighterToneAround(b, DarkTone);
+        using var mask = MaskOf(a, art, lightInk: true);
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(11, 11))) Cv2.Dilate(mask, mask, k);
+
+        using var result = Overlay(a, b, mask, [Grow(art, 20)], out var sites);
+
+        Assert.NotEqual(OverlayOutcome.Moved, sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, shape));
+    }
+
+
+    [Fact]
+    public void DarkBubble_SeenAgain_DoesNotLeaveABlockReachingIntoItHalfChanged()
+    {
+        // 검은 풍선 아래 끝을 넘어 톤 위까지 걸친 곁 블록의 흰 글: 풍선 다시 보기가 그 블록의 풍선 안 획만 가져가면 반쯤 바뀌니 그만둠
+        var bub = new Rect(400, 400, 120, 130);
+        var text = new Rect(410, 410, 90, 60);
+        var beside = new Rect(420, 495, 60, 70);
+        Mat Page(int seed)
+        {
+            var img = White();
+            Cv2.Rectangle(img, DarkTone, Scalar.All(140), -1);
+            Cv2.Rectangle(img, Grow(bub, 6), Scalar.All(255), -1);
+            Cv2.Rectangle(img, bub, Scalar.All(0), -1);
+            Glyphs(img, text, seed, ink: 255, cell: 30, thickness: 6);
+            Glyphs(img, beside, seed + 10, ink: 255, cell: 20, thickness: 4);
+            return img;
+        }
+        using var a = Page(1);
+        using var b = Page(2);
+        LighterToneAround(b, DarkTone);
+        using var glyphs = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        Glyphs(glyphs, text, 1, ink: 255, cell: 30, thickness: 6);
+        using var mask = MaskOf(glyphs, text, lightInk: true);
+        using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(11, 11))) Cv2.Dilate(mask, mask, k);
+        using (var more = MaskOf(a, beside, lightInk: true)) Cv2.BitwiseOr(mask, more, mask);
+
+        using var plan = EditionOverlay.PlanFor(a, b, mask, [new Rect(390, 390, 140, 90), beside]);
+
+        // 곁 블록의 바뀐 받는 쪽 흰 획 가운데 옮길 자리에 든 몫이 없거나 거의 다
+        using var changed = new Mat();
+        Cv2.Absdiff(a, b, changed);
+        Cv2.Threshold(changed, changed, 30, 255, ThresholdTypes.Binary);
+        using var ink = new Mat();
+        Cv2.Threshold(a, ink, 127, 255, ThresholdTypes.Binary);
+        Cv2.BitwiseAnd(ink, changed, ink);
+        using (var m = new Mat()) { Cv2.Threshold(mask, m, 0, 255, ThresholdTypes.Binary); Cv2.BitwiseAnd(ink, m, ink); }
+        using var own = new Mat(ink, beside);
+        using var copied = new Mat();
+        using (var c = new Mat(plan.CopyMask, beside)) Cv2.BitwiseAnd(own, c, copied);
+        double part = Cv2.CountNonZero(copied) / (double)Cv2.CountNonZero(own);
+        Assert.True(part < 0.1 || part > 0.9, $"{part:0.00}");
+    }
+
+    [Fact]
+    public void DarkBubbleOf_ABlackAreaFarBiggerThanAThinBlock_IsArt()
+    {
+        // 세로로 긴 블록의 흰 글이 블록 상자 열두 배보다 큰 검은 면(칸 바탕·그림) 안: 창 끝에 안 닿아도 풍선으로 안 봄
+        using var a = White();
+        var r = new Rect(480, 300, 30, 150);
+        Cv2.Rectangle(a, new Rect(355, 225, 250, 300), Scalar.All(0), -1);
+        Glyphs(a, r, 1, ink: 255, cell: 30, thickness: 6);
+        using var ink = new Mat();
+        using (var at = new Mat(a, r)) Cv2.Threshold(at, ink, 127, 255, ThresholdTypes.Binary);
+
+        using var none = EditionOverlay.DarkBubbleOf(a, a, ink, r, out _);
+
+        Assert.Null(none);
     }
 
     [Fact]

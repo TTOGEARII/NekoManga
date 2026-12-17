@@ -270,13 +270,14 @@ internal static partial class EditionOverlay
     /// <param name="copyMask">옮길 자리 (쪽 크기)</param>
     /// <param name="sites">옮길 자리 계획의 자리</param>
     /// <param name="drop">빼는 자리 번호 (그 자리만 어긋난 블록)</param>
-    internal static Mat WithoutSites(Mat copyMask, IReadOnlyList<OverlaySite> sites, IReadOnlySet<int> drop)
+    /// <param name="joined">덩어리를 가를 마스크 (copyMask를 품음 — 조각에서 떠돌이 먹을 빼기 전 꼴, null이면 copyMask)</param>
+    internal static Mat WithoutSites(Mat copyMask, IReadOnlyList<OverlaySite> sites, IReadOnlySet<int> drop, Mat? joined = null)
     {
         var o = copyMask.Clone();
         if (drop.Count == 0) return o;
         var page = new Rect(0, 0, copyMask.Width, copyMask.Height);
         using var labels = new Mat();
-        int n = Cv2.ConnectedComponents(copyMask, labels, PixelConnectivity.Connectivity8, MatType.CV_32S);
+        int n = Cv2.ConnectedComponents(joined ?? copyMask, labels, PixelConnectivity.Connectivity8, MatType.CV_32S);
         if (n <= 1) return o;
         // 덩어리마다 빼는 블록·계속 옮기는 블록의 상자(SwapOwn 둘레)에 닿는지
         var dropped = new bool[n];
@@ -310,6 +311,68 @@ internal static partial class EditionOverlay
             }
         }
         return o;
+    }
+
+    /// <summary>어긋남만큼 당겨 갈아 끼운 자리마다 번역본에서 그 글을 가져온 원래 자리(얹을 자리 + 어긋남)와 얹을 자리를 옮길 자리에서 뺀 사본</summary>
+    /// <remarks>전의 방식(획·조각)은 어긋난 번역본을 그대로 옮겨 원래 자리에 같은 글이 어긋난 채 들어 있고(두면 두 겹), 얹을 자리에 깐 픽셀은 갈아 끼우기가 덮지 않아 바른 획이 막힘.
+    /// 갈아 끼우지 않은 옮긴 자리(계속 옮기는 블록)의 상자 둘레(SwapOwn)는 그대로</remarks>
+    /// <param name="copyMask">옮길 자리 (쪽 크기)</param>
+    /// <param name="sites">옮길 자리 계획의 자리</param>
+    /// <param name="swaps">갈아 끼울 자리</param>
+    internal static Mat WithoutStale(Mat copyMask, IReadOnlyList<OverlaySite> sites, IReadOnlyList<RegionSwap> swaps)
+    {
+        var o = copyMask.Clone();
+        var page = new Rect(0, 0, o.Width, o.Height);
+        var swapped = swaps.Select(w => w.Site).ToHashSet();
+        using var guard = new Mat(o.Size(), MatType.CV_8UC1, Scalar.All(0));
+        for (int k = 0; k < sites.Count; k++)
+        {
+            if (swapped.Contains(k) || sites[k].Outcome is not (OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece)) continue;
+            var box = Grow(sites[k].Box & page, SwapOwn) & page;
+            if (box.Width <= 0 || box.Height <= 0) continue;
+            using var slot = new Mat(guard, box);
+            slot.SetTo(Scalar.All(255));
+        }
+        using var drop = new Mat();
+        // at 자리에 놓은 마스크 m 아래를 옮길 자리에서 뺌 (계속 옮기는 블록 둘레는 그대로)
+        void Drop(Rect at, Mat m)
+        {
+            var cut = at & page;
+            if (cut.Width <= 0 || cut.Height <= 0) return;
+            using var part = new Mat(m, new Rect(cut.X - at.X, cut.Y - at.Y, cut.Width, cut.Height));
+            using (var g = new Mat(guard, cut)) Cv2.BitwiseNot(g, drop);
+            Cv2.BitwiseAnd(drop, part, drop);
+            using var here = new Mat(o, cut);
+            here.SetTo(Scalar.All(0), drop);
+        }
+        using var lay = new Mat();
+        foreach (var w in swaps)
+        {
+            if (w.Shift.X == 0 && w.Shift.Y == 0) continue;
+            // 번역본의 글 자리 = 얹을 자리를 어긋남만큼 옮긴 것 (두 겹)
+            Drop(new Rect(w.Window.X + w.Shift.X, w.Window.Y + w.Shift.Y, w.Window.Width, w.Window.Height), w.Mask);
+            // 얹을 자리(지울 원문 포함): 전의 방식이 깐 어긋난 번역본은 덮지 않는 자리라 바른 획을 막음
+            if (w.Erase == null) Drop(w.Window, w.Mask);
+            else
+            {
+                Cv2.BitwiseOr(w.Mask, w.Erase, lay);
+                Drop(w.Window, lay);
+            }
+        }
+        return o;
+    }
+
+    /// <summary>갈아 끼우기와 같이 얹을 옮길 자리: 전의 방식이 옮긴 블록을 갈아 끼웠으면 그 블록만 가져온 덩어리를 빼고, 어긋남만큼 당겨 갈아 끼운 자리는 그 글을 가져온 원래 자리도 뺌</summary>
+    /// <param name="plan">옮길 자리 계획</param>
+    /// <param name="swaps">갈아 끼울 자리</param>
+    /// <param name="redone">갈아 끼운 자리 가운데 전의 방식이 옮긴 자리 번호</param>
+    /// <returns>쪽 크기 마스크 (호출자가 해제)</returns>
+    internal static Mat CopyBeforeSwaps(OverlayPlan plan, IReadOnlyList<RegionSwap> swaps, IReadOnlySet<int> redone)
+    {
+        // 덩어리 주인은 떠돌이를 빼기 전 꼴로 봄 (뺀 자리로 끊긴 조각을 다른 블록 것으로 버리지 않게)
+        using var joined = redone.Count == 0 ? null : Joined(plan);
+        using var copy = WithoutSites(plan.CopyMask, plan.Sites, redone, joined);
+        return WithoutStale(copy, plan.Sites, swaps);
     }
 
 

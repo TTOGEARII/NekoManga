@@ -8,11 +8,6 @@ namespace NekoManga.Core.Tests;
 /// CPU 스레드는 Carrot처럼 min(8, 논리 코어), 실행 중 멈추면 모델을 내리지 않고 취소로</summary>
 public class KoharuLayoutSessionTests
 {
-    [Fact]
-    public void Session_IsTheUnfusedSessionThatFollowsTheGpuSetting()
-    {
-        Assert.Equal((OnnxEnv.Unfused(KoharuLayout.ModelFile), false), KoharuLayout.Session);
-    }
 
     [Fact]
     public void CpuThreads_KoharuIsMin8Cores_OthersDefault()
@@ -92,5 +87,34 @@ public class KoharuLayoutSessionTests
         var (found, onGpu) = KoharuLayout.FindOrRetry(() => { runs++; return Found(0); }, () => false, () => demoted++);
 
         Assert.Equal((0, false, 1, 0), (found.Count, onGpu, runs, demoted));
+    }
+}
+
+/// <summary>Koharu 세션의 GPU 설정 따르기와 진단 스위치: NEKO_KOHARU_CPU=1이면 CPU 전용 세션 (그래픽카드 실행이 화면을 멈추는 PC에서 확인할 때) — 환경변수를 바꾸니 Env 묶음</summary>
+[Collection(EnvCollection.Name)]
+public class KoharuLayoutCpuSwitchTests
+{
+    [Fact]
+    public void Session_IsTheUnfusedSessionThatFollowsTheGpuSetting()
+    {
+        var before = Environment.GetEnvironmentVariable("NEKO_KOHARU_CPU");
+        try
+        {
+            Environment.SetEnvironmentVariable("NEKO_KOHARU_CPU", null);
+            Assert.Equal((OnnxEnv.Unfused(KoharuLayout.ModelFile), false), KoharuLayout.Session);
+        }
+        finally { Environment.SetEnvironmentVariable("NEKO_KOHARU_CPU", before); }
+    }
+
+    [Fact]
+    public void Session_WithTheCpuSwitch_IsCpuOnly()
+    {
+        var before = Environment.GetEnvironmentVariable("NEKO_KOHARU_CPU");
+        try
+        {
+            Environment.SetEnvironmentVariable("NEKO_KOHARU_CPU", "1");
+            Assert.Equal((OnnxEnv.Unfused(KoharuLayout.ModelFile), true), KoharuLayout.Session);
+        }
+        finally { Environment.SetEnvironmentVariable("NEKO_KOHARU_CPU", before); }
     }
 }

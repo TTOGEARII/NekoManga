@@ -36,7 +36,7 @@ internal enum OverlayOutcome
 internal sealed record OverlaySite(Rect Box, OverlayOutcome Outcome, bool Closed, PieceCheck? Piece = null, int Cut = 0, PieceMark Mark = PieceMark.None, bool Second = false);
 
 /// <summary>한 쪽의 옮길 자리: 주는 쪽 것으로 바꿀 픽셀 마스크와 자리마다의 결과</summary>
-internal sealed class OverlayPlan(Mat copyMask, IReadOnlyList<OverlaySite> sites, Mat? fill = null, Mat? censor = null, Mat? bars = null, bool censorAsked = false) : IDisposable
+internal sealed class OverlayPlan(Mat copyMask, IReadOnlyList<OverlaySite> sites, Mat? fill = null, Mat? censor = null, Mat? bars = null, bool censorAsked = false, Mat? stray = null) : IDisposable
 {
     /// <summary>주는 쪽 것으로 바꿀 픽셀 (CV_8UC1, 0·255)</summary>
     public Mat CopyMask { get; } = copyMask;
@@ -49,6 +49,8 @@ internal sealed class OverlayPlan(Mat copyMask, IReadOnlyList<OverlaySite> sites
     public bool CensorAsked { get; } = censorAsked;
     /// <summary>막대로 본 자리 (어느 걸음으로도 안 옮김)</summary>
     public Mat Bars { get; } = bars ?? new Mat(copyMask.Size(), MatType.CV_8UC1, Scalar.All(0));
+    /// <summary>조각에서 뺀 떠돌이 먹: 번역본의 글·바탕·효과음 자리 밖에서 새로 어두워진 픽셀 (어느 걸음으로도 안 옮김)</summary>
+    public Mat Stray { get; } = stray ?? new Mat(copyMask.Size(), MatType.CV_8UC1, Scalar.All(0));
     /// <summary>옮긴 자리 수 (획으로 옮긴 것과 조각째 옮긴 것)</summary>
     public int Moved => Sites.Count(s => s.Outcome is OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece);
     public void Dispose()
@@ -57,6 +59,7 @@ internal sealed class OverlayPlan(Mat copyMask, IReadOnlyList<OverlaySite> sites
         Fill.Dispose();
         Censor?.Dispose();
         Bars.Dispose();
+        Stray.Dispose();
     }
 }
 
@@ -95,6 +98,16 @@ internal static partial class EditionOverlay
     private const double ClosedBoxes = 12, ClosedPage = 0.15, ClosedStray = 0.02;
     /// <summary>가는 목으로 이어진 풍선: 종이 면을 여는 크기와 되살리는 걸음 (px), 볼 창 = 블록 ± 긴 변 × NeckWindow</summary>
     private const int NeckOpen = 9, NeckRegrow = 4, NeckWindow = 2;
+    /// <summary>검은 말풍선: 안쪽에서 이 밝기 이하인 픽셀이 DarkBubbleShare 몫을 넘고(흰 풍선의 검은 테를 메운 안쪽은 흼), 블록의 흰 글 픽셀의 DarkBubbleHold 몫을 품음 (글 마스크는 풍선 밖 흰 테까지 덮기도 함)</summary>
+    private const int DarkBubbleBlack = 60;
+    private const double DarkBubbleShare = 0.5, DarkBubbleHold = 0.3;
+    /// <summary>검은 말풍선 안쪽을 닫는 크기(px) — 풍선 끝에 닿은 흰 획이 낸 틈까지 안쪽으로</summary>
+    private const int DarkBubbleClose = 15;
+    /// <summary>검은 말풍선 바탕: 두 판의 흰 글·풍선 끝에서 이만큼(px) 떨어진 받는 쪽 검정이 번역본에서도 DarkBubbleDonor 몫 넘게 검어야 함 (모자이크·덧칠이 든 검은 그림을 풍선으로 안 봄)</summary>
+    private const int DarkBubbleBody = 3;
+    private const double DarkBubbleDonor = 0.9;
+    /// <summary>검은 말풍선 밖의 새 흰 글: 블록 글 마스크 안, 풍선에서 NewWhiteAway(px) 넘게 떨어진 자리에서 번역본이 NewWhite 이상이고 받는 쪽보다 NewWhiteGap 넘게 밝은 픽셀</summary>
+    private const int NewWhite = 200, NewWhiteGap = 80, NewWhiteAway = 6;
     /// <summary>열린 종이: 받는 쪽 먹 가운데 글 마스크 안의 몫 하한</summary>
     private const double Explained = 0.6;
     /// <summary>열린 종이: 자라는 거리 = 글자 조각 크기 × 이 값</summary>
@@ -435,8 +448,11 @@ internal static partial class EditionOverlay
     /// <param name="blocks">받는 쪽의 글 블록</param>
     /// <param name="valid">주는 쪽 그림이 있는 자리 (null이면 전부)</param>
     /// <param name="censor">번역본 검열 마스크를 구할 함수 (감지기 없으면 null)</param>
+    /// <param name="textZone">번역본 글 자리(쪽 크기, 새로 만든 것 — 여기서 해제)를 구할 함수. null이거나 null을 주면 조각의 떠돌이 먹을 안 뺌</param>
+    /// <param name="sfxZone">번역본 효과음 자리(쪽 크기, 새로 만든 것 — 여기서 해제)를 구할 함수. 조각에 굵은 떠돌이 먹이 남을 때만 물음</param>
     /// <returns>바꿀 픽셀 마스크와 블록마다의 결과 (더한 블록은 뒤에)</returns>
-    internal static OverlayPlan PlanFor(Mat basePage, Mat donorPage, Mat textMask, IReadOnlyList<Rect> blocks, Mat? valid = null, Func<Mat?>? censor = null)
+    internal static OverlayPlan PlanFor(Mat basePage, Mat donorPage, Mat textMask, IReadOnlyList<Rect> blocks, Mat? valid = null, Func<Mat?>? censor = null,
+        Func<Mat?>? textZone = null, Func<Mat?>? sfxZone = null)
     {
         int given = blocks.Count;
         blocks = WithMissedBlocks(textMask, blocks);
@@ -477,6 +493,11 @@ internal static partial class EditionOverlay
         var second = new bool[blocks.Count];
         var own = new (Rect Win, Mat Piece, Mat? Fill)?[blocks.Count];
         var fill = new Mat(a.Size(), MatType.CV_8UC1, Scalar.All(0));
+        // 번역본의 글·효과음 자리 (처음 필요할 때 구함) — 모르면 조각의 떠돌이 먹을 안 뺌
+        using var zones = textZone == null ? null : new DonorZones(textZone, sfxZone);
+        var stray = new Mat(a.Size(), MatType.CV_8UC1, Scalar.All(0));
+        // 조각마다 제 떠돌이 먹만 뺀 몫 (떠돌이를 볼 때만)
+        using var kept = zones == null ? null : new Mat(a.Size(), MatType.CV_8UC1, Scalar.All(0));
         // 번역본 검열 마스크: 처음 필요할 때 한 번만 구해 OracleGrow px 넓힘 (없으면 null)
         Mat? oracle = null;
         bool asked = false;
@@ -567,7 +588,18 @@ internal static partial class EditionOverlay
             // 남는 자리의 획을 가져간 자리는 같이 둠 (옮기는 덩어리 표도 채움)
             LeaveEntangled(a, labels, textMask, blocks.Take(given).ToList(), page, outcome, took, taken);
             // 획으로 못 옮긴 자리는 그림 조각째 가져옴 (검열 자국은 도려냄)
-            TakePieces(a, b, diff, labels, area, boxOf, textMask, valid, blocks, given, page, outcome, hadInk, checks, cut, why, second, pieces, bars, fill, censor == null ? null : new Func<Mat?>(OracleOf), partOf, own);
+            TakePieces(a, b, diff, labels, area, boxOf, textMask, valid, blocks, given, page, outcome, hadInk, checks, cut, why, second, pieces, bars, fill, censor == null ? null : new Func<Mat?>(OracleOf), partOf, own,
+                zones, stray, kept);
+            // 효과음 자리를 물었으면 그 안은 어느 조각에서도 안 뺌 (조각 차례와 상관없음)
+            if (kept != null && zones!.SfxIfAsked is { } sfx)
+            {
+                using var inSfx = new Mat();
+                Cv2.BitwiseAnd(pieces, sfx, inSfx);
+                Cv2.BitwiseOr(kept, inSfx, kept);
+                using var notSfx = new Mat();
+                Cv2.BitwiseNot(sfx, notSfx);
+                Cv2.BitwiseAnd(stray, notSfx, stray);
+            }
             // 획·조각으로 못 옮긴 자리: 쪽 여백·칸 사이와 가는 목으로 이어진 풍선이면 닫힌 풍선으로 다시 봄 (전에 옮겨지던 자리는 그대로).
             // 조각 걸음이 검열 자국을 보고 그만둔 자리는 안 봄
             var retry = Enumerable.Range(0, given).Where(i => outcome[i] is not (OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece or OverlayOutcome.SameInBoth or OverlayOutcome.NoInk)
@@ -592,18 +624,47 @@ internal static partial class EditionOverlay
                         foreach (int k in cur!) taken[k] = true;
                     }
                 }
+            // 그래도 못 옮긴 자리: 작은 검은 말풍선 속 흰 글이면 닫힌 검은 풍선으로 다시 봄 (전에 옮겨지던 자리는 그대로).
+            // 블록 상자가 풍선보다 넓으면 글 둘레 띠가 풍선 밖 흰 테로 넘어가 종이로 안 보였고, 조각 걸음은 흰 글을 검은 글로 보거나 새 흰 글이 옛 자리에 겹쳐 '같은 글'로 봄.
+            // 감지기가 마스크만 낸 글(더한 블록)도 봄 — 검은 풍선의 흰 글이 흔히 그럼 (블록의 바뀐 곳만 떼어 본 상자는 뺌)
+            var darkRetry = Enumerable.Range(0, blocks.Count).Where(i => partOf[i] < 0
+                && outcome[i] is not (OverlayOutcome.Moved or OverlayOutcome.MovedAsPiece or OverlayOutcome.SameInBoth or OverlayOutcome.NoInk)
+                && hadInk[i] && !(checks[i] == PieceCheck.MarkOverText && why[i] is not (PieceMark.None or PieceMark.Far))).ToList();
+            if (darkRetry.Count > 0)
+            {
+                using var side = Measure(a, b, labels, maskNear, area, true, n);
+                foreach (int i in darkRetry)
+                {
+                    var r = blocks[i] & page;
+                    if (r.Width < 2 || r.Height < 2) continue;
+                    if (Decide(a, diff, labels, textMask, shared, side, r, area, boxOf, thick, k3, k7, k15, k21, censor == null ? null : new Func<int, bool>(Censored),
+                        out bool closed, out _, out var cur, darkBubble: true, donor: b) != OverlayOutcome.Moved) continue;
+                    // 남는 블록을 반쯤 바꾸면 그대로
+                    if (HalvesOthers(a, labels, textMask, blocks, page, outcome, taken, i, cur!)) continue;
+                    outcome[i] = OverlayOutcome.Moved;
+                    closedAt[i] = closed;
+                    took[i] = cur;
+                    foreach (int k in cur!) taken[k] = true;
+                }
+            }
         }
         foreach (var o in own) { o?.Piece.Dispose(); o?.Fill?.Dispose(); }
         var sites = new OverlaySite[blocks.Count];
         for (int i = 0; i < blocks.Count; i++)
             sites[i] = new OverlaySite(blocks[i], outcome[i] ?? (n <= 1 && HasInk(a, textMask, blocks[i] & page) ? OverlayOutcome.SameInBoth : hadInk[i] ? OverlayOutcome.NotOnPaper : OverlayOutcome.NoInk), closedAt[i], checks[i], cut[i], why[i], second[i]);
-        // 조각은 획 마스크 뒤에 더함 (조각 안은 통째로). 막대 자리는 어느 걸음으로도 안 옮김
+        // 조각은 획 마스크 뒤에 더함 (조각 안은 제 떠돌이 먹만 빼고 통째로). 막대 자리는 어느 걸음으로도 안 옮김
         var copy = CopyMaskOf(diff, labels, taken, area);
-        Cv2.BitwiseOr(copy, pieces, copy);
+        Cv2.BitwiseOr(copy, kept ?? pieces, copy);
         using (var noBars = new Mat())
         {
             Cv2.BitwiseNot(bars, noBars);
             Cv2.BitwiseAnd(copy, noBars, copy);
+        }
+        // 떠돌이 먹은 획으로도 안 옮긴 자리만 적음
+        using (var notCopied = new Mat())
+        {
+            Cv2.BitwiseNot(copy, notCopied);
+            Cv2.BitwiseAnd(stray, notCopied, stray);
         }
         // 메울 자리는 받는 쪽 그대로 둔 픽셀만
         using (var notCopied = new Mat())
@@ -611,7 +672,7 @@ internal static partial class EditionOverlay
             Cv2.BitwiseNot(copy, notCopied);
             Cv2.BitwiseAnd(fill, notCopied, fill);
         }
-        return new OverlayPlan(copy, sites, fill, oracle, bars, asked);
+        return new OverlayPlan(copy, sites, fill, oracle, bars, asked, stray);
     }
 
 
@@ -786,7 +847,7 @@ internal static partial class EditionOverlay
     /// <param name="took">옮기기로 한 차이 덩어리 (옮길 때만, 아니면 null)</param>
     /// <returns>결과. 이 바탕의 글이 아니면 null</returns>
     private static OverlayOutcome? Decide(Mat a, Mat diff, Mat labels, Mat textMask, Mat shared, Side side, Rect r, int[] area, Rect[] boxOf, float[] thick,
-        Mat k3, Mat k7, Mat k15, Mat k21, Func<int, bool>? censored, out bool closed, out bool hadInk, out HashSet<int>? took, bool neckOnly = false)
+        Mat k3, Mat k7, Mat k15, Mat k21, Func<int, bool>? censored, out bool closed, out bool hadInk, out HashSet<int>? took, bool neckOnly = false, bool darkBubble = false, Mat? donor = null)
     {
         closed = false; hadInk = false; took = null;
         int width = a.Width, height = a.Height, n = area.Length;
@@ -796,6 +857,17 @@ internal static partial class EditionOverlay
         using (var s = new Mat(textMask, r)) Cv2.BitwiseAnd(ink, s, ink);
         if (Cv2.CountNonZero(ink) < MinInk) return null;
         hadInk = true;
+        // 검은 풍선 다시 보기: 풍선을 받는 쪽 그림에서 직접 찾고 (글 마스크가 풍선 밖 흰 테까지 덮어 종이 면으로는 못 가름), 글은 그 안의 흰 획만
+        Rect darkBox = default;
+        using var darkInside = darkBubble ? DarkBubbleOf(a, donor!, ink, r, out darkBox) : null;
+        if (darkBubble)
+        {
+            if (darkInside == null) return null;
+            KeepInside(ink, r, darkInside, darkBox);
+            if (Cv2.CountNonZero(ink) < MinInk) return null;
+            // 풍선 밖에 번역본의 새 흰 글이 남으면 반쯤 옮김이라 그만둠
+            if (NewWhiteOutside(a, donor!, textMask, r, darkInside, darkBox)) return null;
+        }
         using var near = new Mat();
         using var wide = new Mat();
         Cv2.Dilate(ink, near, k7);
@@ -806,11 +878,13 @@ internal static partial class EditionOverlay
         Cv2.BitwiseNot(near, ring);
         Cv2.BitwiseAnd(ring, wide, ring);
         int ringPx = Cv2.CountNonZero(ring);
-        using (var onRing = new Mat())
-        {
-            Cv2.BitwiseAnd(ring, paperHere, onRing);
-            if (ringPx == 0 || Cv2.CountNonZero(onRing) < PaperShare * ringPx) return null;
-        }
+        // 검은 풍선 다시 보기는 띠를 안 봄 (작은 검은 풍선은 띠가 풍선 밖 흰 테로 넘어감 — 대신 닫힌 풍선만 받음)
+        if (!darkBubble)
+            using (var onRing = new Mat())
+            {
+                Cv2.BitwiseAnd(ring, paperHere, onRing);
+                if (ringPx == 0 || Cv2.CountNonZero(onRing) < PaperShare * ringPx) return null;
+            }
         // 받는 쪽 획 굵기와 글자 조각 크기
         var (stroke, piece) = InkSize(ink);
         if (piece <= 0) return OverlayOutcome.NoInk;
@@ -836,6 +910,13 @@ internal static partial class EditionOverlay
                     if (l[x] > 0) seeds.Add(l[x]);
                 }
             }
+        }
+        // 검은 풍선 다시 보기: 그 풍선을 닫힌 풍선으로 봄 (바뀐 것이 없으면 전의 결과 그대로)
+        if (darkBubble)
+        {
+            if (seeds.Count == 0) return null;
+            closed = true;
+            return Judge(true, darkInside, darkBox, out took);
         }
         if (paperIds.Count == 0) return OverlayOutcome.NotOnPaper;
         closed = IsBubble(a, textMask, side, paperIds, r, k15, out var interior, out var interiorBox);
@@ -1117,6 +1198,182 @@ internal static partial class EditionOverlay
         if (interior == null) return false;
         box = bb;
         return true;
+    }
+
+    /// <summary>블록의 흰 글을 품은 검은 말풍선을 받는 쪽 그림에서 찾음</summary>
+    /// <remarks>블록 ± 긴 변 창의 검은 덩어리마다 구멍을 메운 안쪽을 보고 흰 글을 가장 많이 품은 것 — 창 끝에 안 닿고, 블록 상자의 ClosedBoxes 배를 안 넘고, 안쪽이 절반 넘게 검고, 흰 글의 DarkBubbleHold 몫을 품을 때만</remarks>
+    /// <param name="a">받는 쪽 (회색)</param>
+    /// <param name="ink">블록의 흰 글 픽셀 (r 크기)</param>
+    /// <param name="r">블록 상자 (쪽 좌표)</param>
+    /// <param name="box">풍선의 상자 (쪽 좌표)</param>
+    /// <returns>풍선 안쪽 (box 크기, 호출자가 해제 — 없으면 null)</returns>
+    internal static Mat? DarkBubbleOf(Mat a, Mat b, Mat ink, Rect r, out Rect box)
+    {
+        box = default;
+        var page = new Rect(0, 0, a.Width, a.Height);
+        int side = Math.Max(r.Width, r.Height);
+        var win = new Rect(r.X - side, r.Y - side, r.Width + 2 * side, r.Height + 2 * side) & page;
+        using var dark = new Mat();
+        using (var aw = new Mat(a, win)) Cv2.Threshold(aw, dark, DarkBubbleBlack, 255, ThresholdTypes.BinaryInv);
+        Cv2.FindContours(dark, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        // 블록의 흰 글 (창 좌표)
+        using var inkWin = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
+        using (var slot = new Mat(inkWin, new Rect(r.X - win.X, r.Y - win.Y, r.Width, r.Height))) ink.CopyTo(slot);
+        int inkAll = Cv2.CountNonZero(inkWin);
+        if (inkAll == 0) return null;
+        // 번역본 창과 두 판의 흰 글 둘레 (풍선 바탕을 볼 때 뺌)
+        using var donorWin = new Mat(b, win);
+        using var whiteNear = new Mat();
+        using (var aw = new Mat(a, win))
+        using (var lightB = new Mat())
+        {
+            Cv2.Threshold(aw, whiteNear, 127, 255, ThresholdTypes.Binary);
+            Cv2.Threshold(donorWin, lightB, 127, 255, ThresholdTypes.Binary);
+            Cv2.BitwiseOr(whiteNear, lightB, whiteNear);
+        }
+        using (var k = Ellipse(2 * DarkBubbleBody + 1)) Cv2.Dilate(whiteNear, whiteNear, k);
+        // 블록의 흰 글을 품은 검은 풍선들 (한 블록에 풍선이 여럿이거나 흰 획에 갈린 풍선은 같이 봄)
+        using var bubbles = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
+        using var both = new Mat();
+        using var kClose = Ellipse(DarkBubbleClose);
+        bool any = false;
+        for (int k = 0; k < contours.Length; k++)
+        {
+            var cb = Cv2.BoundingRect(contours[k]);
+            // 창 끝에 닿으면 닫히지 않은 검은 면, 너무 크면 그림
+            if (cb.X <= 0 || cb.Y <= 0 || cb.Right >= win.Width || cb.Bottom >= win.Height) continue;
+            if ((double)cb.Width * cb.Height > ClosedBoxes * r.Width * r.Height) continue;
+            using var inkIn = new Mat(inkWin, cb);
+            // 안쪽은 제 상자를 못 벗어남: 상자 안 흰 글이 모자란 덩어리(망점 등)는 안 그림
+            if (Cv2.CountNonZero(inkIn) < MinInk) continue;
+            using var filled = DarkInside(contours[k], cb, kClose);
+            Cv2.BitwiseAnd(filled, inkIn, both);
+            if (Cv2.CountNonZero(both) < MinInk) continue;
+            // 안쪽이 절반 넘게 검어야 검은 풍선 (흰 풍선의 검은 테를 메우면 흰 안쪽)
+            using (var darkIn = new Mat(dark, cb)) Cv2.BitwiseAnd(filled, darkIn, both);
+            if (Cv2.CountNonZero(both) <= DarkBubbleShare * Cv2.CountNonZero(filled)) continue;
+            // 번역본에서도 풍선 바탕이 검어야 함 (모자이크·덧칠·옮겨진 그림이면 블록째 그만둠)
+            using (var darkIn = new Mat(dark, cb))
+            using (var nearIn = new Mat(whiteNear, cb))
+            using (var donorIn = new Mat(donorWin, cb))
+                if (!DonorStaysDark(filled, darkIn, nearIn, donorIn)) return null;
+            using (var slot = new Mat(bubbles, cb)) Cv2.BitwiseOr(slot, filled, slot);
+            any = true;
+        }
+        if (!any) return null;
+        // 블록의 흰 글을 넉넉히 품어야 함
+        Cv2.BitwiseAnd(bubbles, inkWin, both);
+        int held = Cv2.CountNonZero(both);
+        if (held < MinInk || held < DarkBubbleHold * inkAll) return null;
+        var at = Cv2.BoundingRect(bubbles);
+        box = new Rect(at.X + win.X, at.Y + win.Y, at.Width, at.Height);
+        using var cut = new Mat(bubbles, at);
+        return cut.Clone();
+    }
+
+    /// <summary>검은 덩어리의 안쪽: 윤곽을 메우고 풍선 끝에 닿은 흰 획 틈까지 닫은 것</summary>
+    /// <param name="contour">볼 윤곽</param>
+    /// <param name="cb">그 윤곽의 상자 (창 좌표)</param>
+    /// <param name="kClose">닫기 꼴</param>
+    /// <returns>상자 크기 마스크 (닫기는 상자를 못 벗어나 상자 밖은 안 셈 — 둘레를 닫기 반지름만큼 띄워 창 전체에서 닫은 것과 같음)</returns>
+    private static Mat DarkInside(Point[] contour, Rect cb, Mat kClose)
+    {
+        int pad = kClose.Width / 2 + 1;
+        using var wide = new Mat(cb.Height + 2 * pad, cb.Width + 2 * pad, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.DrawContours(wide, new[] { contour }, 0, Scalar.All(255), -1, offset: new Point(pad - cb.X, pad - cb.Y));
+        Cv2.MorphologyEx(wide, wide, MorphTypes.Close, kClose);
+        using var inBox = new Mat(wide, new Rect(pad, pad, cb.Width, cb.Height));
+        return inBox.Clone();
+    }
+
+    /// <summary>번역본에서도 검은 바탕에 흰 글인 풍선인지: 바탕(받는 쪽이 검고 두 판의 흰 글·풍선 끝에서 떨어진 픽셀)이 검게 남고 안쪽에 흰 글이 있음</summary>
+    /// <param name="filled">풍선 안쪽 (상자 크기)</param>
+    /// <param name="darkIn">받는 쪽 검정 (상자 크기)</param>
+    /// <param name="whiteNear">두 판의 흰 글 둘레 (상자 크기)</param>
+    /// <param name="donorIn">번역본 (상자 크기)</param>
+    /// <returns>번역본에서 바탕의 1할 넘게 밝아졌거나(다시 칠한 풍선·덧칠), 번역본 안쪽에 흰 글이 없으면(모자이크로 뭉갠 그림) false</returns>
+    private static bool DonorStaysDark(Mat filled, Mat darkIn, Mat whiteNear, Mat donorIn)
+    {
+        using var body = new Mat();
+        using (var k = Ellipse(2 * DarkBubbleBody + 1)) Cv2.Erode(filled, body, k);
+        Cv2.BitwiseAnd(body, darkIn, body);
+        using (var notNear = new Mat())
+        {
+            Cv2.BitwiseNot(whiteNear, notNear);
+            Cv2.BitwiseAnd(body, notNear, body);
+        }
+        // 바탕이 넉넉하면 번역본에서도 검게 남아야 함 (글이 빽빽한 작은 풍선은 흰 글만 봄)
+        int all = Cv2.CountNonZero(body);
+        using var stays = new Mat();
+        Cv2.Threshold(donorIn, stays, DarkBubbleBlack, 255, ThresholdTypes.BinaryInv);
+        Cv2.BitwiseAnd(stays, body, stays);
+        if (all >= MinInk && Cv2.CountNonZero(stays) < DarkBubbleDonor * all) return false;
+        using var lit = new Mat();
+        Cv2.Threshold(donorIn, lit, NewWhite - 1, 255, ThresholdTypes.Binary);
+        Cv2.BitwiseAnd(lit, filled, lit);
+        return Cv2.CountNonZero(lit) >= MinInk;
+    }
+
+    /// <summary>글 픽셀을 풍선 안쪽 것만 남김</summary>
+    /// <param name="ink">글 픽셀 (r 크기, 여기서 고침)</param>
+    /// <param name="r">블록 상자 (쪽 좌표)</param>
+    /// <param name="inside">풍선 안쪽 (box 크기)</param>
+    /// <param name="box">안쪽의 상자 (쪽 좌표)</param>
+    private static void KeepInside(Mat ink, Rect r, Mat inside, Rect box)
+    {
+        using var keep = new Mat(r.Size, MatType.CV_8UC1, Scalar.All(0));
+        var both = r & box;
+        if (both.Width > 0 && both.Height > 0)
+            using (var from = new Mat(inside, new Rect(both.X - box.X, both.Y - box.Y, both.Width, both.Height)))
+            using (var to = new Mat(keep, new Rect(both.X - r.X, both.Y - r.Y, both.Width, both.Height)))
+                from.CopyTo(to);
+        Cv2.BitwiseAnd(ink, keep, ink);
+    }
+
+    /// <summary>블록의 글 마스크 안, 검은 풍선에서 떨어진 자리에 번역본의 새 흰 글이 있는지</summary>
+    /// <param name="a">받는 쪽 (쪽)</param>
+    /// <param name="b">번역본 (쪽)</param>
+    /// <param name="textMask">받는 쪽 글 마스크 (쪽)</param>
+    /// <param name="r">블록 상자</param>
+    /// <param name="inside">검은 풍선 안쪽 (box 크기)</param>
+    /// <param name="box">그 상자 (쪽 좌표)</param>
+    /// <returns>번역본이 받는 쪽보다 크게 밝아진 흰 픽셀 가운데 획만 한 덩어리(MinBlob 이상)가 MinInk 이상이면 true</returns>
+    private static bool NewWhiteOutside(Mat a, Mat b, Mat textMask, Rect r, Mat inside, Rect box)
+    {
+        using var av = new Mat(a, r);
+        using var bv = new Mat(b, r);
+        using var lit = new Mat();
+        Cv2.Threshold(bv, lit, NewWhite - 1, 255, ThresholdTypes.Binary);
+        using (var up = new Mat())
+        {
+            Cv2.Subtract(bv, av, up);
+            Cv2.Threshold(up, up, NewWhiteGap - 1, 255, ThresholdTypes.Binary);
+            Cv2.BitwiseAnd(lit, up, lit);
+        }
+        using (var m = new Mat(textMask, r)) Cv2.BitwiseAnd(lit, m, lit);
+        // 풍선 둘레는 뺌
+        using var near = new Mat(r.Size, MatType.CV_8UC1, Scalar.All(0));
+        var both = r & box;
+        if (both.Width > 0 && both.Height > 0)
+            using (var from = new Mat(inside, new Rect(both.X - box.X, both.Y - box.Y, both.Width, both.Height)))
+            using (var to = new Mat(near, new Rect(both.X - r.X, both.Y - r.Y, both.Width, both.Height)))
+                from.CopyTo(to);
+        using (var k = Ellipse(2 * NewWhiteAway + 1)) Cv2.Dilate(near, near, k);
+        Cv2.BitwiseNot(near, near);
+        Cv2.BitwiseAnd(lit, near, lit);
+        // 점·가는 줄(두 스캔의 망점 결 차이)은 걷고 획만 한 덩어리만 셈
+        using (var k2 = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(2, 2))) Cv2.MorphologyEx(lit, lit, MorphTypes.Open, k2);
+        using var lab = new Mat();
+        using var st = new Mat();
+        using var ce = new Mat();
+        int n = Cv2.ConnectedComponentsWithStats(lit, lab, st, ce, PixelConnectivity.Connectivity8, MatType.CV_32S);
+        int px = 0;
+        for (int i = 1; i < n; i++)
+        {
+            int area = st.At<int>(i, (int)ConnectedComponentsTypes.Area);
+            if (area >= MinBlob) px += area;
+        }
+        return px >= MinInk;
     }
 
 

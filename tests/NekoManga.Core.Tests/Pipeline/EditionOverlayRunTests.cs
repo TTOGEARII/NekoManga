@@ -326,6 +326,229 @@ public class EditionOverlayRunTests
         Assert.DoesNotContain("그대로 뒀다냥", log.FinalOf(a).Stage);
     }
 
+    /// <summary>쪽 C 톤 위 글 곁의 가는 사선 자리 (조각에 딸려 듦)</summary>
+    private static readonly Rect LineAt = new(LowerText.Right + 10, LowerText.Y + 90, 48, 40);
+    /// <summary>쪽 C 톤 위 글 곁의 굵은 획 묶음 자리 (효과음 흉내)</summary>
+    private static readonly Rect SfxAt = new(LowerText.Right + 8, LowerText.Y + 30, 90, 60);
+
+    /// <summary>쪽 C에 번역본만 가는 사선(검열선 흉내)을 그음</summary>
+    private static Mat WithLine(Mat page)
+    {
+        Cv2.Line(page, new Point(LineAt.Left + 2, LineAt.Top + 2), new Point(LineAt.Right - 3, LineAt.Bottom - 3), Scalar.All(0), 3, LineTypes.AntiAlias);
+        return page;
+    }
+
+    /// <summary>쪽 C에 번역본만 흰 테 두른 굵은 획 묶음(효과음 흉내)을 그림</summary>
+    private static Mat WithSoundEffect(Mat page)
+    {
+        Glyphs(page, SfxAt, seed: 9, ink: 255, thickness: 16);
+        Glyphs(page, SfxAt, seed: 9, thickness: 10);
+        return page;
+    }
+
+    /// <summary>효과음 글자 찾기 대역의 결과: 네모 하나를 효과음 글자로</summary>
+    private static Mat GlyphsAt(Rect r)
+    {
+        var m = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(m, r, Scalar.All(255), -1);
+        return m;
+    }
+
+    [Fact]
+    public async Task Run_AThinLineBesideTheText_OutsideTheTranslatedEditionsTextPlace_StaysAsTheBase()
+    {
+        // 톤 위의 글 곁에 번역본만 가는 사선(검열선): 번역본 글자 감지가 글로 안 잡은 새 먹이라 받은 그림 그대로 두고 글은 가져옴
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageC(textSeed: 1));
+        Save(t.At("ko", "k.png"), WithLine(PageC(textSeed: 11)));
+        var s = Settings(t, t.At("ko"));
+        using var runner = Runner(s, t);
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        using var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, a), ImreadModes.Grayscale);
+        using var donor = WithLine(PageC(11));
+        using var mine = PageC(1);
+        Assert.True(Differ(mine, donor, LineAt) > 50);                             // (번역본에 실제로 사선이 있음)
+        Assert.Equal(0, Differ(result, mine, LineAt));                             // 사선 자리는 받은 그림 그대로
+        Assert.Equal(0, Differ(result, donor, LowerText));                         // 톤 위의 글은 옴
+        Assert.Equal(0, Differ(result, donor, UpperInside));                       // 풍선의 글도 옴
+    }
+
+    [Fact]
+    public async Task Run_InkInsideALineTheLineFinderFound_ComesAlong()
+    {
+        // 글줄 감지(PP-OCR)가 그 사선 자리를 글줄로 잡으면 번역본 글 자리라 가져옴
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageC(textSeed: 1));
+        Save(t.At("ko", "k.png"), WithLine(PageC(textSeed: 11)));
+        var s = Settings(t, t.At("ko"));
+        using var runner = Runner(s, t);
+        runner.OverlayLinesOverride = _ => [Grow(LineAt, 4)];
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        using var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, a), ImreadModes.Grayscale);
+        using var donor = WithLine(PageC(11));
+        Assert.Equal(0, Differ(result, donor, LineAt));
+    }
+
+    [Fact]
+    public async Task Run_ThickInkBesideTheText_AsksTheSoundEffectFinderOnce_AndComesWhereItSeesOne()
+    {
+        // 톤 위의 글 곁에 굵은 획 묶음: 그 쪽의 효과음 자리를 한 번 물어 그 안이면 통째로 가져옴 (번역본 그림으로 물음)
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageC(textSeed: 1));
+        Save(t.At("ko", "k.png"), WithSoundEffect(PageC(textSeed: 11)));
+        var s = Settings(t, t.At("ko"));
+        int asked = 0;
+        bool sawDonor = false;
+        using var runner = Runner(s, t);
+        runner.OverlaySfxOverride = page =>
+        {
+            asked++;
+            using var gray = new Mat();
+            if (page.Channels() == 1) page.CopyTo(gray); else Cv2.CvtColor(page, gray, ColorConversionCodes.BGR2GRAY);
+            using var donorPage = WithSoundEffect(PageC(11));
+            sawDonor = Differ(gray, donorPage, SfxAt) == 0;
+            return GlyphsAt(SfxAt);
+        };
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        Assert.Equal(1, asked);
+        Assert.True(sawDonor);
+        using var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, a), ImreadModes.Grayscale);
+        using var donor = WithSoundEffect(PageC(11));
+        Assert.Equal(0, Differ(result, donor, SfxAt));
+    }
+
+    [Fact]
+    public async Task Run_WhenTheSoundEffectFinderFails_ThatPageGoesOnWithoutSoundEffects_AndSaysSo()
+    {
+        // 효과음 자리 찾기가 던지면 그 쪽은 효과음 자리 없이 보고 알림 (작업은 안 멈춤)
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageC(textSeed: 1));
+        Save(t.At("ko", "k.png"), WithSoundEffect(PageC(textSeed: 11)));
+        var s = Settings(t, t.At("ko"));
+        using var runner = Runner(s, t);
+        runner.OverlaySfxOverride = _ => throw new InvalidOperationException("gpu");   // loc:none
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        Assert.Contains("효과음 자리 찾기가 실패해", log.FinalOf(a).Stage);
+        using var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, a), ImreadModes.Grayscale);
+        using var donor = WithSoundEffect(PageC(11));
+        using var mine = PageC(1);
+        Assert.Equal(0, Differ(result, donor, LowerText));                         // 글은 옴
+        Assert.Equal(0, Differ(result, mine, SfxAt));                              // 효과음 자리를 모르니 굵은 획은 받은 그림 그대로
+    }
+
+    [Fact]
+    public async Task Run_WhenTheTranslatedEditionsTextDetectionFails_PiecesComeAsBefore_AndSaysSo()
+    {
+        // 번역본 쪽의 글자 감지가 던지면 그 쪽의 조각은 전처럼 가져오고 알림
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageC(textSeed: 1));
+        Save(t.At("ko", "k.png"), WithLine(PageC(textSeed: 11)));
+        var s = Settings(t, t.At("ko"));
+        int calls = 0;
+        using var runner = new PipelineRunner(s)
+        {
+            WorkRootOverride = t.At("work"),
+            OverlayDetectOverride = p => ++calls == 1 ? Detect(p) : throw new InvalidOperationException("gpu"),   // loc:none
+        };
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        Assert.Contains("번역본 글자 감지가 실패해", log.FinalOf(a).Stage);
+        using var result = ImgIo.Read(PipelineRunner.OutputPathFor(s, a), ImreadModes.Grayscale);
+        using var donor = WithLine(PageC(11));
+        Assert.Equal(0, Differ(result, donor, LineAt));                            // 전처럼 사선도 옴
+        Assert.Equal(0, Differ(result, donor, LowerText));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Run_BringingFromATranslatedEdition_GetsTheLineAndSoundEffectModelsWithoutAsking(bool installed)
+    {
+        // 진짜 감지기로 도는 작업: 글줄 감지·효과음 자리 찾기 모델이 없으면 준비가 묻지 않고 받음 (있으면 안 받음)
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageA(textSeed: 1));
+        Save(t.At("ko", "k.png"), PageA(textSeed: 11));
+        var s = Settings(t, t.At("ko"));
+        string Model(string file) => Path.Combine(s.RuntimeRoot, "models", file);
+        WriteBytesFile(Model(Engine.TextDetector.ModelFile), 64);
+        if (installed) { WriteBytesFile(Model(PpOcr.DetFile), 64); WriteBytesFile(Model(KoharuLayout.ModelFile), 64); }
+        var installs = new List<Runtime.Component>();
+        using var runner = new PipelineRunner(s)
+        {
+            WorkRootOverride = t.At("work"),
+            InstallOverride = (c, p, ct) =>
+            {
+                installs.Add(c);
+                p.Report(new Runtime.InstallProgress(c.Id, "1 / 2 MB", 50, 1, 2));
+                WriteBytesFile(Path.Combine(s.RuntimeRoot, c.Probe), 64);
+                return Task.CompletedTask;
+            },
+        };
+        // 쪽 걸음에 들어서면 멈춤 (가짜 모델 파일을 불러 보지 않게)
+        using var stop = new CancellationTokenSource();
+        var log = new StopAtPage(stop);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.RunAsync([a], log, stop.Token));
+
+        Assert.True(log.Reached);                                                  // (준비는 다 지나감)
+        if (installed) Assert.Empty(installs);
+        else
+        {
+            Assert.Equal([Runtime.ComponentCatalog.ModelPpOcrDet, Runtime.ComponentCatalog.ModelKoharuLayout], installs);
+            Assert.Contains(log.Items, p => p.Stage == "글줄 감지 모델 받는 중이다냥 — 1 / 2 MB");
+        }
+    }
+
+    /// <summary>진행을 적다가 번역본에서 옮기는 걸음(55%)에 들어서면 멈추게 함</summary>
+    private sealed class StopAtPage(CancellationTokenSource stop) : IProgress<PageProgress>
+    {
+        public readonly List<PageProgress> Items = [];
+        public bool Reached;
+
+        public void Report(PageProgress p)
+        {
+            lock (Items) Items.Add(p);
+            if (p.Percent != 55) return;
+            Reached = true;
+            stop.Cancel();
+        }
+    }
+
+    [Fact]
+    public void DonorDetection_DetectsOncePerPage_AndRemembersAFailure()
+    {
+        // 번역본 글자 감지는 쪽마다 한 번 (계획의 글 자리와 갈아 끼우기가 같이 씀), 실패도 한 번만 돌리고 물을 때마다 같은 오류
+        int calls = 0;
+        using (var ok = new PipelineRunner.DonorDetection(() => { calls++; return new Mat(4, 4, MatType.CV_8UC1, Scalar.All(0)); }))
+            Assert.Same(ok.Mask, ok.Mask);
+        Assert.Equal(1, calls);
+
+        calls = 0;
+        using var bad = new PipelineRunner.DonorDetection(() => { calls++; throw new InvalidOperationException("gpu"); });   // loc:none
+        Assert.Throws<InvalidOperationException>(() => bad.Mask);
+        Assert.Throws<InvalidOperationException>(() => bad.Mask);
+        Assert.Equal(1, calls);
+    }
+
     [Fact]
     public async Task Run_ATextWithACensorBarOverItsPlace_IsLeftAsItWas_AndTheRowSaysSo()
     {

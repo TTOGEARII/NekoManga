@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using OpenCvSharp;
 
 namespace NekoManga.Core.Pipeline;
@@ -95,6 +96,24 @@ internal static partial class EditionOverlay
     private const int BigMark = 2000;
     private const double BigHalf = 4, MosaicHalf = 12;
 
+    // ── 조각의 떠돌이 먹 (번역본의 글·바탕·효과음 자리 밖에서 새로 어두워진 먹) ──
+    /// <summary>새 글 바탕 둘레로 지키는 px (흰 구름·글 상자의 테)</summary>
+    private const int StrayBedRim = 6;
+    /// <summary>반 굵기가 이보다(px) 큰 떠돌이 덩어리는 굵은 덩어리 (효과음 꼴)</summary>
+    private const double StrayThick = 3;
+    /// <summary>굵은 떠돌이 덩어리(곧고 가는 긴 줄 꼴은 빼고)의 픽셀 합이 이만큼이면 효과음 자리를 물음</summary>
+    private const int SfxAskPx = 500;
+    /// <summary>곧고 가는 긴 줄 꼴(검열선): 감싼 최소 네모의 짧은 변이 이(px) 이하이고 긴 변이 짧은 변의 StrayLineAspect 배 이상 — 효과음 자리를 물을지 셀 때 뺌</summary>
+    private const double StrayLineWidth = 12, StrayLineAspect = 4;
+    /// <summary>떠돌이 먹 둘레의 이만큼(px) 안에서 밝아진 픽셀은 그 흰 테로 같이 뺌</summary>
+    private const int StrayRim = 6;
+    /// <summary>번역본 글자 감지 마스크를 글 자리로 넓히는 px</summary>
+    private const int TextZoneGrow = 6;
+    /// <summary>효과음 글자 마스크를 효과음 자리로 넓히는 px (Koharu 마스크 격자가 성김)</summary>
+    private const int SfxGrow = 8;
+    /// <summary>갈래 그림에서 떠돌이 먹의 색 (자홍)</summary>
+    private static readonly Scalar StrayTrace = new(255, 0, 255);
+
     // ── 검열 감지기로 다시 보기 ──
     /// <summary>감지기 마스크를 넓히는 px (검출 가장자리가 막대보다 안쪽임)</summary>
     internal const int OracleGrow = 6;
@@ -164,7 +183,7 @@ internal static partial class EditionOverlay
     /// <param name="oracleOf">그 쪽 번역본의 검열 마스크를 구함 (없으면 null)</param>
     private static void TakePieces(Mat a, Mat b, Mat diff, Mat labels, int[] area, Rect[] boxOf, Mat textMask, Mat? valid, IReadOnlyList<Rect> blocks, int given, Rect page,
         OverlayOutcome?[] outcome, bool[] hadInk, PieceCheck?[] checks, int[] cut, PieceMark[] why, bool[] second, Mat pieces, Mat bars, Mat fill, Func<Mat?>? oracleOf, int[] partOf,
-        (Rect Win, Mat Piece, Mat? Fill)?[] own)
+        (Rect Win, Mat Piece, Mat? Fill)?[] own, DonorZones? zones = null, Mat? stray = null, Mat? kept = null)
     {
         // 획으로 못 옮긴 자리 (결과 없는 것은 먹이 있을 때만)
         bool Left(int i) => outcome[i] == null ? hadInk[i] : outcome[i] is not (OverlayOutcome.Moved or OverlayOutcome.SameInBoth);
@@ -201,8 +220,16 @@ internal static partial class EditionOverlay
             t.Bars = new Mat(t.Win.Size, MatType.CV_8UC1, Scalar.All(0));
             t.Remnant = oracle == null ? null : new Mat(t.Win.Size, MatType.CV_8UC1, Scalar.All(0));
             t.Trace = PieceTrace == null ? null : new Mat(t.Win.Size, MatType.CV_8UC3, Scalar.All(235));
+            // 떠돌이 먹을 볼 때만 어두워진·밝아진 픽셀과 새 글 바탕을 떠 둠 (가져오기로 정한 조각에서 봄)
+            if (zones != null)
+            {
+                t.DarkOut = new Mat(t.Win.Size, MatType.CV_8UC1, Scalar.All(0));
+                t.LightOut = new Mat(t.Win.Size, MatType.CV_8UC1, Scalar.All(0));
+                t.Beds = new Mat(t.Win.Size, MatType.CV_8UC1, Scalar.All(0));
+            }
             using var oracleWin = oracle == null ? null : new Mat(oracle, t.Win);
-            t.Check = CheckPiece(a, b, diff, textMask, text7, mean, t.Piece, excluded, ink, r, t.Win, strict, t.Carve, t.Bars, t.Trace, out t.Mark, oracleWin, t.Remnant, partOf[i] >= 0);
+            t.Check = CheckPiece(a, b, diff, textMask, text7, mean, t.Piece, excluded, ink, r, t.Win, strict, t.Carve, t.Bars, t.Trace, out t.Mark, oracleWin, t.Remnant, partOf[i] >= 0,
+                t.DarkOut, t.LightOut, t.Beds);
             return t;
         }
 
@@ -250,11 +277,14 @@ internal static partial class EditionOverlay
             {
                 checks[i] = look.Check;
                 why[i] = look.Mark;
-                if (look.Trace != null) PieceTrace?.Invoke(i, look.Trace);
                 // 막대 자리는 그만둬도 적어 둠 (어디로도 안 옮기게)
                 if (look.Bars != null)
                     using (var slot = new Mat(bars, look.Win)) Cv2.BitwiseOr(slot, look.Bars, slot);
-                if (look.Check != PieceCheck.Taken) continue;
+                if (look.Check != PieceCheck.Taken)
+                {
+                    if (look.Trace != null) PieceTrace?.Invoke(i, look.Trace);
+                    continue;
+                }
                 // 도려낸 자리는 받는 쪽 그대로
                 var piece = look.Piece!;
                 var carve = look.Carve!;
@@ -266,6 +296,23 @@ internal static partial class EditionOverlay
                     Cv2.BitwiseAnd(piece, keep, piece);
                 }
                 using (var slot = new Mat(pieces, look.Win)) Cv2.BitwiseOr(slot, piece, slot);
+                // 떠돌이 먹은 이 조각에서만 빼서 따로 적음 (자리 판정은 그대로, 얹을 때만 뺌 — 다른 조각의 바탕은 안 건드림)
+                if (zones != null && stray != null && kept != null && look.DarkOut != null)
+                {
+                    using var t7w = new Mat(text7, look.Win);
+                    using var strayWin = new Mat(look.Win.Size, MatType.CV_8UC1, Scalar.All(0));
+                    StrayInk(look.DarkOut, look.LightOut!, piece, t7w, look.Beds!, zones, look.Win, strayWin);
+                    using (var slot = new Mat(stray, look.Win)) Cv2.BitwiseOr(slot, strayWin, slot);
+                    using (var rest = new Mat())
+                    {
+                        Cv2.BitwiseNot(strayWin, rest);
+                        Cv2.BitwiseAnd(rest, piece, rest);
+                        using var slot = new Mat(kept, look.Win);
+                        Cv2.BitwiseOr(slot, rest, slot);
+                    }
+                    look.Trace?.SetTo(StrayTrace, strayWin);
+                }
+                if (look.Trace != null) PieceTrace?.Invoke(i, look.Trace);
                 // 도려낸 자리 밑 받는 쪽 획은 얹은 뒤 메움
                 if (look.Remnant != null)
                     using (var slot = new Mat(fill, look.Win)) Cv2.BitwiseOr(slot, look.Remnant, slot);
@@ -294,7 +341,7 @@ internal static partial class EditionOverlay
         public PieceCheck Check;
         public PieceMark Mark;
         public Rect Win;
-        public Mat? Piece, Carve, Bars, Remnant, Trace;
+        public Mat? Piece, Carve, Bars, Remnant, Trace, DarkOut, LightOut, Beds;
 
         public void Dispose()
         {
@@ -303,6 +350,45 @@ internal static partial class EditionOverlay
             Bars?.Dispose();
             Remnant?.Dispose();
             Trace?.Dispose();
+            DarkOut?.Dispose();
+            LightOut?.Dispose();
+            Beds?.Dispose();
+        }
+    }
+
+    /// <summary>번역본의 글·효과음 자리 (쪽 크기 0·255, 처음 물을 때 한 번만 구함)</summary>
+    /// <param name="text">글 자리를 구할 함수 (null이면 모름)</param>
+    /// <param name="sfx">효과음 자리를 구할 함수 (null이면 없음)</param>
+    private sealed class DonorZones(Func<Mat?>? text, Func<Mat?>? sfx) : IDisposable
+    {
+        private Mat? _text, _sfx;
+        private bool _textAsked, _sfxAsked;
+
+        /// <summary>글 자리 (모르면 null)</summary>
+        public Mat? Text
+        {
+            get
+            {
+                if (!_textAsked) { _textAsked = true; _text = text?.Invoke(); }
+                return _text;
+            }
+        }
+
+        /// <summary>효과음 자리를 물음 (쪽에서 한 번만)</summary>
+        public void AskSfx()
+        {
+            if (_sfxAsked) return;
+            _sfxAsked = true;
+            _sfx = sfx?.Invoke();
+        }
+
+        /// <summary>이미 물은 효과음 자리 (안 물었거나 없으면 null — 묻지 않음)</summary>
+        public Mat? SfxIfAsked => _sfxAsked ? _sfx : null;
+
+        public void Dispose()
+        {
+            _text?.Dispose();
+            _sfx?.Dispose();
         }
     }
 
@@ -541,9 +627,13 @@ internal static partial class EditionOverlay
     /// <param name="touched">그만둔 자국의 갈래</param>
     /// <param name="oracle">감지 검출 (창, 있으면 다시 보기)</param>
     /// <param name="remnant">얹은 뒤 메울 받는 쪽 획 (여기에 적음)</param>
+    /// <param name="darkOutAt">가져오기로 정하면 글 자리 밖에서 어두워진 픽셀을 떠 둘 곳 (떠돌이 먹 재료, null이면 안 뜸)</param>
+    /// <param name="lightOutAt">같은 때 글 자리 밖에서 밝아진 픽셀을 떠 둘 곳</param>
+    /// <param name="bedsAt">같은 때 새 글 바탕을 떠 둘 곳</param>
     /// <returns>가져와도 되면 Taken, 아니면 그만둔 까닭</returns>
     private static PieceCheck CheckPiece(Mat a, Mat b, Mat diff, Mat textMask, Mat text7, Mat mean, Mat piece, Mat excluded, BlockInk ink, Rect r, Rect win,
-        bool strict, Mat carve, Mat bars, Mat? trace, out PieceMark touched, Mat? oracle = null, Mat? remnant = null, bool part = false)
+        bool strict, Mat carve, Mat bars, Mat? trace, out PieceMark touched, Mat? oracle = null, Mat? remnant = null, bool part = false,
+        Mat? darkOutAt = null, Mat? lightOutAt = null, Mat? bedsAt = null)
     {
         touched = PieceMark.None;
         // 블록의 바뀐 곳으로 고른 상자는 이미 글이 바뀌는 자리
@@ -886,12 +976,161 @@ internal static partial class EditionOverlay
                 carve.SetTo(Scalar.All(0));
                 bars.SetTo(Scalar.All(0));
                 if (trace != null) DrawTrace(trace, piece, t7w, beds, newInk, kinds, left);
+                KeepForStray(darkOut, lightOut, beds, darkOutAt, lightOutAt, bedsAt);
                 return PieceCheck.Taken;
             }
             if (remnant != null) Cv2.BitwiseOr(remnant, left, remnant);
         }
         if (trace != null) DrawTrace(trace, piece, t7w, beds, newInk, kinds, null);
+        KeepForStray(darkOut, lightOut, beds, darkOutAt, lightOutAt, bedsAt);
         return PieceCheck.Taken;
+    }
+
+    /// <summary>가져오기로 정한 조각의 떠돌이 먹 재료(어두워진·밝아진 픽셀, 새 글 바탕)를 떠 둠 (떠 둘 곳이 null이면 안 함)</summary>
+    private static void KeepForStray(Mat darkOut, Mat lightOut, Mat beds, Mat? darkOutAt, Mat? lightOutAt, Mat? bedsAt)
+    {
+        if (darkOutAt != null) darkOut.CopyTo(darkOutAt);
+        if (lightOutAt != null) lightOut.CopyTo(lightOutAt);
+        if (bedsAt != null) beds.CopyTo(bedsAt);
+    }
+
+    /// <summary>가져올 조각 안의 떠돌이 먹을 적음: 받는 쪽 글 자리·번역본 글 자리·새 글 바탕 밖에서 새로 어두워진 픽셀</summary>
+    /// <remarks>효과음 꼴 덩어리(굵고 곧은 줄이 아닌 것)가 남으면 그 쪽의 효과음 자리를 물음 — 그 안은 PlanFor 끝에서 통째로 돌려놓음. 번진 가장자리와 두른 흰 테까지 넓혀 적음</remarks>
+    /// <param name="darkOut">받는 쪽 글 자리 밖에서 어두워진 픽셀 (창)</param>
+    /// <param name="lightOut">받는 쪽 글 자리 밖에서 밝아진 픽셀 (창)</param>
+    /// <param name="piece">조각 (창)</param>
+    /// <param name="t7w">받는 쪽 글 자리 (창)</param>
+    /// <param name="beds">새 글의 바탕 (창)</param>
+    /// <param name="zones">번역본의 글·효과음 자리 (null이면 안 봄)</param>
+    /// <param name="win">창 (쪽 좌표)</param>
+    /// <param name="stray">떠돌이 먹 (창 크기, 여기에 적음 — null이면 안 봄)</param>
+    private static void StrayInk(Mat darkOut, Mat lightOut, Mat piece, Mat t7w, Mat beds, DonorZones? zones, Rect win, Mat? stray)
+    {
+        if (zones == null || stray == null || Cv2.CountNonZero(darkOut) == 0) return;
+        // 지킬 자리: 새 글 바탕과 그 테
+        using var keep = new Mat();
+        using (var kBed = Ellipse(2 * StrayBedRim + 1)) Cv2.Dilate(beds, keep, kBed);
+        using var left = new Mat();
+        void Outside()
+        {
+            Cv2.BitwiseNot(keep, left);
+            Cv2.BitwiseAnd(left, darkOut, left);
+        }
+        Outside();
+        if (Cv2.CountNonZero(left) == 0) return;
+        // 번역본 글 자리를 모르면 안 뺌
+        if (zones.Text is not { } text) return;
+        using (var slot = new Mat(text, win)) Cv2.BitwiseOr(keep, slot, keep);
+        Outside();
+        if (Cv2.CountNonZero(left) == 0) return;
+        // 효과음 꼴 덩어리(굵고 줄 꼴이 아닌 것)가 남으면 그 쪽의 효과음 자리를 물음 — 그 안은 PlanFor 끝에서 모든 조각에 돌려놓음
+        if (SfxLikePx(left) >= SfxAskPx) zones.AskSfx();
+        // 번진 둘레와 두른 흰 테까지, 조각 안의 받는 쪽 글 자리·지킬 자리 밖만
+        using (var rim = new Mat())
+        {
+            using (var kRim = Ellipse(2 * StrayRim + 1)) Cv2.Dilate(left, rim, kRim);
+            Cv2.BitwiseAnd(rim, lightOut, rim);
+            using (var kCut = Ellipse(2 * CutMargin + 1)) Cv2.Dilate(left, left, kCut);
+            Cv2.BitwiseOr(left, rim, left);
+        }
+        Cv2.BitwiseAnd(left, piece, left);
+        Cv2.BitwiseOr(keep, t7w, keep);
+        Cv2.BitwiseNot(keep, keep);
+        Cv2.BitwiseAnd(left, keep, stray);
+    }
+
+    /// <summary>번역본 글 자리: 글자 감지 마스크를 넓힌 것과 글줄 상자</summary>
+    /// <param name="textMask">번역본 글자 감지 마스크 (쪽 크기, CV_8UC1)</param>
+    /// <param name="lines">글줄 감지 상자 (쪽 좌표)</param>
+    /// <returns>쪽 크기 마스크 (호출자가 해제)</returns>
+    internal static Mat TextZone(Mat textMask, IReadOnlyList<Rect> lines)
+    {
+        var zone = new Mat();
+        using (var k = Ellipse(2 * TextZoneGrow + 1)) Cv2.Dilate(textMask, zone, k);
+        FillBoxes(zone, lines);
+        return zone;
+    }
+
+    /// <summary>번역본 효과음 자리: Koharu가 효과음(라벨 1)으로 본 글자 마스크를 쪽 크기로 펴 넓힌 것 (영역 상자는 안 씀 — 쪽의 절반을 덮기도 함)</summary>
+    /// <param name="page">번역본 쪽의 Koharu 감지</param>
+    /// <returns>쪽 크기 마스크 (호출자가 해제)</returns>
+    internal static Mat SfxZone(Engine.KoharuPage page)
+    {
+        using var glyphs = new Mat(page.Height, page.Width, MatType.CV_8UC1, Scalar.All(0));
+        foreach (var d in page.Detections.Where(d => d.LabelId == 1))
+        {
+            // 격자 logit을 쪽 크기로 쌍선형 → 0보다 크면 안
+            using var grid = new Mat(d.Mask.Height, d.Mask.Width, MatType.CV_32FC1);
+            Marshal.Copy(d.Mask.Logits, 0, grid.Data, d.Mask.Logits.Length);
+            using var big = new Mat();
+            Cv2.Resize(grid, big, glyphs.Size(), 0, 0, InterpolationFlags.Linear);
+            using var on = new Mat();
+            Cv2.Threshold(big, on, 0, 255, ThresholdTypes.Binary);
+            on.ConvertTo(on, MatType.CV_8UC1);
+            Cv2.BitwiseOr(glyphs, on, glyphs);
+        }
+        return SfxZone(glyphs);
+    }
+
+    /// <summary>번역본 효과음 자리: 효과음 글자 마스크를 SfxGrow px 넓힌 것</summary>
+    /// <param name="glyphs">효과음 글자 마스크 (쪽 크기, CV_8UC1)</param>
+    /// <returns>쪽 크기 마스크 (호출자가 해제)</returns>
+    internal static Mat SfxZone(Mat glyphs)
+    {
+        var zone = new Mat();
+        using (var k = Ellipse(2 * SfxGrow + 1)) Cv2.Dilate(glyphs, zone, k);
+        return zone;
+    }
+
+    /// <summary>떠돌이 먹을 빼기 전 꼴의 옮길 자리 (옮길 자리 ∪ 떠돌이 − 막대) — 덩어리를 가를 때 씀 (떠돌이가 없으면 null)</summary>
+    /// <param name="plan">옮길 자리 계획</param>
+    /// <returns>쪽 크기 마스크 (호출자가 해제)</returns>
+    internal static Mat? Joined(OverlayPlan plan)
+    {
+        if (Cv2.CountNonZero(plan.Stray) == 0) return null;
+        var joined = new Mat();
+        Cv2.BitwiseOr(plan.CopyMask, plan.Stray, joined);
+        using var noBars = new Mat();
+        Cv2.BitwiseNot(plan.Bars, noBars);
+        Cv2.BitwiseAnd(joined, noBars, joined);
+        return joined;
+    }
+
+    /// <summary>마스크에 네모들을 칠함 (쪽 밖은 자름)</summary>
+    private static void FillBoxes(Mat mask, IEnumerable<Rect> boxes)
+    {
+        var page = new Rect(0, 0, mask.Width, mask.Height);
+        foreach (var box in boxes)
+        {
+            var r = box & page;
+            if (r.Width < 1 || r.Height < 1) continue;
+            using var slot = new Mat(mask, r);
+            slot.SetTo(Scalar.All(255));
+        }
+    }
+
+    /// <summary>효과음 꼴 덩어리의 픽셀 합: 반 굵기가 StrayThick을 넘고 곧고 가는 긴 줄 꼴(검열선)이 아닌 것</summary>
+    private static int SfxLikePx(Mat mask)
+    {
+        using var lab = new Mat();
+        using var st = new Mat();
+        using var ce = new Mat();
+        int n = Cv2.ConnectedComponentsWithStats(mask, lab, st, ce, PixelConnectivity.Connectivity8, MatType.CV_32S);
+        var half = Thickness(mask, lab, n);
+        int px = 0;
+        for (int k = 1; k < n; k++)
+        {
+            if (half[k] <= StrayThick) continue;
+            var box = new Rect(st.At<int>(k, 0), st.At<int>(k, 1), st.At<int>(k, 2), st.At<int>(k, 3));
+            using var labHere = new Mat(lab, box);
+            using var comp = new Mat();
+            Cv2.InRange(labHere, new Scalar(k), new Scalar(k), comp);
+            var band = BandOf(comp);
+            // 곧고 가는 긴 줄은 검열선이라 안 셈
+            if (band.Short <= StrayLineWidth && band.Long >= StrayLineAspect * Math.Max(1, band.Short)) continue;
+            px += st.At<int>(k, 4);
+        }
+        return px;
     }
 
     /// <summary>블록의 받는 쪽 글이 주는 쪽에서 사라지는지</summary>

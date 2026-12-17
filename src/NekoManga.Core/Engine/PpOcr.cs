@@ -18,6 +18,26 @@ public class PpOcr(OnnxEnv env) : ITextRecognizer
 
     public bool IsReady => Files.All(env.ModelExists);
 
+    /// <summary>쪽 전체의 글줄을 찾음 (긴 변 DetLongSide로 봄)</summary>
+    /// <param name="page">쪽 그림 (회색·BGR·BGRA)</param>
+    /// <returns>글줄 상자 (쪽 좌표, 쪽 안으로 자름)</returns>
+    public List<Rect> FindLines(Mat page)
+    {
+        if (page.Empty()) return [];
+        var det = env.Get(DetFile, cpuOnly: true);
+        using var run = new RunOptions();
+        using var converted = page.Type() == MatType.CV_8UC3 ? null : new Mat();
+        if (converted != null) Cv2.CvtColor(page, converted, page.Channels() == 4 ? ColorConversionCodes.BGRA2BGR : ColorConversionCodes.GRAY2BGR);
+        var bgr = converted ?? page;
+        double ratio = PpOcrLines.DetRatio(bgr.Size(), bgr.Size());
+        var canvas = PpOcrLines.CanvasFor(bgr.Width, bgr.Height, ratio);
+        List<Rect> lines;
+        using (var prob = Detect(PpOcrLines.DetInput(bgr, canvas), canvas, det, run))
+            lines = PpOcrLines.Boxes(prob, canvas, bgr.Width, bgr.Height, ratio);
+        var bounds = new Rect(0, 0, bgr.Width, bgr.Height);
+        return lines.Select(r => r & bounds).Where(r => r.Width > 0 && r.Height > 0).ToList();
+    }
+
     /// <summary>블록 조각들을 줄로 나눠 읽음</summary>
     /// <param name="crops">블록 조각들 (쪽 그림의 일부면 쪽 크기로 배율 정함)</param>
     /// <returns>조각마다 읽은 글 (줄을 못 찾으면 "")</returns>
