@@ -111,6 +111,22 @@ internal static partial class EditionOverlay
     private const int TextZoneGrow = 6;
     /// <summary>효과음 글자 마스크를 효과음 자리로 넓히는 px (Koharu 마스크 격자가 성김)</summary>
     private const int SfxGrow = 8;
+    /// <summary>다시 그린 풍선: 원고 풍선과 번역본 풍선이 서로의 경계에서 RedrawnSlack px 넘게 벗어난 넓이가 작은 풍선의 이 몫 이상이면 다시 그린 것 (테두리 굵기·스캔 차는 안 셈)</summary>
+    private const double RedrawnShare = 0.06;
+    private const int RedrawnSlack = 8;
+    /// <summary>풍선으로 보는 볼록한 정도 (넓이 ÷ 볼록 껍질 넓이 — 칸 사이·몸 사이의 흰 면은 들쭉날쭉함)</summary>
+    private const double RedrawnSolid = 0.75;
+    /// <summary>풍선으로 보는 테두리: 안쪽 바로 밖 3px 고리에서 어두운(128 미만) 몫이 이 이상 (테두리 없는 그림의 흰 자리는 아님)</summary>
+    private const double RedrawnOutline = 0.7;
+    /// <summary>검정 상자(길쭉하지 않은 검열 상자): 감싼 최소 네모를 이만큼 채우고 반 굵기가 이(px) 이상인 새까만 덩어리</summary>
+    private const double BoxFill = 0.85;
+    private const int BoxHalf = 5;
+    /// <summary>다시 그린 풍선 둘레로 떠돌이에서 빼는 px (새 테두리·옛 테두리)</summary>
+    private const int RedrawnRim = 8;
+    /// <summary>풍선을 찾을 때 종이로 보는 밝기 (이 값 이상)</summary>
+    private const int RedrawnPaper = 200;
+    /// <summary>번역본 풍선을 한 덩어리로 다시 잴 때 가장 큰 흰 덩어리가 고른 흰 면에서 차지해야 하는 몫 (나머지는 글자 속·표지 속 같은 작은 흰 조각)</summary>
+    private const double RedrawnBody = 0.9;
     /// <summary>갈래 그림에서 떠돌이 먹의 색 (자홍)</summary>
     private static readonly Scalar StrayTrace = new(255, 0, 255);
 
@@ -233,6 +249,8 @@ internal static partial class EditionOverlay
             return t;
         }
 
+        // 블록마다 번역본이 다시 그린 풍선 자리 (처음 필요할 때 한 번 — 조각마다 그 조각에 든 블록의 것을 모음)
+        using var redrawnOf = new RedrawnBubbles();
         for (int i = 0; i < blocks.Count; i++)
         {
             if (!Left(i)) continue;
@@ -288,30 +306,51 @@ internal static partial class EditionOverlay
                 // 도려낸 자리는 받는 쪽 그대로
                 var piece = look.Piece!;
                 var carve = look.Carve!;
-                using (var keep = new Mat())
+                // 번역본이 다시 그린 풍선의 자리 (조각에 든 블록들의 것 — 번역본 글 자리를 알 때만, 처음 필요할 때 한 번)
+                Mat? redrawn = null;
+                bool redrawnAsked = false;
+                Mat? Redrawn()
                 {
-                    Cv2.BitwiseNot(carve, keep);
-                    Cv2.BitwiseAnd(carve, piece, carve);
-                    cut[i] = Cv2.CountNonZero(carve);
-                    Cv2.BitwiseAnd(piece, keep, piece);
+                    if (redrawnAsked) return redrawn;
+                    redrawnAsked = true;
+                    if (zones?.Text is not { } text) return null;
+                    redrawn = RedrawnIn(a, b, textMask, text, blocks, piece, look.Win, page, redrawnOf);
+                    // 검열 감지 자리는 그 안이라도 안 풂 (감지기가 이미 돌았을 때만 — 새로 부르지 않음)
+                    if (redrawn != null && oracle != null)
+                        using (var found = new Mat(oracle, look.Win))
+                            redrawn.SetTo(Scalar.All(0), found);
+                    return redrawn;
                 }
-                using (var slot = new Mat(pieces, look.Win)) Cv2.BitwiseOr(slot, piece, slot);
-                // 떠돌이 먹은 이 조각에서만 빼서 따로 적음 (자리 판정은 그대로, 얹을 때만 뺌 — 다른 조각의 바탕은 안 건드림)
-                if (zones != null && stray != null && kept != null && look.DarkOut != null)
+                try
                 {
-                    using var t7w = new Mat(text7, look.Win);
-                    using var strayWin = new Mat(look.Win.Size, MatType.CV_8UC1, Scalar.All(0));
-                    StrayInk(look.DarkOut, look.LightOut!, piece, t7w, look.Beds!, zones, look.Win, strayWin);
-                    using (var slot = new Mat(stray, look.Win)) Cv2.BitwiseOr(slot, strayWin, slot);
-                    using (var rest = new Mat())
+                    // 다시 그린 풍선 자리는 안 도려냄 (옛 풍선 조각이 새 테두리 곁에 안 남게 — 막대 꼴은 자리에서 이미 뺌)
+                    if (zones != null && Cv2.CountNonZero(carve) > 0 && Redrawn() is { } bubble) carve.SetTo(Scalar.All(0), bubble);
+                    using (var keep = new Mat())
                     {
-                        Cv2.BitwiseNot(strayWin, rest);
-                        Cv2.BitwiseAnd(rest, piece, rest);
-                        using var slot = new Mat(kept, look.Win);
-                        Cv2.BitwiseOr(slot, rest, slot);
+                        Cv2.BitwiseNot(carve, keep);
+                        Cv2.BitwiseAnd(carve, piece, carve);
+                        cut[i] = Cv2.CountNonZero(carve);
+                        Cv2.BitwiseAnd(piece, keep, piece);
                     }
-                    look.Trace?.SetTo(StrayTrace, strayWin);
+                    using (var slot = new Mat(pieces, look.Win)) Cv2.BitwiseOr(slot, piece, slot);
+                    // 떠돌이 먹은 이 조각에서만 빼서 따로 적음 (자리 판정은 그대로, 얹을 때만 뺌 — 다른 조각의 바탕은 안 건드림)
+                    if (zones != null && stray != null && kept != null && look.DarkOut != null)
+                    {
+                        using var t7w = new Mat(text7, look.Win);
+                        using var strayWin = new Mat(look.Win.Size, MatType.CV_8UC1, Scalar.All(0));
+                        StrayInk(look.DarkOut, look.LightOut!, piece, t7w, look.Beds!, zones, look.Win, strayWin, Redrawn);
+                        using (var slot = new Mat(stray, look.Win)) Cv2.BitwiseOr(slot, strayWin, slot);
+                        using (var rest = new Mat())
+                        {
+                            Cv2.BitwiseNot(strayWin, rest);
+                            Cv2.BitwiseAnd(rest, piece, rest);
+                            using var slot = new Mat(kept, look.Win);
+                            Cv2.BitwiseOr(slot, rest, slot);
+                        }
+                        look.Trace?.SetTo(StrayTrace, strayWin);
+                    }
                 }
+                finally { redrawn?.Dispose(); }
                 if (look.Trace != null) PieceTrace?.Invoke(i, look.Trace);
                 // 도려낸 자리 밑 받는 쪽 획은 얹은 뒤 메움
                 if (look.Remnant != null)
@@ -389,6 +428,15 @@ internal static partial class EditionOverlay
         {
             _text?.Dispose();
             _sfx?.Dispose();
+        }
+    }
+
+    /// <summary>블록마다 구한 '번역본이 다시 그린 풍선' 자리와 그 창 (쪽 하나의 조각들이 같이 씀, 없으면 null)</summary>
+    private sealed class RedrawnBubbles : Dictionary<int, (Mat Zone, Rect Win)?>, IDisposable
+    {
+        public void Dispose()
+        {
+            foreach (var z in Values) z?.Zone.Dispose();
         }
     }
 
@@ -1004,7 +1052,8 @@ internal static partial class EditionOverlay
     /// <param name="zones">번역본의 글·효과음 자리 (null이면 안 봄)</param>
     /// <param name="win">창 (쪽 좌표)</param>
     /// <param name="stray">떠돌이 먹 (창 크기, 여기에 적음 — null이면 안 봄)</param>
-    private static void StrayInk(Mat darkOut, Mat lightOut, Mat piece, Mat t7w, Mat beds, DonorZones? zones, Rect win, Mat? stray)
+    /// <param name="redrawn">번역본이 다시 그린 풍선의 자리를 구함 (창 크기, 없으면 null — 그 안은 안 뺌. 치우는 것은 부른 쪽)</param>
+    private static void StrayInk(Mat darkOut, Mat lightOut, Mat piece, Mat t7w, Mat beds, DonorZones? zones, Rect win, Mat? stray, Func<Mat?>? redrawn = null)
     {
         if (zones == null || stray == null || Cv2.CountNonZero(darkOut) == 0) return;
         // 지킬 자리: 새 글 바탕과 그 테
@@ -1037,6 +1086,308 @@ internal static partial class EditionOverlay
         Cv2.BitwiseOr(keep, t7w, keep);
         Cv2.BitwiseNot(keep, keep);
         Cv2.BitwiseAnd(left, keep, stray);
+        // 번역본이 다시 그린 풍선의 자리는 안 뺌 (새 테두리를 빼면 글이 원고 풍선 밖으로 걸침)
+        if (Cv2.CountNonZero(stray) > 0 && redrawn?.Invoke() is { } bubble) stray.SetTo(Scalar.All(0), bubble);
+    }
+
+    /// <summary>번역본이 다시 그린 풍선의 자리: 원고 풍선과 그 안에 든 번역본 글을 품은 번역본 풍선이 다르면 두 풍선과 둘레 띠</summary>
+    /// <param name="a">받는 쪽 (회색)</param>
+    /// <param name="b">번역본 (회색, 겹쳐 맞춘 것)</param>
+    /// <param name="textMask">받는 쪽 글 마스크</param>
+    /// <param name="donorText">번역본 글 자리 (쪽 크기)</param>
+    /// <param name="r">받는 쪽 블록 상자</param>
+    /// <returns>볼 창 크기의 마스크와 그 창 (블록 글이 두 판에 같거나, 두 풍선 가운데 하나라도 못 찾거나, 두 풍선이 거의 같으면 null)</returns>
+    internal static (Mat Zone, Rect Win)? RedrawnBubble(Mat a, Mat b, Mat textMask, Mat donorText, Rect r, Rect page)
+    {
+        // 글이 바뀌는 블록만 (두 판에 같은 글이면 옮길 까닭이 없음)
+        if (!BaseTextGoes(a, b, textMask, r, InkOf(a, textMask, r).Dark, out _)) return null;
+        using var k7 = Ellipse(7);
+        // 원고 풍선: 블록 글 곁의 종이
+        using var oldSeed = new Mat(a.Size(), MatType.CV_8UC1, Scalar.All(0));
+        using (var slot = new Mat(oldSeed, r))
+        using (var m = new Mat(textMask, r))
+            Cv2.Dilate(m, slot, k7);
+        if (TextBubble(a, textMask, oldSeed, r, page) is not { } old) return null;
+        using var oldInside = old.Inside;
+        // 번역본 풍선: 원고 풍선 안에 든 번역본 글 곁의 종이
+        using var nowSeed = new Mat(a.Size(), MatType.CV_8UC1, Scalar.All(0));
+        using (var slot = new Mat(nowSeed, old.Win))
+        using (var dt = new Mat(donorText, old.Win))
+        {
+            Cv2.Dilate(dt, slot, k7);
+            Cv2.BitwiseAnd(slot, oldInside, slot);
+        }
+        // 안 잡히면 한 덩어리로 다시 잼 (쪽 끝에 닿은 글로 패인 홈·곁의 작은 흰 조각 때문에 빠진 것)
+        if ((TextBubble(b, donorText, nowSeed, r, page) ?? TextBubble(b, donorText, nowSeed, r, page, oneBody: true)) is not { } now) return null;
+        using var nowInside = now.Inside;
+        // 두 풍선이 거의 같으면 다시 그린 것이 아님 (전과 같이 뺌)
+        if (Apart(oldInside, nowInside) < RedrawnShare * Math.Min(Cv2.CountNonZero(oldInside), Cv2.CountNonZero(nowInside))) return null;
+        // 두 풍선과 둘레 띠 (두 풍선은 같은 창에서 찾음)
+        var both = new Mat();
+        Cv2.BitwiseOr(oldInside, nowInside, both);
+        using (var kRim = Ellipse(2 * RedrawnRim + 1)) Cv2.Dilate(both, both, kRim);
+        return (both, old.Win);
+    }
+
+    /// <summary>조각에 든 블록들의 '번역본이 다시 그린 풍선' 자리를 모음 (블록마다 처음 필요할 때 한 번 구해 found에 둠 — 치우는 것은 부른 쪽)</summary>
+    /// <param name="piece">조각 (창)</param>
+    /// <param name="win">조각의 창</param>
+    /// <returns>창 크기의 마스크 (없으면 null)</returns>
+    internal static Mat? RedrawnIn(Mat a, Mat b, Mat textMask, Mat donorText, IReadOnlyList<Rect> blocks, Mat piece, Rect win, Rect page,
+        Dictionary<int, (Mat Zone, Rect Win)?> found)
+    {
+        Mat? zone = null;
+        for (int j = 0; j < blocks.Count; j++)
+        {
+            var r = blocks[j] & page;
+            var inWin = r & win;
+            if (r.Width < 2 || r.Height < 2 || inWin.Width < 1 || inWin.Height < 1) continue;
+            // 조각에 안 든 블록은 안 봄
+            using (var had = new Mat(piece, new Rect(inWin.X - win.X, inWin.Y - win.Y, inWin.Width, inWin.Height)))
+                if (Cv2.CountNonZero(had) == 0) continue;
+            if (!found.TryGetValue(j, out var bubble)) found[j] = bubble = RedrawnBubble(a, b, textMask, donorText, r, page);
+            if (bubble is not { } z) continue;
+            var common = z.Win & win;
+            if (common.Width < 1 || common.Height < 1) continue;
+            zone ??= new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
+            using var src = new Mat(z.Zone, new Rect(common.X - z.Win.X, common.Y - z.Win.Y, common.Width, common.Height));
+            using var dst = new Mat(zone, new Rect(common.X - win.X, common.Y - win.Y, common.Width, common.Height));
+            Cv2.BitwiseOr(dst, src, dst);
+        }
+        if (zone != null) WithoutBars(zone, b, win);
+        return zone;
+    }
+
+    /// <summary>다시 그린 풍선 자리에서 번역본의 막대 꼴·검정 상자 꼴 새까만 덩어리를 번진 둘레까지 뺌 (검열 막대·상자는 그 안이라도 안 옮김)</summary>
+    /// <param name="zone">다시 그린 풍선 자리 (창, 여기서 고침)</param>
+    private static void WithoutBars(Mat zone, Mat b, Rect win)
+    {
+        using var bw = new Mat(b, win);
+        // 새까만 픽셀만 (회색 톤은 안 듦 — 톤과 이어진 막대도 떨어짐)
+        using var black = new Mat();
+        Cv2.Threshold(bw, black, Black, 255, ThresholdTypes.BinaryInv);
+        // 자리에 닿은 덩어리 가운데 막대 꼴·검정 상자 꼴 (꼴은 자리 경계에 안 잘린 덩어리 전체로 봄, 번진 둘레까지)
+        using var labels = new Mat();
+        using var stats = new Mat();
+        using var cents = new Mat();
+        int n = Cv2.ConnectedComponentsWithStats(black, labels, stats, cents, PixelConnectivity.Connectivity8, MatType.CV_32S);
+        using var marks = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
+        for (int k = 1; k < n; k++)
+        {
+            if (stats.At<int>(k, 4) < MinBlob) continue;
+            var box = new Rect(stats.At<int>(k, 0), stats.At<int>(k, 1), stats.At<int>(k, 2), stats.At<int>(k, 3));
+            using var comp = new Mat();
+            using (var lb = new Mat(labels, box)) Cv2.InRange(lb, new Scalar(k), new Scalar(k), comp);
+            using (var touch = new Mat())
+            {
+                using (var zw = new Mat(zone, box)) Cv2.BitwiseAnd(zw, comp, touch);
+                if (Cv2.CountNonZero(touch) == 0) continue;
+            }
+            if (!IsGeometricBar(comp) && !IsBlackBox(comp)) continue;
+            using var at = new Mat(marks, box);
+            at.SetTo(Scalar.All(255), comp);
+        }
+        if (Cv2.CountNonZero(marks) == 0) return;
+        using (var kRim = Ellipse(2 * StrayRim + 1)) Cv2.Dilate(marks, marks, kRim);
+        zone.SetTo(Scalar.All(0), marks);
+    }
+
+    /// <summary>검정 상자 꼴: 감싼 최소 네모를 꽉 채우고 두꺼운 덩어리 (길쭉하지 않은 검열 상자 — 막대 꼴보다 채움은 엄하고 길이는 안 봄)</summary>
+    private static bool IsBlackBox(Mat comp)
+    {
+        using var points = new Mat();
+        Cv2.FindNonZero(comp, points);
+        if (points.Rows < MinBlob) return false;
+        var rect = Cv2.MinAreaRect(points);
+        if (points.Rows < BoxFill * rect.Size.Width * rect.Size.Height) return false;
+        using var padded = new Mat();
+        Cv2.CopyMakeBorder(comp, padded, 1, 1, 1, 1, BorderTypes.Constant, Scalar.All(0));
+        using var dist = new Mat();
+        Cv2.DistanceTransform(padded, dist, DistanceTypes.L2, DistanceTransformMasks.Mask3);
+        Cv2.MinMaxLoc(dist, out _, out double half);
+        return half >= BoxHalf;
+    }
+
+    /// <summary>두 마스크가 서로의 경계에서 RedrawnSlack px 넘게 벗어난 픽셀 수</summary>
+    private static int Apart(Mat x, Mat y)
+    {
+        using var k = Ellipse(2 * RedrawnSlack + 1);
+        using var near = new Mat();
+        using var off = new Mat();
+        Cv2.Dilate(y, near, k);
+        Cv2.Subtract(x, near, off);
+        int n = Cv2.CountNonZero(off);
+        Cv2.Dilate(x, near, k);
+        Cv2.Subtract(y, near, off);
+        return n + Cv2.CountNonZero(off);
+    }
+
+    /// <summary>글을 품은 닫힌 흰 면(풍선)의 안쪽: 가는 목은 끊고(NeckOpen) 구멍까지 메움</summary>
+    /// <param name="img">볼 판 (회색, 쪽 크기)</param>
+    /// <param name="text">그 판의 글 자리 (쪽 크기 — 안쪽의 그림 선을 셀 때 뺌)</param>
+    /// <param name="seed">풍선을 고르는 픽셀 (쪽 크기)</param>
+    /// <param name="r">블록 상자 (볼 창·넓이 한도의 기준)</param>
+    /// <param name="oneBody">한 덩어리로 다시 잼: 고른 면 가운데 가장 큰 흰 덩어리만(RedrawnBody 몫 미만이면 null) + 그 안의 쪽 끝에 닿은 글 획</param>
+    /// <returns>창 크기의 안쪽과 그 창 (고를 면이 없거나 창 끝에 닿거나 너무 넓거나 들쭉날쭉하거나 안에 그림 선이 많거나 테두리가 안 검으면 null)</returns>
+    private static (Mat Inside, Rect Win)? TextBubble(Mat img, Mat text, Mat seed, Rect r, Rect page, bool oneBody = false)
+    {
+        int grow = NeckWindow * Math.Max(r.Width, r.Height);
+        var win = new Rect(r.X - grow, r.Y - grow, r.Width + 2 * grow, r.Height + 2 * grow) & page;
+        using var paper = new Mat();
+        using (var iw = new Mat(img, win)) Cv2.Threshold(iw, paper, RedrawnPaper - 1, 255, ThresholdTypes.Binary);
+        using var core = new Mat();
+        // 쪽 밖은 종이가 아닌 것으로 침 (쪽 끝의 가는 흰 테도 끊기게)
+        using (var k = Ellipse(NeckOpen)) Cv2.MorphologyEx(paper, core, MorphTypes.Open, k, borderType: BorderTypes.Constant, borderValue: Scalar.All(0));
+        using var labels = new Mat();
+        if (Cv2.ConnectedComponents(core, labels, PixelConnectivity.Connectivity4, MatType.CV_32S) <= 1) return null;
+        var ids = new HashSet<int>();
+        using var region = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
+        using (var seedWin = new Mat(seed, win))
+            unsafe
+            {
+                for (int y = 0; y < win.Height; y++)
+                {
+                    byte* sd = (byte*)seedWin.Ptr(y);
+                    int* l = (int*)labels.Ptr(y);
+                    for (int x = 0; x < win.Width; x++)
+                        if (sd[x] != 0 && l[x] > 0) ids.Add(l[x]);
+                }
+                if (ids.Count == 0) return null;
+                // 한 덩어리로 잴 때는 가장 큰 흰 덩어리만 (나머지가 작은 조각일 때만 — 조각난 흰 면은 풍선 아님)
+                if (oneBody && (ids = OneBody(labels, ids)).Count == 0) return null;
+                for (int y = 0; y < win.Height; y++)
+                {
+                    int* l = (int*)labels.Ptr(y);
+                    byte* rg = (byte*)region.Ptr(y);
+                    for (int x = 0; x < win.Width; x++)
+                        if (l[x] > 0 && ids.Contains(l[x])) rg[x] = 255;
+                }
+            }
+        // 한 덩어리로 잴 때는 쪽 끝에 닿은 글 획도 면에 넣음 (쪽 밖을 종이가 아닌 것으로 쳐 그 글자 자리가 홈으로 패임)
+        if (oneBody) AddEdgeText(region, text, win, page);
+        if (TouchesInnerEdge(region, win, page)) return null;
+        int area = Cv2.CountNonZero(region);
+        if (area > ClosedBoxes * r.Width * r.Height || area > ClosedPage * page.Width * page.Height) return null;
+        Cv2.FindContours(region, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        // 들쭉날쭉한 흰 면(칸 사이·몸 사이)은 풍선이 아님
+        double shape = 0, hull = 0;
+        foreach (var c in contours)
+        {
+            shape += Cv2.ContourArea(c);
+            hull += Cv2.ContourArea(Cv2.ConvexHull(c));
+        }
+        if (shape < RedrawnSolid * hull) return null;
+        var inside = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.DrawContours(inside, contours, -1, Scalar.All(255), -1);
+        // 안쪽에 글 아닌 먹(그림 선)이 많으면 풍선이 아님 (몸의 흰 면 등)
+        using var ink = new Mat();
+        using (var iw = new Mat(img, win)) Cv2.Threshold(iw, ink, 127, 255, ThresholdTypes.BinaryInv);
+        using (var tw = new Mat(text, win))
+        using (var k15 = Ellipse(15))
+        using (var off = new Mat())
+        {
+            Cv2.Dilate(tw, off, k15);
+            Cv2.BitwiseNot(off, off);
+            Cv2.BitwiseAnd(ink, off, ink);
+        }
+        Cv2.BitwiseAnd(ink, inside, ink);
+        if (Cv2.CountNonZero(ink) > ClosedStray * Cv2.CountNonZero(inside))
+        {
+            inside.Dispose();
+            return null;
+        }
+        // 테두리가 검어야 풍선 (테두리 없는 그림의 흰 자리·작은 흰 점은 아님)
+        using var ring = new Mat();
+        using (var k = Ellipse(7)) Cv2.Dilate(inside, ring, k);
+        Cv2.Subtract(ring, inside, ring);
+        using var darkRing = new Mat();
+        using (var iw = new Mat(img, win)) Cv2.Threshold(iw, darkRing, 127, 255, ThresholdTypes.BinaryInv);
+        Cv2.BitwiseAnd(darkRing, ring, darkRing);
+        if (Cv2.CountNonZero(darkRing) < RedrawnOutline * Cv2.CountNonZero(ring))
+        {
+            inside.Dispose();
+            return null;
+        }
+        return (inside, win);
+    }
+
+    /// <summary>고른 흰 덩어리 가운데 가장 큰 것 하나</summary>
+    /// <param name="labels">덩어리 번호 (CV_32S)</param>
+    /// <param name="ids">고른 덩어리 번호</param>
+    /// <returns>가장 큰 덩어리 번호 하나 (그 몸이 고른 넓이의 RedrawnBody 몫에 못 미치면 빈 것 — 몸 = 그 덩어리 + 그 볼록 껍질 안에 반 넘게 든 덩어리)</returns>
+    internal static unsafe HashSet<int> OneBody(Mat labels, HashSet<int> ids)
+    {
+        var size = new Dictionary<int, int>();
+        int rows = labels.Rows, cols = labels.Cols;
+        for (int y = 0; y < rows; y++)
+        {
+            int* l = (int*)labels.Ptr(y);
+            for (int x = 0; x < cols; x++)
+                if (l[x] > 0 && ids.Contains(l[x])) size[l[x]] = size.GetValueOrDefault(l[x]) + 1;
+        }
+        int top = size.MaxBy(p => p.Value).Key;
+        // 가장 큰 덩어리의 볼록 껍질 (그 안에 든 조각은 글자 속 같은 구멍이라 몸으로 셈)
+        using var hull = new Mat(rows, cols, MatType.CV_8UC1, Scalar.All(0));
+        using (var mine = new Mat(rows, cols, MatType.CV_8UC1, Scalar.All(0)))
+        {
+            for (int y = 0; y < rows; y++)
+            {
+                int* l = (int*)labels.Ptr(y);
+                byte* m = (byte*)mine.Ptr(y);
+                for (int x = 0; x < cols; x++)
+                    if (l[x] == top) m[x] = 255;
+            }
+            Cv2.FindContours(mine, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+            foreach (var c in contours) Cv2.FillConvexPoly(hull, Cv2.ConvexHull(c), Scalar.All(255));
+        }
+        var within = new Dictionary<int, int>();
+        for (int y = 0; y < rows; y++)
+        {
+            int* l = (int*)labels.Ptr(y);
+            byte* h = (byte*)hull.Ptr(y);
+            for (int x = 0; x < cols; x++)
+                if (h[x] != 0 && size.ContainsKey(l[x])) within[l[x]] = within.GetValueOrDefault(l[x]) + 1;
+        }
+        int body = size.Where(p => p.Key == top || 2 * within.GetValueOrDefault(p.Key) >= p.Value).Sum(p => p.Value);
+        return body >= RedrawnBody * size.Values.Sum() ? [top] : [];
+    }
+
+    /// <summary>흰 면의 볼록 껍질 안에서 쪽 끝에 닿은 글 덩어리의 획을 면에 더함</summary>
+    /// <param name="region">창 크기의 흰 면 (제자리에 더함)</param>
+    /// <param name="text">글 자리 (쪽 크기)</param>
+    /// <param name="win">볼 창</param>
+    /// <param name="page">쪽 범위 (창 끝 가운데 쪽 끝인 곳만 봄)</param>
+    private static unsafe void AddEdgeText(Mat region, Mat text, Rect win, Rect page)
+    {
+        using var ink = new Mat();
+        using (var tw = new Mat(text, win)) Cv2.Threshold(tw, ink, 0, 255, ThresholdTypes.Binary);
+        using var labels = new Mat();
+        if (Cv2.ConnectedComponents(ink, labels, PixelConnectivity.Connectivity8, MatType.CV_32S) <= 1) return;
+        int rows = win.Height, cols = win.Width;
+        // 쪽 끝에 닿은 글 덩어리
+        var edge = new HashSet<int>();
+        for (int y = 0; y < rows; y++)
+        {
+            int* l = (int*)labels.Ptr(y);
+            if ((y == 0 && win.Top == page.Top) || (y == rows - 1 && win.Bottom == page.Bottom))
+                for (int x = 0; x < cols; x++)
+                    if (l[x] > 0) edge.Add(l[x]);
+            if (win.Left == page.Left && l[0] > 0) edge.Add(l[0]);
+            if (win.Right == page.Right && l[cols - 1] > 0) edge.Add(l[cols - 1]);
+        }
+        if (edge.Count == 0) return;
+        // 흰 면의 볼록 껍질 안만 (곁의 다른 글·쪽 번호는 안 넣음)
+        using var hull = new Mat(win.Size, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.FindContours(region, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        foreach (var c in contours) Cv2.FillConvexPoly(hull, Cv2.ConvexHull(c), Scalar.All(255));
+        for (int y = 0; y < rows; y++)
+        {
+            int* l = (int*)labels.Ptr(y);
+            byte* h = (byte*)hull.Ptr(y);
+            byte* rg = (byte*)region.Ptr(y);
+            for (int x = 0; x < cols; x++)
+                if (h[x] != 0 && l[x] > 0 && edge.Contains(l[x])) rg[x] = 255;
+        }
     }
 
     /// <summary>번역본 글 자리: 글자 감지 마스크를 넓힌 것과 글줄 상자</summary>

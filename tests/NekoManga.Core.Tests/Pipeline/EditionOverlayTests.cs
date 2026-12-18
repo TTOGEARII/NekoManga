@@ -2864,6 +2864,693 @@ public class EditionOverlayTests
         Assert.Equal(0, Differ(result, a, Grow(StrayLine, 4), by: 10));
     }
 
+    // ── 번역본이 다시 그린 풍선: 원고 풍선과 모양·자리가 다르면 두 풍선 자리는 번역본 그대로 (테두리를 떠돌이로 빼면 글이 원고 풍선 밖으로 걸침) ──
+
+    private static readonly Rect OldBubble = new(380, 380, 240, 320);          // 원고 풍선
+    private static readonly Rect NewBubble = new(300, 420, 300, 280);          // 번역본이 다시 그린 풍선 (넓고 왼쪽 아래로 옮김)
+    private static readonly Rect OldBubbleText = new(450, 450, 100, 180);      // 원고 글 (세로)
+    private static readonly Rect NewBubbleText = new(360, 500, 180, 120);      // 번역본 글 (가로, 새 풍선 가운데)
+    private static readonly Rect OldBubbleTop = new(475, 392, 50, 12);         // 원고 풍선 안이고 번역본 풍선 밖인 자리 (번역본은 톤)
+    private static readonly Rect FarFromBubbles = new(262, 522, 24, 26);       // 두 풍선의 둘레 띠(8px) 밖 톤 위 (풍선에서 12~25px)
+
+    /// <summary>톤 위의 풍선을 번역본이 다른 모양·자리로 다시 그리고 가로 글을 넣음</summary>
+    private static (Mat Base, Mat Donor) RedrawnBubble()
+    {
+        var a = White(); var b = White();
+        Cv2.Rectangle(a, ToneAt, Scalar.All(140), -1); Cv2.Rectangle(b, ToneAt, Scalar.All(140), -1);
+        Bubble(a, OldBubble);
+        Bubble(b, NewBubble);
+        Glyphs(a, OldBubbleText, seed: 1);
+        Glyphs(b, NewBubbleText, seed: 2, cell: 40);
+        return (a, b);
+    }
+
+    /// <summary>번역본 글 자리 흉내: 번역본 글만 그린 판의 감지 마스크</summary>
+    private static Mat NewBubbleTextZone()
+    {
+        using var ink = White();
+        Glyphs(ink, NewBubbleText, seed: 2, cell: 40);
+        return MaskOf(ink, NewBubbleText);
+    }
+
+    /// <summary>번역본에만 있는 먹(번역본 검정·받는 쪽 밝음) 가운데 결과에 안 온 픽셀 수</summary>
+    private static int DonorInkLeftBehind(Mat result, Mat a, Mat b)
+    {
+        using var donorOnly = new Mat();
+        using (var dark = new Mat())
+        using (var light = new Mat())
+        {
+            Cv2.Threshold(b, dark, 60, 255, ThresholdTypes.BinaryInv);
+            Cv2.Threshold(a, light, 120, 255, ThresholdTypes.Binary);
+            Cv2.BitwiseAnd(dark, light, donorOnly);
+        }
+        using var off = new Mat();
+        Cv2.Absdiff(result, b, off);
+        Cv2.Threshold(off, off, 60, 255, ThresholdTypes.Binary);
+        Cv2.BitwiseAnd(off, donorOnly, off);
+        return Cv2.CountNonZero(off);
+    }
+
+    [Fact]
+    public void Piece_ABubbleTheTranslationRedrew_ComesWithItsOutline()
+    {
+        // 번역본이 풍선을 넓혀 다시 그림: 새 테두리를 떠돌이로 빼면 테두리 없는 흰 면에 글이 원고 풍선 밖으로 걸침 — 테두리와 글이 다 옴
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+
+        var (plan, result) = TryWithZones(a, b, OldBubbleText, NewBubbleTextZone);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(OverlayOutcome.MovedAsPiece, plan.Sites[0].Outcome);
+        Assert.Equal(0, DonorInkLeftBehind(result, a, b));
+    }
+
+    [Fact]
+    public void Piece_ABubbleTheTranslationRedrew_LeavesNoPieceOfTheOldBubble()
+    {
+        // 원고 풍선 가운데 번역본 풍선 밖으로 남는 자리는 번역본 그림(톤)으로 — 흰 조각이 새 테두리 밖에 안 남음
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+
+        var (plan, result) = TryWithZones(a, b, OldBubbleText, NewBubbleTextZone);
+        using var _p = plan; using var _r = result;
+
+        Assert.True(Differ(a, b, OldBubbleTop) == OldBubbleTop.Width * OldBubbleTop.Height);   // (원고는 흰 풍선 안, 번역본은 톤)
+        Assert.Equal(0, Differ(result, b, OldBubbleTop));
+    }
+
+    [Fact]
+    public void Piece_AThinLineRunningAwayFromARedrawnBubble_StaysAsTheBaseOutsideIt()
+    {
+        // 다시 그린 풍선의 테두리에 붙어 톤 위로 뻗은 가는 사선(검열선): 풍선 둘레를 벗어난 곳은 전처럼 받는 쪽 그대로
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+        Cv2.Line(b, new Point(298, 560), new Point(240, 500), Scalar.All(0), 3, LineTypes.AntiAlias);
+
+        var (plan, result) = TryWithZones(a, b, OldBubbleText, NewBubbleTextZone);
+        using var _p = plan; using var _r = result;
+
+        Assert.True(Differ(a, b, FarFromBubbles) > 50);                            // (번역본에 실제로 사선이 있음)
+        Assert.Equal(0, Differ(result, a, FarFromBubbles));
+    }
+
+    // ── 다시 그린 풍선 자리 찾기 (RedrawnBubble): 두 판 다 글을 품은 닫힌 풍선이 있고 모양·자리가 다를 때만 ──
+
+    private static readonly Rect StripText = new(440, 480, 120, 120);          // 흰 띠·같은 풍선 안의 번역본 글
+    private static readonly Rect NarrowText = new(490, 440, 20, 200);          // 큰 풍선 안의 좁은 세로 글 (블록 상자 × 12 < 풍선)
+
+    /// <summary>다시 그린 풍선 자리를 쪽 크기로 구함</summary>
+    private static Mat? RedrawnZone(Mat a, Mat b, Rect text, Func<Mat> donorText)
+    {
+        using var mask = MaskOf(a, text);
+        using var zone = donorText();
+        if (EditionOverlay.RedrawnBubble(a, b, mask, zone, text, new Rect(0, 0, W, H)) is not { } found) return null;
+        var full = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        using (found.Zone)
+        using (var slot = new Mat(full, found.Win))
+            found.Zone.CopyTo(slot);
+        return full;
+    }
+
+    /// <summary>번역본 글만 그린 판의 감지 마스크</summary>
+    private static Func<Mat> ZoneOfText(Rect text, int cell = 40) => () =>
+    {
+        using var ink = White();
+        Glyphs(ink, text, seed: 2, cell: cell);
+        return MaskOf(ink, text);
+    };
+
+    /// <summary>판의 검은 픽셀(테두리·글) 가운데 자리 밖의 수</summary>
+    private static int DarkOutside(Mat img, Mat zone)
+    {
+        using var dark = new Mat();
+        Cv2.Threshold(img, dark, 60, 255, ThresholdTypes.BinaryInv);
+        using var off = new Mat();
+        Cv2.BitwiseNot(zone, off);
+        Cv2.BitwiseAnd(dark, off, dark);
+        return Cv2.CountNonZero(dark);
+    }
+
+    [Fact]
+    public void RedrawnBubble_CoversBothBubblesAndTheirOutlines()
+    {
+        // 두 풍선의 안쪽과 테두리가 다 들고, 풍선에서 먼 톤은 안 듦
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+
+        using var zone = RedrawnZone(a, b, OldBubbleText, NewBubbleTextZone);
+
+        Assert.NotNull(zone);
+        Assert.Equal(0, DarkOutside(a, zone!));
+        Assert.Equal(0, DarkOutside(b, zone!));
+        using var far = new Mat(zone!, FarFromBubbles);
+        Assert.Equal(0, Cv2.CountNonZero(far));
+    }
+
+    [Fact]
+    public void RedrawnBubble_TheSameBubbleInBoth_IsNone()
+    {
+        // 풍선은 그대로 두고 글만 바꾼 번역본: 다시 그린 것이 아님 (떠돌이는 전처럼 뺌)
+        var a = White(); var b = White();
+        using var _a = a; using var _b = b;
+        Cv2.Rectangle(a, ToneAt, Scalar.All(140), -1); Cv2.Rectangle(b, ToneAt, Scalar.All(140), -1);
+        Bubble(a, OldBubble); Bubble(b, OldBubble);
+        Glyphs(a, OldBubbleText, seed: 1);
+        Glyphs(b, StripText, seed: 2, cell: 40);
+
+        using var zone = RedrawnZone(a, b, OldBubbleText, ZoneOfText(StripText));
+
+        Assert.Null(zone);
+    }
+
+    [Fact]
+    public void RedrawnBubble_AWhiteStripRunningOutOfTheWindow_IsNone()
+    {
+        // 톤 사이의 흰 띠(칸 사이) 위의 글: 번역본이 띠를 넓혔어도 볼 창 끝까지 이어진 면은 풍선이 아님
+        var a = White(); var b = White();
+        using var _a = a; using var _b = b;
+        // 쪽 전체가 톤이라 띠는 볼록한 네모 그대로 창 밖까지 이어짐 (넓이·볼록함으로는 안 걸림)
+        Cv2.Rectangle(a, new Rect(0, 0, W, H), Scalar.All(140), -1); Cv2.Rectangle(b, new Rect(0, 0, W, H), Scalar.All(140), -1);
+        Cv2.Rectangle(a, new Rect(440, 50, 120, 1300), Scalar.All(255), -1);
+        Cv2.Rectangle(b, new Rect(420, 50, 160, 1300), Scalar.All(255), -1);
+        Cv2.Rectangle(a, new Rect(440, 50, 120, 1300), Scalar.All(0), 5);              // 검은 테두리 (테두리 거름은 통과)
+        Cv2.Rectangle(b, new Rect(420, 50, 160, 1300), Scalar.All(0), 5);
+        Glyphs(a, OldBubbleText, seed: 1);
+        Glyphs(b, StripText, seed: 2, cell: 40);
+
+        using var zone = RedrawnZone(a, b, OldBubbleText, ZoneOfText(StripText));
+
+        Assert.Null(zone);
+    }
+
+    [Fact]
+    public void RedrawnBubble_AWhiteAreaWithLinesInside_IsNone()
+    {
+        // 번역본의 흰 면 안에 글 아닌 선(그림·검열선)이 많으면 풍선이 아님
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+        for (int k = 0; k < 8; k++)
+        {
+            Cv2.Line(b, new Point(360 + 25 * k, 465), new Point(380 + 25 * k, 485), Scalar.All(0), 4, LineTypes.AntiAlias);
+            Cv2.Line(b, new Point(360 + 25 * k, 640), new Point(380 + 25 * k, 660), Scalar.All(0), 4, LineTypes.AntiAlias);
+        }
+
+        using var zone = RedrawnZone(a, b, OldBubbleText, NewBubbleTextZone);
+
+        Assert.Null(zone);
+    }
+
+    [Fact]
+    public void RedrawnBubble_ABubbleMuchWiderThanItsTextBlock_IsNone()
+    {
+        // 좁은 글 블록에 견줘 너무 넓은 면(블록 상자 × 12 넘게)은 안 봄 — 받는 쪽 닫힌 풍선 판정과 같은 한도
+        var a = White(); var b = White();
+        using var _a = a; using var _b = b;
+        Cv2.Rectangle(a, ToneAt, Scalar.All(140), -1); Cv2.Rectangle(b, ToneAt, Scalar.All(140), -1);
+        Bubble(a, OldBubble);
+        Bubble(b, NewBubble);
+        Glyphs(a, NarrowText, seed: 1, cell: 20);
+        Glyphs(b, NewBubbleText, seed: 2, cell: 40);
+
+        using var zone = RedrawnZone(a, b, NarrowText, NewBubbleTextZone);
+
+        Assert.Null(zone);
+    }
+
+    [Fact]
+    public void RedrawnBubble_ABubbleWhoseOutlineHasANarrowGap_IsStillFound()
+    {
+        // 번역본 풍선 테두리의 가는 틈이 쪽 여백으로 이어져도 목을 끊고 풍선으로 봄
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+        Cv2.Rectangle(b, new Rect(ToneAt.X, 555, 310 - ToneAt.X, 6), Scalar.All(255), -1);
+
+        using var zone = RedrawnZone(a, b, OldBubbleText, NewBubbleTextZone);
+
+        Assert.NotNull(zone);
+    }
+
+    [Fact]
+    public void RedrawnBubble_AnotherBubbleNearby_IsNotPartOfIt()
+    {
+        // 곁의 다른 풍선(두 판에 같은 풍선, 글만 다름)은 다시 그린 풍선 자리에 안 듦 — 번역본 풍선은 원고 풍선 안의 번역본 글로만 고름
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+        var other = new Rect(640, 320, 150, 110);
+        var otherText = new Rect(675, 345, 80, 60);
+        Bubble(a, other); Bubble(b, other);
+        Glyphs(a, otherText, seed: 3, cell: 20);
+        Glyphs(b, otherText, seed: 4, cell: 20);
+        Mat Zone()
+        {
+            using var ink = White();
+            Glyphs(ink, NewBubbleText, seed: 2, cell: 40);
+            Glyphs(ink, otherText, seed: 4, cell: 20);
+            using var both = new Mat();
+            Cv2.Threshold(ink, both, 127, 255, ThresholdTypes.BinaryInv);
+            var mask = new Mat();
+            using (var k = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(7, 7))) Cv2.Dilate(both, mask, k);
+            return mask;
+        }
+
+        using var zone = RedrawnZone(a, b, OldBubbleText, Zone);
+
+        Assert.NotNull(zone);
+        using var at = new Mat(zone!, Grow(other, 4));
+        Assert.Equal(0, Cv2.CountNonZero(at));
+    }
+
+    [Fact]
+    public void Piece_ABarInsideARedrawnBubble_StaysAsTheBase()
+    {
+        // 다시 그린 풍선 자리라도 막대 꼴 검정은 번진 둘레까지 받는 쪽 그대로 (톤과 이어져 떠돌이 덩어리로는 막대 꼴이 아니어도)
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+        var bar = new Rect(450, 392, 100, 20);
+        using (var ink = White())
+        {
+            Cv2.Rectangle(ink, bar, Scalar.All(0), -1);
+            Cv2.GaussianBlur(ink, ink, new Size(0, 0), 1.2);
+            Cv2.Min(b, ink, b);
+        }
+
+        var (plan, result) = TryWithZones(a, b, OldBubbleText, NewBubbleTextZone);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(OverlayOutcome.MovedAsPiece, plan.Sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, Grow(bar, 3), by: 10));
+    }
+
+    [Fact]
+    public void Piece_ACensorDetectionInsideARedrawnBubble_StaysAsTheBase()
+    {
+        // 다시 그린 풍선 자리라도 검열 감지기가 찾은 자리는 전처럼 (도려낸 옛 풍선 조각을 안 풂)
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+        using var mask = MaskOf(a, OldBubbleText);
+
+        using var plan = EditionOverlay.PlanFor(a, b, mask, [OldBubbleText], censor: () => Boxes(OldBubbleTop), textZone: NewBubbleTextZone);
+        using var result = a.Clone();
+        EditionOverlay.Paste(result, b, plan.CopyMask);
+        EditionOverlay.Mend(result, plan.Fill);
+
+        Assert.Equal(OverlayOutcome.MovedAsPiece, plan.Sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, OldBubbleTop));
+    }
+
+    [Fact]
+    public void RedrawnBubble_ASmallBubbleDrawnAFewPixelsWider_IsNone()
+    {
+        // 같은 작은 풍선을 번역본이 몇 px 크게(테두리 굵기·스캔 차) 그림: 넓이 차는 커도 경계가 몇 px만 달라 다시 그린 것이 아님
+        var small = new Rect(440, 450, 120, 110);
+        var text = new Rect(470, 475, 60, 60);
+        var a = White(); var b = White();
+        using var _a = a; using var _b = b;
+        Cv2.Rectangle(a, ToneAt, Scalar.All(140), -1); Cv2.Rectangle(b, ToneAt, Scalar.All(140), -1);
+        Bubble(a, small);
+        Bubble(b, Grow(small, 5));
+        Glyphs(a, text, seed: 1, cell: 20);
+        Glyphs(b, text, seed: 2, cell: 30);                                      // 다른 칸 짜임 (글이 바뀜)
+
+        using var zone = RedrawnZone(a, b, text, ZoneOfText(text, cell: 30));
+
+        Assert.Null(zone);
+    }
+
+    [Fact]
+    public void RedrawnBubble_AJaggedWhiteArea_IsNone()
+    {
+        // 칸 사이·몸 사이의 들쭉날쭉한 흰 면(볼록하지 않음)은 글을 품고 닫혀 있어도 풍선이 아님 — 번역본 흰 면이 달라도 안 건드림
+        var a = White(); var b = White();
+        using var _a = a; using var _b = b;
+        Cv2.Rectangle(a, ToneAt, Scalar.All(140), -1); Cv2.Rectangle(b, ToneAt, Scalar.All(140), -1);
+        // 흰 면에 검은 테두리를 두름 (테두리 거름은 통과 — 볼록함으로만 가름)
+        void Cross(Mat img, bool extra)
+        {
+            using var m = new Mat(img.Size(), MatType.CV_8UC1, Scalar.All(0));
+            Cv2.Rectangle(m, new Rect(440, 330, 120, 440), Scalar.All(255), -1);
+            Cv2.Rectangle(m, new Rect(260, 500, 480, 110), Scalar.All(255), -1);
+            if (extra) Cv2.Rectangle(m, new Rect(560, 610, 140, 120), Scalar.All(255), -1);
+            img.SetTo(Scalar.All(255), m);
+            Cv2.FindContours(m, out Point[][] cs, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+            Cv2.DrawContours(img, cs, -1, Scalar.All(0), 5);
+        }
+        Cross(a, false);
+        Cross(b, true);
+        Glyphs(a, OldBubbleText, seed: 1);
+        Glyphs(b, OldBubbleText, seed: 2, cell: 40);
+
+        using var zone = RedrawnZone(a, b, OldBubbleText, ZoneOfText(OldBubbleText));
+
+        Assert.Null(zone);
+    }
+
+    [Fact]
+    public void RedrawnBubble_AWhiteAreaWithoutADarkOutline_IsNone()
+    {
+        // 테두리 없는 흰 면(셔츠·하늘 같은 그림의 흰 자리)은 글을 품어도 풍선이 아님 — 두 판의 흰 면 모양이 달라도 안 건드림
+        var a = White(); var b = White();
+        using var _a = a; using var _b = b;
+        Cv2.Rectangle(a, ToneAt, Scalar.All(140), -1); Cv2.Rectangle(b, ToneAt, Scalar.All(140), -1);
+        Bubble(a, OldBubble, line: 255);
+        Bubble(b, NewBubble, line: 255);
+        Glyphs(a, OldBubbleText, seed: 1);
+        Glyphs(b, NewBubbleText, seed: 2, cell: 40);
+
+        using var zone = RedrawnZone(a, b, OldBubbleText, NewBubbleTextZone);
+
+        Assert.Null(zone);
+    }
+
+    [Fact]
+    public void RedrawnBubble_TheSameTextInBoth_IsNone()
+    {
+        // 두 판에 같은 글(옮기지 않는 글)이면 풍선 모양이 달라도 다시 그린 풍선으로 안 봄
+        var a = White(); var b = White();
+        using var _a = a; using var _b = b;
+        Cv2.Rectangle(a, ToneAt, Scalar.All(140), -1); Cv2.Rectangle(b, ToneAt, Scalar.All(140), -1);
+        var shared = new Rect(420, 470, 140, 160);                              // 두 풍선 안쪽에 다 드는 자리
+        Bubble(a, OldBubble);
+        Bubble(b, NewBubble);
+        Glyphs(a, shared, seed: 2, cell: 40);
+        Glyphs(b, shared, seed: 2, cell: 40);
+
+        using var zone = RedrawnZone(a, b, shared, ZoneOfText(shared));
+
+        Assert.Null(zone);
+    }
+
+    // ── 쪽 귀퉁이 글 상자를 번역본이 좁게 다시 그림: 번역본 글이 쪽 끝에 닿거나 곁에 작은 흰 조각이 있어도 번역본 상자를 찾음 ──
+
+    private static readonly Rect CornerBox = new(0, 0, 170, 330);              // 원고 글 상자 (쪽 왼쪽 위 귀퉁이 — 오른쪽·아래에만 테두리)
+    private static readonly Rect CornerNewBox = new(0, 0, 110, 275);           // 번역본이 좁게 다시 그린 상자
+    private static readonly Rect CornerText = new(125, 60, 35, 210);           // 원고 글 (번역본에서는 상자 밖 톤 자리)
+    private static readonly Rect CornerSpeck = new(10, 290, 60, 34);           // 원고 상자 안·번역본 상자 밖의 작은 흰 조각 (테두리 없음)
+    private static readonly Rect EdgeCaption = new(0, 380, 70, 30);            // 두 상자 밖 쪽 끝의 다른 번역본 글
+
+    /// <summary>톤 위 쪽 귀퉁이에 원고 상자와 번역본 상자를 그리고 원고 글을 씀 (번역본 글은 따로)</summary>
+    private static (Mat Base, Mat Donor) CornerBoxes()
+    {
+        var a = White(); var b = White();
+        foreach (var (img, box) in new[] { (a, CornerBox), (b, CornerNewBox) })
+        {
+            Cv2.Rectangle(img, new Rect(0, 0, 600, 700), Scalar.All(140), -1);
+            Cv2.Rectangle(img, box, Scalar.All(255), -1);
+            Cv2.Line(img, new Point(box.Right, 0), new Point(box.Right, box.Bottom), Scalar.All(0), 5);
+            Cv2.Line(img, new Point(0, box.Bottom), new Point(box.Right, box.Bottom), Scalar.All(0), 5);
+        }
+        Glyphs(a, CornerText, seed: 1);
+        return (a, b);
+    }
+
+    /// <summary>번역본 글: 쪽 왼쪽 끝에 붙은 속 빈 굵은 글자 다섯 (줄 사이 흰 틈만 쪽 끝에 닿고, 글자 속은 따로 떨어진 흰 조각)</summary>
+    private static void EdgeLines(Mat img)
+    {
+        for (int k = 0; k < 5; k++)
+        {
+            Cv2.Rectangle(img, new Rect(0, 20 + 50 * k, 80, 30), Scalar.All(0), -1);
+            Cv2.Rectangle(img, new Rect(12, 28 + 50 * k, 56, 14), Scalar.All(255), -1);
+        }
+    }
+
+    /// <summary>번역본 글만 그린 판의 감지 마스크</summary>
+    private static Func<Mat> ZoneOf(Action<Mat> draw) => () =>
+    {
+        using var ink = White();
+        draw(ink);
+        return MaskOf(ink, new Rect(0, 0, W, H));
+    };
+
+    [Fact]
+    public void RedrawnBubble_ABoxWhoseTranslatedTextTouchesThePageEdge_IsFound()
+    {
+        // 번역본 글이 쪽 끝에 닿아 흰 면이 글자 자리마다 홈으로 패여도(쪽 밖은 종이가 아닌 것으로 침) 번역본 상자로 봄 — 두 상자와 테두리가 다 듦
+        var (a, b) = CornerBoxes();
+        using var _a = a; using var _b = b;
+        EdgeLines(b);
+
+        using var zone = RedrawnZone(a, b, CornerText, ZoneOf(EdgeLines));
+
+        Assert.NotNull(zone);
+        Assert.Equal(0, DarkOutside(b, zone!));
+        // 원고 상자와 테두리 (풍선을 찾을 때 여는 단계가 네모 귀를 둥글게 깎아 테두리 귀의 바깥 모서리는 뺌)
+        foreach (var strip in new[] { new Rect(0, 0, CornerBox.Right + 3, CornerBox.Bottom), new Rect(0, 0, CornerBox.Right, CornerBox.Bottom + 3) })
+        {
+            using var at = new Mat(zone!, strip);
+            Assert.Equal(strip.Width * strip.Height, Cv2.CountNonZero(at));
+        }
+    }
+
+    /// <summary>쪽(W×H)을 돌릴 때 상자가 가는 자리</summary>
+    private static Rect Turn(Rect r, RotateFlags turn) => turn switch
+    {
+        RotateFlags.Rotate90Clockwise => new Rect(H - r.Bottom, r.X, r.Height, r.Width),
+        RotateFlags.Rotate180 => new Rect(W - r.Right, H - r.Bottom, r.Width, r.Height),
+        _ => new Rect(r.Y, W - r.Right, r.Height, r.Width),
+    };
+
+    [Theory]
+    [InlineData(RotateFlags.Rotate90Clockwise)]                              // 위 끝
+    [InlineData(RotateFlags.Rotate180)]                                      // 오른쪽 끝
+    [InlineData(RotateFlags.Rotate90Counterclockwise)]                       // 아래 끝
+    public void RedrawnBubble_ABoxWhoseTranslatedTextTouchesAnyPageEdge_IsFound(RotateFlags turn)
+    {
+        // 쪽의 다른 끝에 닿은 번역본 글도 같음 — 왼쪽 위 귀퉁이 장면을 돌려 봄
+        var (a0, b0) = CornerBoxes();
+        using var _a0 = a0; using var _b0 = b0;
+        EdgeLines(b0);
+        using var zone0 = ZoneOf(EdgeLines)();
+        using var a = new Mat(); using var b = new Mat(); using var donorText = new Mat();
+        Cv2.Rotate(a0, a, turn); Cv2.Rotate(b0, b, turn); Cv2.Rotate(zone0, donorText, turn);
+        var text = Turn(CornerText, turn);
+        using var mask = MaskOf(a, text);
+
+        var found = EditionOverlay.RedrawnBubble(a, b, mask, donorText, text, new Rect(0, 0, a.Width, a.Height));
+
+        Assert.NotNull(found);
+        found!.Value.Zone.Dispose();
+    }
+
+    [Fact]
+    public void RedrawnBubble_ABoxWithASmallWhiteSpeckNearby_IsStillFound()
+    {
+        // 원고 상자 안에 든 번역본의 작은 흰 조각(글 한 점을 품음, 테두리 없음)이 테두리 몫을 깎아도 번역본 상자 하나로 다시 재 찾음
+        var (a, b) = CornerBoxes();
+        using var _a = a; using var _b = b;
+        static void Draw(Mat img)
+        {
+            Glyphs(img, new Rect(15, 30, 60, 210), seed: 2, cell: 30);
+            Cv2.Line(img, new Point(25, 300), new Point(50, 312), Scalar.All(0), 3);
+        }
+        Cv2.Rectangle(b, CornerSpeck, Scalar.All(255), -1);
+        Draw(b);
+
+        using var zone = RedrawnZone(a, b, CornerText, ZoneOf(Draw));
+
+        Assert.NotNull(zone);
+    }
+
+    [Fact]
+    public void RedrawnBubble_AnotherTranslatedTextAtThePageEdge_IsNotPartOfIt()
+    {
+        // 상자 밖에서 쪽 끝에 닿은 다른 번역본 글(쪽 번호·덧말)은 번역본 상자에 안 넣음 — 흰 면의 볼록 껍질 안의 글만
+        var (a, b) = CornerBoxes();
+        using var _a = a; using var _b = b;
+        static void Draw(Mat img)
+        {
+            EdgeLines(img);
+            Cv2.Rectangle(img, EdgeCaption, Scalar.All(0), -1);
+        }
+        Draw(b);
+
+        using var zone = RedrawnZone(a, b, CornerText, ZoneOf(Draw));
+
+        Assert.NotNull(zone);
+        using var at = new Mat(zone!, EdgeCaption);
+        Assert.Equal(0, Cv2.CountNonZero(at));
+    }
+
+    [Fact]
+    public void RedrawnBubble_ABoxWhoseTranslatedTextTouchesOnlyItsOutline_StaysAsBefore()
+    {
+        // 글이 쪽 끝이 아니라 제 테두리에 닿아 패인 번역본 상자는 다시 재지 않음 (쪽 끝 글만 메움 — 전에 정해지던 자리를 넓혀 바꾸지 않음)
+        var (a, b) = CornerBoxes();
+        using var _a = a; using var _b = b;
+        static void Draw(Mat img)
+        {
+            for (int k = 0; k < 5; k++) Cv2.Rectangle(img, new Rect(30, 20 + 50 * k, 80, 30), Scalar.All(0), -1);
+        }
+        Draw(b);
+
+        using var zone = RedrawnZone(a, b, CornerText, ZoneOf(Draw));
+
+        Assert.Null(zone);
+    }
+
+    /// <summary>덩어리 번호 그림: 상자마다 번호를 칠함 (뒤 상자가 앞을 덮음)</summary>
+    private static Mat Labels(params (int Id, Rect Box)[] parts)
+    {
+        var labels = new Mat(200, 200, MatType.CV_32SC1, Scalar.All(0));
+        foreach (var (id, box) in parts)
+            using (var at = new Mat(labels, box)) at.SetTo(Scalar.All(id));
+        return labels;
+    }
+
+    [Fact]
+    public void OneBody_ASmallPieceBesideTheBody_KeepsTheBody()
+    {
+        // 곁의 딴 조각이 1할 미만(가장 큰 덩어리 10,000 · 딴 조각 800 — 몫 0.93)이면 가장 큰 덩어리 하나
+        using var labels = Labels((1, new Rect(10, 10, 100, 100)), (2, new Rect(150, 10, 40, 20)));
+
+        Assert.Equal(new[] { 1 }, EditionOverlay.OneBody(labels, [1, 2]));
+    }
+
+    [Fact]
+    public void OneBody_ALargerPieceBesideTheBody_IsEmpty()
+    {
+        // 곁의 딴 조각이 1할을 넘으면(10,000 · 1,500 — 몫 0.87) 조각난 흰 면 — 빈 것
+        using var labels = Labels((1, new Rect(10, 10, 100, 100)), (2, new Rect(150, 10, 30, 50)));
+
+        Assert.Empty(EditionOverlay.OneBody(labels, [1, 2]));
+    }
+
+    [Fact]
+    public void OneBody_PiecesInsideTheBodyHull_CountAsTheBody()
+    {
+        // 가장 큰 덩어리의 볼록 껍질 안에 든 조각(글자 속 같은 구멍 — 'ㄷ' 꼴 덩어리의 안 1,800)은 몸으로 셈 — 껍질 밖 작은 조각(400)만 딴 조각
+        using var labels = Labels((1, new Rect(10, 10, 100, 100)), (0, new Rect(40, 40, 70, 40)), (2, new Rect(45, 45, 60, 30)), (3, new Rect(150, 150, 20, 20)));
+
+        Assert.Equal(new[] { 1 }, EditionOverlay.OneBody(labels, [1, 2, 3]));
+    }
+
+    [Fact]
+    public void OneBody_APieceMostlyOutsideTheBodyHull_IsNotTheBody()
+    {
+        // 껍질에 일부만 걸친 조각(1,500 가운데 1/3만 'ㄷ' 꼴 덩어리의 껍질 안)은 딴 조각 — 몸 7,200 · 몫 0.83이라 빈 것
+        using var labels = Labels((1, new Rect(10, 10, 100, 100)), (0, new Rect(40, 40, 70, 40)), (2, new Rect(90, 50, 60, 25)));
+
+        Assert.Empty(EditionOverlay.OneBody(labels, [1, 2]));
+    }
+
+    [Fact]
+    public void RedrawnBubble_TranslatedTextInSeveralWhitePieces_IsNone()
+    {
+        // 번역본 흰 면이 비슷한 크기의 조각으로 갈림(흰 속을 둔 효과음 글자 등): 가장 큰 조각(곧은 막대) 하나로 다시 재 풍선으로 보지 않음
+        var (a, b) = CornerBoxes();
+        using var _a = a; using var _b = b;
+        Cv2.Rectangle(b, new Rect(0, 0, 600, 700), Scalar.All(140), -1);
+        using var white = new Mat(b.Size(), MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(white, new Rect(10, 15, 40, 150), Scalar.All(255), -1);    // 곧은 막대 (가장 큼)
+        Cv2.Rectangle(white, new Rect(60, 15, 20, 120), Scalar.All(255), -1);    // 'ㄴ' 꼴 둘
+        Cv2.Rectangle(white, new Rect(60, 115, 60, 20), Scalar.All(255), -1);
+        Cv2.Rectangle(white, new Rect(10, 180, 20, 120), Scalar.All(255), -1);
+        Cv2.Rectangle(white, new Rect(10, 280, 110, 20), Scalar.All(255), -1);
+        b.SetTo(Scalar.All(255), white);
+        Cv2.FindContours(white, out Point[][] cs, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        Cv2.DrawContours(b, cs, -1, Scalar.All(0), 4);                           // 흰 속을 두른 검은 테 (글자 획)
+
+        using var zone = RedrawnZone(a, b, CornerText, () => MaskOf(b, new Rect(0, 0, 125, 310)));
+
+        Assert.Null(zone);
+    }
+
+    [Fact]
+    public void Piece_ABlackBoxInsideARedrawnBubble_StaysAsTheBase()
+    {
+        // 다시 그린 풍선 자리라도 길쭉하지 않은 검정 상자(검열 상자)는 번진 둘레까지 받는 쪽 그대로
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+        var box = new Rect(480, 388, 40, 28);
+        using (var ink = White())
+        {
+            Cv2.Rectangle(ink, box, Scalar.All(0), -1);
+            Cv2.GaussianBlur(ink, ink, new Size(0, 0), 1.2);
+            Cv2.Min(b, ink, b);
+        }
+
+        var (plan, result) = TryWithZones(a, b, OldBubbleText, NewBubbleTextZone);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(OverlayOutcome.MovedAsPiece, plan.Sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, Grow(box, 3), by: 10));
+    }
+
+    [Fact]
+    public void Piece_ANotchedBarInsideARedrawnBubble_StaysAsTheBase()
+    {
+        // 가장자리가 이 빠진 막대(채움 0.8 — 검정 상자 꼴보다 덜 참)도 막대 꼴이면 받는 쪽 그대로
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+        var bar = new Rect(460, 386, 100, 28);
+        Cv2.Rectangle(b, bar, Scalar.All(0), -1);
+        for (int k = 0; k < 6; k++)
+        {
+            Cv2.Rectangle(b, new Rect(bar.X + 4 + 16 * k, bar.Y, 7, 8), Scalar.All(140), -1);
+            Cv2.Rectangle(b, new Rect(bar.X + 4 + 16 * k, bar.Bottom - 8, 7, 8), Scalar.All(140), -1);
+        }
+
+        var (plan, result) = TryWithZones(a, b, OldBubbleText, NewBubbleTextZone);
+        using var _p = plan; using var _r = result;
+
+        Assert.Equal(OverlayOutcome.MovedAsPiece, plan.Sites[0].Outcome);
+        Assert.Equal(0, Differ(result, a, bar));
+    }
+
+    [Fact]
+    public void RedrawnIn_GathersTheBubblesOfEveryBlockInThePiece()
+    {
+        // 조각의 주인 블록(톤 위의 글)에는 풍선이 없어도, 조각에 든 다른 블록의 다시 그린 풍선 자리를 모음 (그 블록이 남의 조각에 들어 옮겨진 경우)
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+        var toneText = new Rect(220, 720, 120, 60);
+        Glyphs(a, toneText, seed: 5, cell: 20);
+        Glyphs(b, toneText, seed: 6, cell: 20);
+        using var mask = MaskOf(a, OldBubbleText);
+        using (var more = MaskOf(a, toneText)) Cv2.BitwiseOr(mask, more, mask);
+        using var zone = NewBubbleTextZone();
+        var page = new Rect(0, 0, W, H);
+        using var piece = new Mat(H, W, MatType.CV_8UC1, Scalar.All(255));
+        var found = new Dictionary<int, (Mat Zone, Rect Win)?>();
+        try
+        {
+            using var got = EditionOverlay.RedrawnIn(a, b, mask, zone, [toneText, OldBubbleText], piece, page, page, found);
+
+            Assert.NotNull(got);
+            Assert.Equal(DarkIn(b, toneText), DarkOutside(b, got!));
+        }
+        finally { foreach (var f in found.Values) f?.Zone.Dispose(); }
+    }
+
+    [Fact]
+    public void RedrawnIn_SkipsBlocksOutsideThePiece()
+    {
+        // 조각에 안 든 블록의 풍선은 안 모음
+        var (a, b) = RedrawnBubble();
+        using var _a = a; using var _b = b;
+        using var mask = MaskOf(a, OldBubbleText);
+        using var zone = NewBubbleTextZone();
+        var page = new Rect(0, 0, W, H);
+        using var piece = new Mat(H, W, MatType.CV_8UC1, Scalar.All(0));
+        Cv2.Rectangle(piece, new Rect(0, 1000, W, 400), Scalar.All(255), -1);
+        var found = new Dictionary<int, (Mat Zone, Rect Win)?>();
+        try
+        {
+            using var got = EditionOverlay.RedrawnIn(a, b, mask, zone, [OldBubbleText], piece, page, page, found);
+
+            Assert.Null(got);
+        }
+        finally { foreach (var f in found.Values) f?.Zone.Dispose(); }
+    }
+
+    /// <summary>판의 검은 픽셀 가운데 상자 안의 수</summary>
+    private static int DarkIn(Mat img, Rect box)
+    {
+        using var roi = new Mat(img, box);
+        using var dark = new Mat();
+        Cv2.Threshold(roi, dark, 60, 255, ThresholdTypes.BinaryInv);
+        return Cv2.CountNonZero(dark);
+    }
+
 
     // ── 검은 말풍선의 흰 글: 글 둘레 띠가 풍선 밖 흰 테로 넘어가도 닫힌 검은 풍선이면 통째로 바꿈 ──
 
