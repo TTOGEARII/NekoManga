@@ -760,7 +760,7 @@
                                                   ToolTip="그림 위의 소리 글(풍선 밖 효과음)을 어떻게 할지다냥. '지우고 덮기'는 시험 중이라 결과를 보고 쓰라냥 — 원문을 지우고 그 자리에 굵은 글씨로 번역을 넣는다냥. 번역은 용어집 → 내장 의성어 사전 → 번역기 순이다냥">
                                             <ComboBoxItem Tag="Keep" Content="그대로 둔다냥 (번역하지 않음)"/>
                                             <ComboBoxItem Tag="Replace" Content="지우고 번역으로 덮는다냥 (시험 중)"/>
-                                            <ComboBoxItem Tag="Review" Content="Carrot 방식 — 효과음 창에서 골라 번역한다냥 (시험 중)"/>
+                                            <ComboBoxItem Tag="Review" Content="프롬프트 이미지생성 방식 — 효과음 창에서 골라 번역한다냥 (시험 중)"/>
                                             <ComboBoxItem Tag="Dialogue" Content="대사처럼 번역한다냥 (풍선 밖 글도 전부)"/>
                                         </ComboBox>
                                     </DockPanel>
@@ -776,7 +776,7 @@
                                 <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="ChatGPT 계정"/></Border>
                                 <StackPanel Style="{StaticResource SideBody}">
                                     <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap"
-                                               Text="풍선 밖 효과음을 Carrot 방식으로 옮길 때 쓰는 Codex 계정이다냥. ChatGPT 구독으로 로그인한다냥."/>
+                                               Text="풍선 밖 효과음을 프롬프트 이미지생성 방식으로 옮길 때 쓰는 Codex 계정이다냥. ChatGPT 구독으로 로그인한다냥."/>
                                     <DockPanel Margin="0,8,0,0">
                                         <Ellipse x:Name="DotCodex" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,6,0" Fill="{DynamicResource NekoHint}"/>
                                         <TextBlock x:Name="TxtCodexPlan" DockPanel.Dock="Right" Style="{StaticResource HintText}" VerticalAlignment="Center" Margin="8,0,0,0"/>

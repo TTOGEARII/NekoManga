@@ -266,7 +266,7 @@ public partial class SetupWindow
         InstallFeature.DecensorBasic => Loc.T("검열 제거(기본)"),
         InstallFeature.DecensorRegen => Loc.T("검열 제거(재생성)"),
         InstallFeature.Color => Loc.T("자동 채색"),
-        InstallFeature.SfxCarrot => Loc.T("효과음 Carrot 방식"),
+        InstallFeature.SfxCarrot => Loc.T("효과음 프롬프트 이미지생성 방식"),
         _ => Loc.T("자가 학습"),
     };
 
