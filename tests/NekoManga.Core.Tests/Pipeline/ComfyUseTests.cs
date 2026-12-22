@@ -59,6 +59,22 @@ public class ComfyUseTests
         Assert.True(runner.Onnx.JobUsesComfy);
     }
 
+    [Theory]
+    [InlineData("Basic", false)]        // 채색만 ComfyUI 몫 — 대역이 맡음
+    [InlineData("ComfyRegen", true)]    // 재생성 검열 제거는 채색 대역과 상관없이 ComfyUI를 씀
+    public async Task ColorizeStandIn_TakesOnlyColorizationOffComfy(string mode, bool usesComfy)
+    {
+        using var t = new TempDir();
+        var s = EnginelessSettings(t);
+        s.EnableAutoColor = true; s.EnableDecensor = true; s.DecensorMode = mode;
+        using var runner = new PipelineRunner(s) { ColorizeOverride = work => work };
+
+        // 검열 제거 모델이 없어 시작 전 확인에서 멈춘다 — 그 전에 이 실행의 ComfyUI 사용은 이미 정해져 있다
+        await Assert.ThrowsAsync<FileNotFoundException>(() => runner.RunAsync([t.At("원고.png")], new Sink(), CancellationToken.None));
+
+        Assert.Equal<bool?>(usesComfy, runner.Onnx.JobUsesComfy);
+    }
+
     [Fact]
     public void Dispose_Twice_IsSafe()
     {

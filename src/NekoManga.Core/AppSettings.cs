@@ -32,7 +32,7 @@ public class AppSettings
     public bool SfxSendMask { get; set; }
     /// <summary>제목 자동 번역 — 번역할 때 ChatGPT에 로그인되어 있으면 제목 쪽의 제목을 작업 끝에 원래 모양을 닮은 그림으로 다시 그려 넣음 (기본 켬, 사용자 결정)</summary>
     public bool TitleAutoTranslate { get; set; } = true;
-    /// <summary>제목이 원본과 안 맞아도 넣기 — 글자 자리를 둔 제목 지우기가 못 맞춤·어긋남이어도 넣을 자리 전체를 바꿔 넣음 — 고른 틀의 둘레 표본이 모자라거나 둘레 오차가 한도를 넘으면 안 넣음 (기본 켬, 사용자 결정)</summary>
+    /// <summary>지운 바탕이 원본과 어긋나도 제목 넣기 — 글자 자리를 둔 제목 지우기가 못 맞춤·어긋남이어도 넣을 자리 전체를 바꿔 넣음 — 고른 틀의 둘레 표본이 모자라거나 둘레 오차가 한도를 넘으면 안 넣음 (기본 켬, 사용자 결정)</summary>
     public bool TitlePlaceUnfitted { get; set; } = true;
     /// <summary>번역 용어집. 한 줄에 하나 "원문=번역" (탭 구분도 됨, #은 주석)</summary>
     /// <remarks>DeepSeek·Grok에는 지시문으로, Google·DeepL에는 원문 용어를 번역어로 바꿔 보냄. 효과음에도 먼저 씀</remarks>

@@ -34,8 +34,11 @@ public partial class ResultWindow
     private sealed record PageData(Mat Img, LetterSidecar? Sidecar, Mat? Base,
         MaskSidecar? MaskSc = null, Mat? Mask = null, Mat? Pre = null, Mat? PreDisp = null, DiskStamp Stamp = default, string ViewPath = "", Mat? Retouch = null, bool RetouchUnreadable = false,
         Mat? Kinds = null,   // Kinds: 마스크의 종류 지도 (비치는 검열 조각을 가리는 데 씀 — 없을 수 있음)
-        Mat? Patched = null, SfxOverlay? Sfx = null, bool SfxUnreadable = false)   // 효과음: 패치를 얹은 base·완료 블록, 기록이 쥐여 못 읽음
+        Mat? Patched = null, SfxOverlay? Sfx = null, string? SfxProblem = null)   // 효과음·글: 패치를 얹은 base·완료 블록, 기록·그림을 못 읽은 까닭 (없으면 null)
     {
+        /// <summary>효과음·글 파일을 못 읽었는지</summary>
+        public bool SfxUnreadable => SfxProblem != null;
+
         /// <summary>들고 있는 Mat을 전부 해제함</summary>
         public void Dispose() { Img.Dispose(); Base?.Dispose(); Mask?.Dispose(); Pre?.Dispose(); PreDisp?.Dispose(); Retouch?.Dispose(); Kinds?.Dispose(); Patched?.Dispose(); Sfx?.Dispose(); }
     }
@@ -127,14 +130,14 @@ public partial class ResultWindow
         // 효과음: 손질 탭 바탕은 지운 조각을 얹은 그림, 생성 그림은 식자 뒤에 얹음
         Mat? patched = null;
         SfxOverlay? sfx = null;
-        bool sfxUnreadable = false;
+        string? sfxProblem = null;
         if (sc != null && b != null)
             try
             {
                 sfx = SfxOverlay.ForPage(r.OutPath, sc.Source, b, _sfxFont);
                 if (sfx != null) { patched = b.Clone(); sfx.ApplyPatches(patched); }
             }
-            catch (IOException) { sfx?.Dispose(); sfx = null; patched?.Dispose(); patched = null; sfxUnreadable = true; }   // 쥐여 있으면 효과음 없이 보이고 알림
+            catch (IOException ex) { sfx?.Dispose(); sfx = null; patched?.Dispose(); patched = null; sfxProblem = ex.Message; }   // 못 읽으면 효과음·글 없이 보이고 그 까닭을 알림
 
         // 마스크 사이드카는 검열 제거를 켜고 돌린 페이지에만 있음. 표시용 축소본도 미리 만듦
         Mat? mask = null, pre = null, preDisp = null, kinds = null;
@@ -153,7 +156,7 @@ public partial class ResultWindow
                 kinds = MaskSidecar.LoadKinds(r.OutPath);   // 점선·조각 묶음이 비치는 검열 조각을 2차와 같게 보게 (못 읽으면 null — 전처럼 봄)
             }
         }
-        return new PageData(img, sc, b, msc, mask, pre, preDisp, stamp, path, retouch, retouchUnreadable, kinds, patched, sfx, sfxUnreadable);
+        return new PageData(img, sc, b, msc, mask, pre, preDisp, stamp, path, retouch, retouchUnreadable, kinds, patched, sfx, sfxProblem);
     }
 
     /// <summary>페이지를 읽는 작업을 받음 (미리 읽어 둔 게 있으면 그것)</summary>
@@ -311,7 +314,8 @@ public partial class ResultWindow
         _baseImg?.Dispose();
         _baseImg = data.Base;
         (_patched, _sfx) = (data.Patched, data.Sfx);
-        if (data.SfxUnreadable) statusAfter ??= Loc.T("효과음 파일을 다른 프로그램이 쥐고 있어 미리보기에서 효과음이 빠지고 손질 탭을 막았다냥 — 쪽을 다시 열면 된다냥");
+        // 못 읽은 까닭(종류·파일·쥐임 여부)은 예외의 글 그대로
+        if (data.SfxProblem is { } sfxProblem) statusAfter ??= Loc.F($"{sfxProblem} — 미리보기에서 효과음·제목이 빠지고 손질 탭을 막았다냥");
         // 저장된 손질은 바로 얹음 (식자 탭도 그 바탕에 식자함)
         if (data.Retouch != null)
         {
@@ -324,7 +328,7 @@ public partial class ResultWindow
         _letterPreview = false;
         DropLetterLive();   // 앞 장의 편집 화면 그림·고치던 풍선
         TabLetter.IsEnabled = _sidecar != null && _baseImg != null;
-        TabRetouch.IsEnabled = TabLetter.IsEnabled && !_retouchUnreadable && !data.SfxUnreadable;   // 손질도 식자 정보·base가 있어야 함, 효과음 파일이 쥐였으면 패치 없는 바탕을 재료로 쓰지 않게 막음
+        TabRetouch.IsEnabled = TabLetter.IsEnabled && !_retouchUnreadable && !data.SfxUnreadable;   // 손질도 식자 정보·base가 있어야 함, 효과음·글 파일을 못 읽었으면 패치 없는 바탕을 재료로 쓰지 않게 막음
         if (!TabRetouch.IsEnabled && TabMode.SelectedItem == TabRetouch) TabMode.SelectedIndex = 0;
         if (!TabLetter.IsEnabled && TabMode.SelectedItem == TabLetter) TabMode.SelectedIndex = 0;   // 꺼진 식자 탭에 있으면 검열 지우기 탭으로
         TabDecensor.IsEnabled = _maskMat != null && _maskPre != null;   // ResetMaskState가 저장 마스크 없는 장에도 빈 마스크를 만듦 → 그림을 못 읽은 장만 꺼짐

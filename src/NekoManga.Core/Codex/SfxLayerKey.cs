@@ -14,6 +14,8 @@ internal static class SfxLayerKey
     private const int PaletteSize = 12;
     /// <summary>팔레트 색과 바탕을 잇는 선에서 이만큼(RGB 거리) 안이면 그 섞임으로 봄</summary>
     private const double MaxResidual = 18;
+    /// <summary>바탕에서 본 두 팔레트 색의 방향이 이 코사인 이상이면 같은 색으로 봄 (잡음이 한 색을 이웃 묶음으로 가름)</summary>
+    private const double SameColourCos = 0.99;
 
     /// <summary>단색 바탕을 걷음</summary>
     /// <param name="image">받은 그림 (BGR 또는 BGRA)</param>
@@ -116,7 +118,7 @@ internal static class SfxLayerKey
         return strength < MinStrength ? null : matte;
     }
 
-    /// <summary>바탕 채널이 낮은 글자색이 바탕과 섞인 가장자리를 다시 풂 — 안쪽의 불투명한 색들로 팔레트를 짓고, 픽셀마다 팔레트 색과 바탕의 섞임으로 보는 설명 가운데 가장 옅은 섞임을 씀</summary>
+    /// <summary>바탕 채널이 낮은 글자색이 바탕과 섞인 가장자리를 다시 풂 — 안쪽의 불투명한 색들로 팔레트를 짓고, 투명 픽셀 곁에서 같은 팔레트 색의 선을 따라 섞임이 옅어지지 않게 이어진 띠의 픽셀만 팔레트 색과 바탕의 섞임으로 보는 설명 가운데 가장 옅은 섞임으로 풂 (띠에 안 닿은 안쪽 칠·다른 색의 섞임으로만 풀리는 칠은 그대로)</summary>
     /// <param name="bgra">바탕을 걷은 레이어 (고침)</param>
     /// <param name="observed">걷기 전의 같은 그림 (BGRA)</param>
     /// <param name="matte">걷은 바탕색 (BGR)</param>
@@ -159,23 +161,87 @@ internal static class SfxLayerKey
                 return (Q0: q0, Q1: q1, Q2: q2, Norm: q0 * q0 + q1 * q1 + q2 * q2);
             })
             .ToArray();
+        // 픽셀마다 팔레트 색과 바탕을 잇는 선 가까이 있고 지금 알파보다 옅은 섞임 가운데 가장 옅은 것 (없으면 무한)과 그 팔레트 색
+        var mix = new double[w * h];
+        var pick = new int[w * h];
         for (int y = 0; y < h; y++)
         {
             byte* k = kd + y * ks, o = od + y * os;
             for (int x = 0; x < w; x++, k += 4, o += 4)
             {
-                if (k[3] == 0) continue;
-                double p0 = o[0] - matte[0], p1 = o[1] - matte[1], p2 = o[2] - matte[2], limit = k[3] / 255.0, best = double.PositiveInfinity;
-                // 팔레트 색과 바탕을 잇는 선 가까이 있고 지금 알파보다 옅은 섞임 가운데 가장 옅은 것
-                foreach (var q in palette)
+                double best = double.PositiveInfinity;
+                int picked = -1;
+                if (k[3] != 0)
                 {
-                    if (q.Norm == 0) continue;
-                    double t = (p0 * q.Q0 + p1 * q.Q1 + p2 * q.Q2) / q.Norm;
-                    if (t <= 0 || t >= limit || t >= best) continue;
-                    double r0 = p0 - t * q.Q0, r1 = p1 - t * q.Q1, r2 = p2 - t * q.Q2;
-                    if (r0 * r0 + r1 * r1 + r2 * r2 <= MaxResidual * MaxResidual) best = t;
+                    double p0 = o[0] - matte[0], p1 = o[1] - matte[1], p2 = o[2] - matte[2], limit = k[3] / 255.0;
+                    for (int n = 0; n < palette.Length; n++)
+                    {
+                        var q = palette[n];
+                        if (q.Norm == 0) continue;
+                        double t = (p0 * q.Q0 + p1 * q.Q1 + p2 * q.Q2) / q.Norm;
+                        if (t <= 0 || t >= limit || t >= best) continue;
+                        double r0 = p0 - t * q.Q0, r1 = p1 - t * q.Q1, r2 = p2 - t * q.Q2;
+                        if (r0 * r0 + r1 * r1 + r2 * r2 <= MaxResidual * MaxResidual) (best, picked) = (t, n);
+                    }
                 }
-                if (double.IsPositiveInfinity(best)) continue;
+                mix[y * w + x] = best;
+                pick[y * w + x] = picked;
+            }
+        }
+        // 바탕에서 본 방향이 거의 같은 팔레트 색끼리는 같은 색 (잡음이 한 색을 이웃 묶음으로 가름)
+        var same = new bool[palette.Length, palette.Length];
+        for (int a = 0; a < palette.Length; a++)
+            for (int b = 0; b < palette.Length; b++)
+            {
+                var (qa, qb) = (palette[a], palette[b]);
+                same[a, b] = a == b || qa.Norm > 0 && qb.Norm > 0 && (qa.Q0 * qb.Q0 + qa.Q1 * qb.Q1 + qa.Q2 * qb.Q2) >= SameColourCos * Math.Sqrt(qa.Norm * qb.Norm);
+            }
+        // 픽셀이 그 팔레트 색과 바탕을 잇는 선 위의 지금 알파보다 옅은 섞임으로도 풀리는지
+        bool OnLine(int i, int n)
+        {
+            byte* k = kd + i / w * ks + i % w * 4L, o = od + i / w * os + i % w * 4L;
+            var q = palette[n];
+            double p0 = o[0] - matte[0], p1 = o[1] - matte[1], p2 = o[2] - matte[2];
+            double t = (p0 * q.Q0 + p1 * q.Q1 + p2 * q.Q2) / q.Norm;
+            if (t <= 0 || t >= k[3] / 255.0) return false;
+            double r0 = p0 - t * q.Q0, r1 = p1 - t * q.Q1, r2 = p2 - t * q.Q2;
+            return r0 * r0 + r1 * r1 + r2 * r2 <= MaxResidual * MaxResidual;
+        }
+        // 투명 픽셀 곁에서 시작해 섞임이 옅어지지 않고 같은 팔레트 색의 선 위에 있는 이웃(8방향)으로만 번진 띠 — 띠에 안 닿은 안쪽 칠·다른 색의 섞임으로만 풀리는 칠은 섞임으로 안 봄
+        var band = new bool[w * h];
+        var queue = new Queue<int>();
+        for (int y = 0; y < h; y++)
+        {
+            byte* n = nd + y * ns;
+            for (int x = 0; x < w; x++)
+            {
+                int i = y * w + x;
+                if (n[x] == 0 || double.IsPositiveInfinity(mix[i])) continue;
+                band[i] = true;
+                queue.Enqueue(i);
+            }
+        }
+        while (queue.TryDequeue(out int i))
+        {
+            int cx = i % w, cy = i / w;
+            for (int y = Math.Max(0, cy - 1); y <= Math.Min(h - 1, cy + 1); y++)
+                for (int x = Math.Max(0, cx - 1); x <= Math.Min(w - 1, cx + 1); x++)
+                {
+                    int j = y * w + x;
+                    if (band[j] || double.IsPositiveInfinity(mix[j]) || mix[j] < mix[i]) continue;
+                    // 두 픽셀이 같은 (거의 같은) 팔레트 색으로 풀리거나 바깥 픽셀이 안쪽 픽셀의 팔레트 색으로도 풀릴 때만 (빛의 옅은 바깥 끝은 여러 색의 선이 겹침)
+                    if (!same[pick[i], pick[j]] && !OnLine(i, pick[j])) continue;
+                    band[j] = true;
+                    queue.Enqueue(j);
+                }
+        }
+        for (int y = 0; y < h; y++)
+        {
+            byte* k = kd + y * ks, o = od + y * os;
+            for (int x = 0; x < w; x++, k += 4, o += 4)
+            {
+                if (!band[y * w + x]) continue;
+                double best = mix[y * w + x];
                 int a = (int)Math.Floor(o[3] * best + 0.5);
                 // 아주 옅은 섞임은 투명
                 if (best < MinAlpha || a == 0)

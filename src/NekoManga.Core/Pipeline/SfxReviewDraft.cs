@@ -33,21 +33,32 @@ public sealed record SfxDraftBox(string RegionId, SfxBox Box, SfxBox OriginalBox
     internal string StoredKind { get; init; } = Kind;
 
     /// <summary>거절·실패했거나 원문으로 되돌린 글 (지은 때의 값 — 대기 글 수에서 뺌)</summary>
-    internal bool Refused { get; init; }
+    public bool Refused { get; init; }
+
+    /// <summary>지금 목표 언어와 다른 언어로 끝난 글 (지은 때의 값 — 안 끝난 것처럼 처음에 고르고 대기 글로 셈)</summary>
+    public bool OtherLanguage { get; init; }
+
+    /// <summary>끝난 결과에 그림이 있는지 (지은 때의 값 — 글꼴 글로 다시 보내면 버림)</summary>
+    internal bool ResultLayer { get; init; }
+
+    /// <summary>끝난 결과에 지운 조각이 있는지 (지은 때의 값 — 원문 지우기 없이 다시 보내면 버림)</summary>
+    internal bool ResultErase { get; init; }
 }
 
 /// <summary>초안의 쪽 하나</summary>
 /// <param name="Revision">창을 연 때(또는 마지막 저장 뒤)의 쪽 판</param>
 /// <param name="Ready">상자를 둘 수 있는 쪽 (효과음은 식자 정보, 글은 글 기록과 결과 그림이 있어야)</param>
-/// <param name="Problem">기록을 못 읽은 까닭, 없으면 null (글 기록이면 글 상자만 빠짐)</param>
+/// <param name="Problem">기록을 못 읽은 까닭, 없으면 null (한 기록이면 그 종류 상자만 빠짐, 둘 다면 두 까닭을 줄로 이음)</param>
 /// <param name="Revivable">저장된 삭제(효과음·글) 가운데 [초기화]로 되살릴 수 있는 수 (지은 때의 값)</param>
 public sealed record SfxDraftPage(string OutPath, string Source, int PageIndex, string Revision, bool Ready, string? Problem, IReadOnlyList<SfxDraftBox> Boxes,
     int Revivable = 0)
 {
-    /// <summary>효과음 상자를 둘 수 있는지 (효과음을 보는 창이고 식자 정보가 있음)</summary>
+    /// <summary>효과음 상자를 둘 수 있는지 (효과음을 보는 창이고 식자 정보가 있고 효과음 기록을 읽음)</summary>
     internal bool SfxReady { get; init; }
     /// <summary>글 상자를 둘 수 있는지 (식자 정보가 있거나 글 기록과 결과 그림이 있음)</summary>
     internal bool TextReady { get; init; }
+    /// <summary>디스크에서 지은 때의 쪽 판 — Revivable은 이 판의 값 (저장하면 Revision만 바뀜)</summary>
+    internal string BuiltRevision { get; init; } = "";
 }
 
 /// <summary>[시작]·[검토 완료]의 결과</summary>
@@ -89,12 +100,14 @@ public sealed class SfxReviewDraft
 
     private readonly List<SfxDraftPage> _pages;
     private readonly bool _sfxKinds, _codexReady;
+    private readonly string? _target;
 
-    private SfxReviewDraft(List<SfxDraftPage> pages, bool sfxKinds, bool codexReady)
+    private SfxReviewDraft(List<SfxDraftPage> pages, bool sfxKinds, bool codexReady, string? target)
     {
         _pages = pages;
         _sfxKinds = sfxKinds;
         _codexReady = codexReady;
+        _target = target;
         // 손 상자는 Review 창이면 효과음, 그 밖은 그림 속 글로 시작
         AddKind = sfxKinds ? SfxKind.Sfx : TextKind.Art;
     }
@@ -114,8 +127,8 @@ public sealed class SfxReviewDraft
     /// <summary>그 가운데 포함한 수</summary>
     public int SelectedCount => _pages.Sum(p => p.Boxes.Count(b => b is { Deleted: false, Included: true, Kind: SfxKind.Sfx }));
 
-    /// <summary>화 전체의 대기 글 수 — 지우지 않은 글 상자 가운데 끝나지 않았고 거절되지 않은 것</summary>
-    public int TextCandidateCount => _pages.Sum(p => p.Boxes.Count(b => b is { Deleted: false, Done: false, Refused: false } && b.Kind != SfxKind.Sfx));
+    /// <summary>화 전체의 대기 글 수 — 지우지 않은 글 상자 가운데 끝나지 않았고(다른 언어로 끝난 것은 셈) 거절되지 않은 것</summary>
+    public int TextCandidateCount => _pages.Sum(p => p.Boxes.Count(b => b is { Deleted: false, Refused: false } && (!b.Done || b.OtherLanguage) && b.Kind != SfxKind.Sfx));
 
     /// <summary>저장할 것이 있을 수 있는 쪽 수 (저장된 후보나 지우지 않은 새 상자가 있는 쪽)</summary>
     public int SendablePageCount => _pages.Count(Sendable);
@@ -123,11 +136,12 @@ public sealed class SfxReviewDraft
     /// <summary>[초기화]가 할 일이 있는지 (되살릴 삭제·되돌릴 옮김·초안에서 지웠거나 뺀 후보 — 처음부터 안 고른 글은 안 셈)</summary>
     public bool CanReset => _pages.Any(p => p.Revivable > 0 || p.Boxes.Any(b => b.Deleted || !b.Included && FirstPick(b, _sfxKinds)));
 
-    /// <summary>화의 쪽들로 초안을 지음 (대기 효과음은 모두 고르고, 글은 제목·글 창의 제목만 고름 — 끝난 글·거절된 글은 안 고름)</summary>
+    /// <summary>화의 쪽들로 초안을 지음 (대기 효과음은 모두 고르고, 글은 제목·글 창의 제목만 고름 — 끝난 글·거절된 글은 안 고름, 다른 언어로 끝난 글은 안 끝난 것처럼)</summary>
     /// <param name="sfxKinds">효과음 후보도 볼지 (효과음 방식이 Review), 거짓이면 제목·그림 속 글만</param>
     /// <param name="codexReady">Codex가 준비됐는지 — 글 기록이 없는 쪽도 결과 그림이 있으면 글 상자를 둠</param>
-    public static SfxReviewDraft Build(IReadOnlyList<SfxPageRef> pages, bool sfxKinds = true, bool codexReady = false) =>
-        new([.. pages.Select(p => BuildPage(p, sfxKinds, codexReady))], sfxKinds, codexReady);
+    /// <param name="target">지금 목표 언어 — 주면 다른 언어로 끝난 글을 가림, 없으면 안 봄</param>
+    public static SfxReviewDraft Build(IReadOnlyList<SfxPageRef> pages, bool sfxKinds = true, bool codexReady = false, string? target = null) =>
+        new([.. pages.Select(p => BuildPage(p, sfxKinds, codexReady, target))], sfxKinds, codexReady, target);
 
     /// <summary>다음 종류 — 효과음 → 제목 → 그림 속 글 (효과음을 안 보면 제목 ↔ 그림 속 글)</summary>
     public static string NextKind(string kind, bool sfxKinds) => kind switch
@@ -137,11 +151,30 @@ public sealed class SfxReviewDraft
         _ => sfxKinds ? SfxKind.Sfx : TextKind.Title,
     };
 
+    /// <summary>입력: 종류 / 반환: 화면 이름 (효과음, 그 밖은 글 종류의 이름)</summary>
+    private static string KindName(string kind) => kind == SfxKind.Sfx ? Loc.T("효과음") : TextKind.Shown(kind);
+
+    /// <summary>입력: 상자 / 반환: 꼬리표 글 — 종류 이름에 끝남(다른 언어·자동 ✓·✓), 거절·되돌린 글(안 고름·다시 보냄)이나 뺌을 붙임</summary>
+    public static string TagText(SfxDraftBox b)
+    {
+        string name = KindName(b.Kind);
+        // 끝난 글은 다른 언어로 넣었는지, 자동으로 끝냈는지
+        if (b.Done) return b.OtherLanguage ? Loc.F($"{name} · 다른 언어") : b.Auto ? Loc.F($"{name} · 자동 ✓") : name + " · ✓";
+        // 거절·되돌린 글은 자동으로 안 보냄 — 골랐으면 다시 보냄
+        if (b.Refused) return b.Included ? Loc.F($"{name} · 다시 보냄") : Loc.F($"{name} · 자동 안 보냄");
+        return b.Included ? name : Loc.F($"{name} · 제외");
+    }
+
+    /// <summary>입력: 상자 / 반환: 꼬리표의 툴팁 — 누르는 법, 거절·되돌린 안 끝난 글이면 자동으로 다시 안 보낸다는 한 줄을 더함</summary>
+    public static string TagTip(SfxDraftBox b) =>
+        b.Refused && !b.Done ? Loc.T("누르면 종류가 바뀐다냥.\n· 자동으로는 다시 안 보낸다냥 — 고르면 다시 보낸다냥") : Loc.T("누르면 종류가 바뀐다냥");
+
     /// <summary>그 쪽의 지우지 않은 그 종류 상자 수 (끝난 글 포함)</summary>
     /// <returns>수, 없는 쪽이면 0</returns>
     public int CountOf(int page, string kind) => page < 0 || page >= _pages.Count ? 0 : _pages[page].Boxes.Count(b => !b.Deleted && b.Kind == kind);
 
-    private static SfxDraftPage BuildPage(SfxPageRef p, bool sfxKinds, bool codexReady)
+    /// <summary>입력: 쪽·효과음을 보는 창인지·Codex 준비·목표 언어 / 반환: 그 쪽의 초안 — 한 기록을 못 읽으면 그 종류 상자만 빼고 까닭을 알림</summary>
+    private static SfxDraftPage BuildPage(SfxPageRef p, bool sfxKinds, bool codexReady, string? target)
     {
         var revision = SfxPending.Revision(p.OutPath);
         // 식자 정보와 식자 전 원고가 있어야 효과음을 얹어 다시 그릴 수 있음
@@ -159,42 +192,58 @@ public sealed class SfxReviewDraft
         if (textOff) text = null;
         // 글은 결과 그림에 글 기록이 있거나 Codex가 준비됐으면 얹을 수 있음 (식자 정보는 보낼 때 지음)
         bool sfxReady = sfxKinds && lettered, textReady = !textOff && textProblem == null && (lettered || (text != null || codexReady) && HasPicture(p));
-        if (!sfxReady && !textReady) return new SfxDraftPage(p.OutPath, p.Source, p.PageIndex, revision, false, textProblem, []);
-        try
+        SfxSidecar? sfx = null;
+        string? sfxProblem = null;
+        if (sfxReady)
         {
-            var sfx = sfxReady ? SfxSidecar.Load(p.OutPath, p.Source) : null;
-            var letter = sfx != null || text != null ? SfxPending.LetterOf(p.OutPath, p.Source) : null;
-            var boxes = new List<SfxDraftBox>();
-            if (sfx != null)
+            try { sfx = SfxSidecar.Load(p.OutPath, p.Source); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException)
             {
-                var manual = sfx.ManualRegions.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
-                boxes.AddRange(SfxPending.Of(sfx, SfxPending.DialogueBoxes(letter))
-                    .Select(c => new SfxDraftBox(c.RegionId, c.Box, c.Box, c.Confidence, c.RecognizedText, true, false, false, manual.Contains(c.RegionId), c.UserTouched)));
+                // 효과음 기록을 못 읽으면 효과음 상자만 뺌 (글은 그대로, 까닭은 알림)
+                sfxReady = false;
+                sfxProblem = ex.Message;
             }
-            if (text != null)
-            {
-                var manual = text.ManualRegions.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
-                // 숨긴 대사는 글을 안 가림, 처음 고르기는 종류·창에 따름
-                boxes.AddRange(TextPending.Of(text, SfxPending.ShownDialogueBoxes(letter))
-                    .Select(c => new SfxDraftBox(c.RegionId, c.Box, c.Box, 1, string.IsNullOrEmpty(c.RecognizedText) ? null : c.RecognizedText, false, false, false,
-                        manual.Contains(c.RegionId), c.UserTouched, c.Kind, c.Done, c.Auto) { Refused = c.Refused })
-                    .Select(b => b with { Included = FirstPick(b, sfxKinds) }));
-            }
-            return new SfxDraftPage(p.OutPath, p.Source, p.PageIndex, revision, true, textProblem, boxes, UndoIn(sfx, text).Count) { SfxReady = sfxReady, TextReady = textReady };
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        // 두 기록 다 못 읽었으면 까닭을 다 보임
+        string? problem = textProblem == null ? sfxProblem : sfxProblem == null ? textProblem : textProblem + "\n" + sfxProblem;
+        if (!sfxReady && !textReady) return new SfxDraftPage(p.OutPath, p.Source, p.PageIndex, revision, false, problem, []) { BuiltRevision = revision };
+        var letter = sfx != null || text != null ? SfxPending.LetterOf(p.OutPath, p.Source) : null;
+        var boxes = new List<SfxDraftBox>();
+        if (sfx != null)
         {
-            // 효과음 기록을 못 읽은 쪽은 까닭만 들고 비움
-            return new SfxDraftPage(p.OutPath, p.Source, p.PageIndex, revision, false, ex.Message, []);
+            var manual = sfx.ManualRegions.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+            boxes.AddRange(SfxPending.Of(sfx, SfxPending.DialogueBoxes(letter))
+                .Select(c => new SfxDraftBox(c.RegionId, c.Box, c.Box, c.Confidence, c.RecognizedText, true, false, false, manual.Contains(c.RegionId), c.UserTouched)));
         }
+        if (text != null)
+        {
+            var manual = text.ManualRegions.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+            // 숨긴 대사는 글을 안 가림, 처음 고르기는 종류·창에 따름
+            boxes.AddRange(TextPending.Of(text, SfxPending.ShownDialogueBoxes(letter), target)
+                .Select(c =>
+                {
+                    var (layer, erase) = ResultOf(text, c.RegionId);
+                    return new SfxDraftBox(c.RegionId, c.Box, c.Box, 1, string.IsNullOrEmpty(c.RecognizedText) ? null : c.RecognizedText, false, false, false,
+                        manual.Contains(c.RegionId), c.UserTouched, c.Kind, c.Done, c.Auto) { Refused = c.Refused, OtherLanguage = c.OtherLanguage, ResultLayer = layer, ResultErase = erase };
+                })
+                .Select(b => b with { Included = FirstPick(b, sfxKinds) }));
+        }
+        return new SfxDraftPage(p.OutPath, p.Source, p.PageIndex, revision, true, problem, boxes, UndoIn(sfx, text).Count) { SfxReady = sfxReady, TextReady = textReady, BuiltRevision = revision };
     }
 
     /// <summary>결과 그림이 있는지 — 결과 png나 '원본 그대로' 복사본 (원고 폴더에 내보냈으면 원고 자신)</summary>
     private static bool HasPicture(SfxPageRef p) => File.Exists(p.OutPath) || File.Exists(PipelineRunner.AsIsPathFor(p.OutPath, p.Source));
 
-    /// <summary>처음 고르기 — 효과음·새 상자는 고르고, 글은 제목·글 창의 제목만 고름 (끝난 글·거절된 글은 안 고름)</summary>
+    /// <summary>입력: 글 기록·후보 id / 반환: 그 후보의 끝난 결과에 그림·지운 조각이 있는지 (같은 후보가 두 번 끝났으면 뒤의 것, 안 끝났으면 둘 다 거짓)</summary>
+    private static (bool Layer, bool Erase) ResultOf(TextSidecar r, string regionId)
+    {
+        var block = r.ResolvedRegions.LastOrDefault(d => d.RegionId == regionId)?.BlockId;
+        return block == null ? (false, false) : (r.Blocks.Any(k => k.Id == block && k.Layer != null), r.ErasePatches.Any(p => p.Id == block));
+    }
+
+    /// <summary>처음 고르기 — 효과음·새 상자는 고르고, 글은 제목·글 창의 제목만 고름 (끝난 글·거절된 글은 안 고름, 다른 언어로 끝난 글은 안 끝난 것처럼)</summary>
     /// <param name="sfxKinds">효과음 창인지</param>
-    private static bool FirstPick(SfxDraftBox b, bool sfxKinds) => !b.Done && !b.Refused && (b.Kind == SfxKind.Sfx || b.New || !sfxKinds && b.Kind == TextKind.Title);
+    private static bool FirstPick(SfxDraftBox b, bool sfxKinds) => (!b.Done || b.OtherLanguage) && !b.Refused && (b.Kind == SfxKind.Sfx || b.New || !sfxKinds && b.Kind == TextKind.Title);
 
     /// <summary>후보의 포함↔제외를 뒤집음</summary>
     /// <returns>뒤집었으면 true (없는 후보·지운 후보는 false)</returns>
@@ -229,6 +278,10 @@ public sealed class SfxReviewDraft
         return id;
     }
 
+    /// <summary>그 쪽에 그 종류의 손 상자를 둘 수 있는지 (AddBox의 쪽 판정 — 창이 칩의 처음 종류를 쪽마다 정함)</summary>
+    /// <returns>둘 수 있으면 true, 없는 쪽·준비 안 된 쪽·모르는 종류면 false</returns>
+    public bool CanAdd(int page, string kind) => page >= 0 && page < _pages.Count && KindAllowed(_pages[page], kind);
+
     /// <summary>그 쪽에 그 종류를 둘 수 있는지 (효과음은 효과음 창의 식자된 쪽, 글은 제목·그림 속 글만)</summary>
     private static bool KindAllowed(SfxDraftPage p, string kind) =>
         kind == SfxKind.Sfx ? p.SfxReady : (kind is TextKind.Title or TextKind.Art) && p.TextReady;
@@ -250,12 +303,30 @@ public sealed class SfxReviewDraft
             _pages[i] = _pages[i] with { Boxes = [.. _pages[i].Boxes.Select(b => b.Deleted || included && b.Done ? b : b with { Included = included })] };
     }
 
+    /// <summary>[번역] 전에 물을 글 — 고른 끝난 글이 이번 선택으로 앞 그림·지운 조각을 버리면 묻고, 원문 지우기 없이 처음 보내는 제목·그림 속 글이 같이 있으면 그 물음에 덧붙임 (효과음은 안 봄)</summary>
+    /// <param name="image">결과 형태가 그림인지 (아니면 글꼴 글 — 앞 그림을 버림)</param>
+    /// <param name="eraseSource">원문을 지울지 (아니면 앞 지운 조각을 버림)</param>
+    /// <returns>물을 글 (줄마다 한 문장), 버리는 것이 없으면 null</returns>
+    public string? SendQuestion(bool image, bool eraseSource)
+    {
+        var picked = _pages.SelectMany(p => p.Boxes).Where(b => b is { Deleted: false, Included: true } && b.Kind != SfxKind.Sfx).ToList();
+        // 버리는 것이 없으면 안 물음 (처음 보내는 글만이면 따로 안 물음)
+        if (!picked.Any(b => b.Done && (b.ResultLayer && !image || b.ResultErase && !eraseSource))) return null;
+        // 끝난 글을 갈아 끼우며 버리는 것 — 글꼴 글이면 그림까지, 그림이면 지운 조각
+        var lines = new List<string> { image ? Loc.T("앞의 지운 조각을 버리고 원문 위에 새 그림을 얹을까냥?") : Loc.T("앞의 그림·지운 조각을 버리고 글꼴 글로 바꿀까냥?") };
+        // 원문 지우기 없이 처음 보내는 글이 같이 있으면 원문이 비칠 수 있다고 덧붙임
+        if (!eraseSource && picked.Any(b => !b.Done)) lines.Add(Loc.T("원문 지우기가 꺼져 있어 처음 보내는 제목·글은 원문이 비칠 수 있다냥"));
+        return string.Join("\n", lines);
+    }
+
     /// <summary>[초기화] — 저장된 삭제를 되살리고 옮긴 것을 되돌려 곧바로 쓰고, 초안의 삭제·제외를 풂 (고친 상자·종류와 새 상자는 남김)</summary>
     /// <returns>결과 (판이 다른 쪽이 있으면 아무것도 안 씀)</returns>
     /// <exception cref="IOException">기록을 못 읽거나 못 씀</exception>
     public SfxRestore RestoreDismissed()
     {
-        var undo = _pages.Select(UndoOf).ToList();
+        // 지은 뒤로 판이 그대로이고 되살릴 것이 없던 쪽은 기록을 다시 안 읽음 (초안이 디스크와 같음 — 원고 지문을 다시 내지 않게)
+        var same = _pages.Select(p => p.Ready && p.Revivable == 0 && p.BuiltRevision == p.Revision && SfxPending.Revision(p.OutPath) == p.Revision).ToList();
+        var undo = _pages.Select((p, i) => same[i] ? new Undo([], [], [], [], []) : UndoOf(p)).ToList();
         var stale = Stale(i => undo[i].Count > 0);
         if (stale.Count > 0) return new SfxRestore(false, 0, stale);
         // 다시 보인 수를 세려고 지금 보이고 고른 상자를 떠 둠 (효과음·글 모두)
@@ -298,19 +369,23 @@ public sealed class SfxReviewDraft
         catch
         {
             // 중간에 못 쓰면 이미 쓴 쪽만 새 판으로 맞추고 던짐 (다음 [번역]이 그 쪽을 '바뀌었다'로 거절하지 않게)
-            Rebuild(written);
+            Rebuild(written, same);
             throw;
         }
-        Rebuild(_pages.Count);
+        Rebuild(_pages.Count, same);
         int count = Enumerable.Range(0, _pages.Count).Sum(i => _pages[i].Boxes.Count(b => b is { Deleted: false, Included: true } && !shown[i].Contains(b.RegionId)));
         return new SfxRestore(true, count, []);
     }
 
-    /// <summary>앞의 count쪽을 디스크에서 다시 지어 옛 편집을 얹음 (처음 고르기로)</summary>
-    private void Rebuild(int count)
+    /// <summary>앞의 count쪽을 처음 고르기로 — 디스크와 같은 쪽은 초안에서, 나머지는 디스크에서 다시 지어 옛 편집을 얹음</summary>
+    /// <param name="same">쪽마다 지은 뒤로 디스크가 그대로인지</param>
+    private void Rebuild(int count, IReadOnlyList<bool> same)
     {
-        for (int i = 0; i < count; i++) _pages[i] = Refreshed(_pages[i], reset: true);
+        for (int i = 0; i < count; i++) _pages[i] = same[i] ? Reset(_pages[i]) : Refreshed(_pages[i], reset: true);
     }
+
+    /// <summary>디스크와 같은 쪽을 처음 고르기로 되돌림 — 지운 것도 풂 (다시 지은 것과 같은 결과 — 쪽이 그대로라 그린 상자의 종류도 그대로 둘 수 있음)</summary>
+    private SfxDraftPage Reset(SfxDraftPage p) => p with { Boxes = [.. p.Boxes.Select(b => b with { Included = FirstPick(b, _sfxKinds), Deleted = false })] };
 
     /// <summary>한 쪽을 디스크에서 다시 지음 (되돌린 뒤) — 그 쪽의 저장 안 한 편집은 얹고 다른 쪽은 그대로</summary>
     /// <returns>지었으면 true, 없는 쪽이면 false</returns>
@@ -325,7 +400,7 @@ public sealed class SfxReviewDraft
     /// <param name="reset">[초기화]면 처음 고르기로 (삭제 아님, 끝난 글·거절된 글은 안 고름)</param>
     private SfxDraftPage Refreshed(SfxDraftPage old, bool reset)
     {
-        var fresh = BuildPage(new SfxPageRef(old.OutPath, old.Source, old.PageIndex), _sfxKinds, _codexReady);
+        var fresh = BuildPage(new SfxPageRef(old.OutPath, old.Source, old.PageIndex), _sfxKinds, _codexReady, _target);
         var kept = old.Boxes.Where(b => !b.New).ToDictionary(b => b.RegionId, StringComparer.Ordinal);
         // 이 창에서 그린 상자는 그 종류를 아직 둘 수 있을 때만 붙임
         var boxes = fresh.Boxes.Select(b => kept.TryGetValue(b.RegionId, out var o) ? Carried(fresh, b, o) : b).Concat(old.Boxes.Where(b => b.New && KindAllowed(fresh, b.Kind)));
@@ -333,13 +408,13 @@ public sealed class SfxReviewDraft
         return fresh with { Boxes = [.. boxes] };
     }
 
-    /// <summary>새로 지은 후보에 옛 편집을 얹음 — 종류 바꿈은 둘 수 있을 때만, 포함·삭제는 끝남이 그대로일 때만</summary>
+    /// <summary>새로 지은 후보에 옛 편집을 얹음 — 종류 바꿈은 둘 수 있을 때만, 포함·삭제는 끝남·다른 언어 표시가 그대로일 때만</summary>
     private static SfxDraftBox Carried(SfxDraftPage page, SfxDraftBox fresh, SfxDraftBox old)
     {
         // 끝난 글은 효과음으로 못 바꿈
         bool kind = old.Kind != old.StoredKind && KindAllowed(page, old.Kind) && !(fresh.Done && old.Kind == SfxKind.Sfx);
         var b = fresh with { Box = old.Box, Kind = kind ? old.Kind : fresh.Kind };
-        return old.Done != fresh.Done ? b : b with { Included = old.Included, Deleted = old.Deleted };
+        return old.Done != fresh.Done || old.OtherLanguage != fresh.OtherLanguage ? b : b with { Included = old.Included, Deleted = old.Deleted };
     }
 
     /// <summary>[시작]·[검토 완료] — 편집을 쪽마다 저장하고 보낼 후보를 돌려줌 (효과음은 Targets, 글은 Texts)</summary>

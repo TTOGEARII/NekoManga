@@ -141,6 +141,22 @@ public class CodexAccountTests : IDisposable
     }
 
     [Fact]
+    public async Task Read_WithoutModels_LoggedInWithoutAskingForModels()
+    {
+        // 로그인만 보는 확인(작업 시작·🔊 창)은 모델 목록을 안 받음
+        await InstallAsync();
+        _server.On("account/read", ChatGpt).On("model/list", "{\"data\":[" + Model + "],\"nextCursor\":null}");
+
+        var s = await Account().ReadAsync(Ct, withModels: false);
+
+        Assert.True(s.LoggedIn);
+        Assert.Equal("neko@example.com", s.Email);
+        Assert.Empty(s.Models);
+        Assert.Contains("account/read", _server.Methods);
+        Assert.DoesNotContain("model/list", _server.Methods);
+    }
+
+    [Fact]
     public async Task Read_ExpiredError_LoggedOutWithMessage()
     {
         await InstallAsync();
@@ -182,6 +198,7 @@ public class CodexAccountTests : IDisposable
         var s = await Account().LoginAsync(Phases, Ct);
 
         Assert.True(s.LoggedIn);
+        Assert.Equal(new[] { "gpt-5.6-sol" }, s.Models.Select(m => m.Id));   // 로그인 뒤 카드가 모델 목록을 보임
         Assert.Equal(new[] { "https://auth.openai.com/oauth/authorize?x=1" }, _opened);
         var p = Request("account/login/start").GetProperty("params");
         Assert.Equal("chatgpt", p.GetProperty("type").GetString());

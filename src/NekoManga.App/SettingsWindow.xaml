@@ -805,8 +805,8 @@
                                               ToolTip="Codex로 그림을 보내는 작업을 시작할 때 보낼 쪽마다 가릴 곳을 확인한다냥.&#10;· 가린 자리는 보내는 사본에서만 흰색이 되고 원고는 그대로다냥&#10;· 가린 자리와 겹친 효과음은 보내지 않고 남긴다냥"/>
                                     <CheckBox x:Name="ChkTitleAuto" Content="제목 자동 번역" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
                                               ToolTip="번역할 때 ChatGPT에 로그인되어 있으면 표지·화 제목 쪽의 제목을 원래 모양을 닮은 그림으로 다시 그려 넣는다냥.&#10;· 한 작업에 제목 6개까지, 제목 하나에 1~3분쯤 걸린다냥."/>
-                                    <CheckBox x:Name="ChkTitlePlaceUnfitted" Content="제목이 원본과 안 맞아도 넣기" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
-                                              ToolTip="원본과 잘 맞지 않는 제목도 넣는다냥 — 글자 둘레에 이음새가 보일 수 있고, 🔊 창의 [원문으로 되돌리기]로 되돌릴 수 있다냥."/>
+                                    <CheckBox x:Name="ChkTitlePlaceUnfitted" Content="지운 바탕이 원본과 어긋나도 제목 넣기" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
+                                              ToolTip="Codex가 지운 바탕이 원본 경계와 조금 어긋나도 제목을 넣는다냥.&#10;· 글자 둘레에 이음새가 보일 수 있고, 🔊 창의 [원문으로 되돌리기]로 되돌릴 수 있다냥.&#10;· 끄면 그런 제목은 원문 그대로 두고 자동으로 다시 보내지 않는다냥 — 🔊 창에서 골라 다시 보낼 수 있다냥."/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

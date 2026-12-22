@@ -7,14 +7,17 @@ namespace NekoManga.Core.Pipeline;
 /// <summary>한 작업에서 자동으로 보낼 제목 묶음의 남은 수 (쪽끼리 같이 씀)</summary>
 internal sealed class TitleBudget
 {
-    /// <summary>남은 수 — 한 작업에 6개까지</summary>
-    internal int Left = 6;
+    /// <summary>한 작업에 자동으로 보낼 상한 (사용자 결정)</summary>
+    internal const int PerJob = 6;
+
+    /// <summary>남은 수 — 한 작업에 자동으로 보낼 상한에서 시작함</summary>
+    internal int Left = PerJob;
 }
 
 /// <summary>한 쪽에서 보낼 제목을 고를 때 보는 것</summary>
 /// <param name="Auto">이 작업이 제목을 자동으로 보내는지</param>
 /// <param name="MaskOk">보내기 전 가리기를 안 쓰거나 이 쪽의 가림을 확인함</param>
-/// <param name="TouchesMask">묶음 상자(쪽 픽셀)가 가린 자리에 닿는지</param>
+/// <param name="TouchesMask">보낼 상자(쪽 픽셀)가 가린 자리에 닿는지</param>
 /// <param name="SfxResults">이 쪽에 얹힐 효과음 결과의 상자 (쪽 픽셀)</param>
 /// <param name="EditedDialogue">고치거나 넣은 대사의 상자 (쪽 픽셀)</param>
 internal sealed record TitleChoice(bool Auto, bool MaskOk, Func<Rect, bool> TouchesMask, IReadOnlyList<Rect> SfxResults, IReadOnlyList<Rect> EditedDialogue);
@@ -57,10 +60,11 @@ internal static class TitleSend
     /// <param name="record">이 쪽의 글 기록 (꺼진 것도 결과를 씀 — 원고에서 번역하는 작업은 켬), 없으면 null</param>
     /// <param name="env">자동 여부·가림·겹칠 것</param>
     /// <param name="budget">이 작업에 남은 자동 수 (고른 만큼 줄임)</param>
-    /// <returns>끝난 결과의 자리와 그것이 숨긴 대사(늘), 자동이면 쪽 차례로 남은 수 안에서 고른 묶음 번호 (사용자가 창에서 빼거나 종류를 바꾼 후보 자리는 안 고름)</returns>
+    /// <returns>끝난 결과의 자리와 그것이 숨긴 대사(늘), 자동이면 쪽 차례로 남은 수 안에서 고른 묶음 번호 (사용자가 창에서 빼거나 종류를 바꾼 후보 자리는 안 고름, 상자를 고친 후보는 그 상자로 보되 겹침은 찾은 상자로도 봄)</returns>
     internal static TitleKeep Choose(PageTitles titles, TextSidecar? record, TitleChoice env, TitleBudget budget)
     {
-        var done = record?.Blocks.Select(b => b.Box).ToList() ?? [];
+        // 끝난 자리는 원문 상자 (그림을 받으며 넓힌 캔버스의 빈 띠로 대사·묶음을 덮지 않게)
+        var done = record?.Blocks.Select(b => b.SourceBox ?? b.Box).ToList() ?? [];
         var regions = done.Select(b => b.ToRect2d()).ToList();
         int w = titles.Width, h = titles.Height;
         // 창에서 보낸 끝난 결과가 숨긴 대사는 끝난 자리 아래여도 번역하게 함 (러너가 다시 숨김)
@@ -71,21 +75,42 @@ internal static class TitleSend
         var refused = record?.Refused.Select(f => f.Box).ToList() ?? [];
         var userOff = UserTurnedOff(record);
         var others = env.SfxResults.Concat(env.EditedDialogue).Select(r => Box(r, w, h)).Concat(done).ToList();
+        var edited = EditedBoxes(titles, record);
         var chosen = new List<int>();
-        foreach (var g in titles.Groups)
+        for (int i = 0; i < titles.Groups.Count; i++)
         {
+            var g = titles.Groups[i];
             // 남은 수를 다 쓰면 나머지는 창 후보로
             if (budget.Left <= 0) break;
             // 제목 쪽의 묶음만
             if (!g.TitlePage) continue;
             var box = Box(g.Box, w, h);
+            // 이어받을 후보의 상자를 고쳤으면 작업 끝에 그 상자로 보내니 그 상자로 봄 (쪽 픽셀로 비면 가림을 못 보니 창 후보로)
+            var send = edited[i] ?? box;
+            Rect? px = edited[i] is { } e ? e.ToPixels(w, h) : g.Box;
             // 거절·실패한 상자, 사용자가 빼거나 종류를 바꾼 후보, 가린 자리, 효과음 결과·고친 대사·끝난 자리와 겹치는 묶음은 창 후보로
-            if (refused.Any(f => TextSidecar.Iou(box, f) >= RefusedIou) || userOff.Any(u => TextSidecar.Iou(box, u) >= TextSidecar.ReuseIou)
-                || env.TouchesMask(g.Box) || others.Any(o => SfxPending.Hides(box, o))) continue;
+            // (겹침은 찾은 상자로도 봄 — 고른 묶음의 구성원은 고친 상자 밖이어도 원문으로 남음)
+            if (px is not { } at || refused.Any(f => TextSidecar.Iou(send, f) >= RefusedIou) || userOff.Any(u => TextSidecar.Iou(box, u) >= TextSidecar.ReuseIou)
+                || env.TouchesMask(at) || others.Any(o => SfxPending.Hides(send, o) || SfxPending.Hides(box, o))) continue;
             chosen.Add(g.Id);
             budget.Left--;
         }
         return new TitleKeep(chosen, regions, shown);
+    }
+
+    /// <summary>묶음마다 기록에서 이어받을 후보(<see cref="TextSidecar.WithFound"/>와 같은 짝짓기)의 고친 상자</summary>
+    /// <returns>묶음과 같은 차례, 고친 상자가 없으면 null</returns>
+    private static SfxBox?[] EditedBoxes(PageTitles titles, TextSidecar? record)
+    {
+        var edited = new SfxBox?[titles.Groups.Count];
+        if (record == null || record.RegionOverrides.Count == 0) return edited;
+        int w = titles.Width, h = titles.Height;
+        var ids = TextSidecar.Reuse(record, [.. titles.Groups.Select(g => new TextRegion("", KindOf(g), Box(g.Box, w, h)))]);
+        var boxes = new Dictionary<string, SfxBox>(StringComparer.Ordinal);
+        foreach (var o in record.RegionOverrides) boxes[o.RegionId] = o.Box;   // 같은 후보를 두 번 고쳤으면 뒤의 것
+        for (int i = 0; i < ids.Length; i++)
+            if (ids[i] is { } id && boxes.TryGetValue(id, out var b)) edited[i] = b;
+        return edited;
     }
 
     /// <summary>사용자가 창에서 뺐거나 종류 고침으로 제목이 아닌 것으로 둔 후보의 상자 (찾은 것·손 상자, 뒤의 고침이 이김 — 고침 없이 그림 속 글로 기록된 것은 안 막음)</summary>
@@ -130,7 +155,7 @@ internal static class TitleSend
     internal static IReadOnlyList<TextRegion> Found(PageTexts texts, TitleKeep keep, IReadOnlyList<TextBlockInfo> lettered, IReadOnlyList<Rect2d>? sfxRegions)
     {
         int w = texts.Titles.Width, h = texts.Titles.Height;
-        var found = texts.Titles.Groups.Select(g => new TextRegion("", g.TitlePage ? TextKind.Title : TextKind.Art, Box(g.Box, w, h), g.Text,
+        var found = texts.Titles.Groups.Select(g => new TextRegion("", KindOf(g), Box(g.Box, w, h), g.Text,
             Auto: keep.GroupIds.Contains(g.Id), TitlePage: g.TitlePage,
             Hints: [.. g.Parts.Select(p => new TextRegionHint(Box(p.Box, w, h), p.Text))])).ToList();
         // 글이 이미 다뤄진 자리: 식자할 블록 (숨긴 것은 안 그려지니 뺌) + 제목 묶음 (고른 것도 아닌 것도)
@@ -147,6 +172,9 @@ internal static class TitleSend
         }
         return found;
     }
+
+    /// <summary>입력: 묶음 / 반환: 기록할 종류 (제목 쪽의 묶음은 제목, 그 밖은 그림 속 글)</summary>
+    private static string KindOf(TitleGroup g) => g.TitlePage ? TextKind.Title : TextKind.Art;
 
     /// <summary>쪽 픽셀 상자를 0~1000으로</summary>
     private static SfxBox Box(Rect r, int w, int h) => SfxBox.FromPixels(r.X, r.Y, r.Right, r.Bottom, w, h);

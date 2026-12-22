@@ -47,13 +47,25 @@ public sealed partial class TextSendRun
                 Put(files.Erase(id), Png(piece.Bgra, files.Erase(id)), undo);
                 patch = new SfxErasePatch(id, piece.At.X, piece.At.Y, piece.At.Width, piece.At.Height, baseSize.Width, baseSize.Height);
             }
+            var blocks = letter.Blocks.ToList();
+            bool unhid = false;
+            List<TextHiddenDialogue> stillOver = [];
+            // 창에서 다시 보내면 옛 결과가 숨긴 대사를 먼저 되살려 새 상자로 다시 셈 (안 겹치게 된 대사가 숨은 채 남지 않게)
+            if (send.Redo && !send.Auto)
+            {
+                var old = record.HiddenDialogue.Where(h => h.BlockId == id).ToList();
+                blocks = Unhide(letter, old, out var matched);
+                unhid = matched.Count > 0;
+                // 식자 정보에서 못 찾은 옛 숨김은 새 상자가 그 자리를 여전히 덮을 때만 남김 (다음 번역이 다시 숨기게)
+                stillOver = [.. old.Where(h => !matched.Contains(h) && SfxPending.Hides(send.Box, h.Box))];
+            }
             // 창에서 보낸 것만 겹친 대사를 숨김 (지우지 않음 — 되돌리면 되살림)
-            List<int> hide = send.Auto ? [] : Overlapped(letter, send.Box);
-            var hidden = hide.Select(i => new TextHiddenDialogue(id, DialogueBox(letter.Blocks[i], letter), letter.Blocks[i].SourceText ?? "")).ToList();
-            // 숨기기 전에 쪽 공통 글자 크기를 붙듦 (숨긴 풍선이 가운뎃값에서 빠져 손대지 않은 풍선 크기가 바뀌지 않게)
-            var shown = hide.Count == 0 ? letter : letter.PinCommon(s) with { Blocks = [.. letter.Blocks.Select((b, i) => hide.Contains(i) ? b with { Hidden = true } : b)] };
+            List<int> hide = send.Auto ? [] : Overlapped(blocks, letter, send.Box);
+            var hidden = stillOver.Concat(hide.Select(i => new TextHiddenDialogue(id, DialogueBox(blocks[i], letter), blocks[i].SourceText ?? ""))).ToList();
+            // 숨기거나 되살리기 전에 쪽 공통 글자 크기를 붙듦 (가운뎃값이 바뀌어 손대지 않은 풍선 크기가 바뀌지 않게) — 둘 다 없으면 식자 정보 그대로
+            var shown = hide.Count == 0 && !unhid ? letter : letter.PinCommon(s) with { Blocks = [.. blocks.Select((b, i) => hide.Contains(i) ? b with { Hidden = true } : b)] };
             Keep(files.Json, undo);
-            WriteText(page.OutPath, Committed(record, send, item, drawn?.Render, patch, hidden));
+            WriteText(page.OutPath, Committed(record, send, item, drawn?.Render, patch, hidden, s.TranslateTarget));
             shown.SaveAndRender(page.OutPath, s);
         }
         catch
@@ -71,11 +83,13 @@ public sealed partial class TextSendRun
         DismissSfx(page, send.Box, warnings);
     }
 
-    /// <summary>입력: 글 기록·보낸 것·답·그림이 놓일 상자·지운 조각·숨긴 대사 / 반환: 결과를 넣은 기록</summary>
+    /// <summary>입력: 글 기록·보낸 것·답·그림이 놓일 상자·지운 조각·숨긴 대사·목표 언어 / 반환: 결과를 넣은 기록</summary>
     /// <remarks>블록 상자는 보낸 상자 (답의 조각 상자는 안 씀 — 로고의 일부만 돌려받아도 반쪽 그림이 되지 않게), 넓힌 캔버스에 그렸으면 그 상자 + 원문 상자.
-    /// 같은 후보의 옛 결과를 갈아 끼우고, 보낸 상자와 겹친 거절 기록은 지우고, 꺼 둔 기록은 켬</remarks>
+    /// 같은 후보의 옛 결과와 그것이 숨긴 대사 기록을 갈아 끼우고, 보낸 상자와 겹친 거절 기록은 지우고, 꺼 둔 기록은 켬. 제 언어가 없는 옛 결과에는 기록의 언어를 적음</remarks>
     /// <param name="render">그림이 놓일 상자, 글꼴 글이면 null</param>
-    private static TextSidecar Committed(TextSidecar r, TextSend send, TextCodexItem item, SfxBox? render, SfxErasePatch? patch, IReadOnlyList<TextHiddenDialogue> hidden)
+    /// <param name="target">결과를 번역한 목표 언어 (그 결과와 기록의 언어로 적음)</param>
+    private static TextSidecar Committed(TextSidecar r, TextSend send, TextCodexItem item, SfxBox? render, SfxErasePatch? patch, IReadOnlyList<TextHiddenDialogue> hidden,
+        string target)
     {
         string id = BlockHead + send.RegionId;
         var box = render ?? send.Box;
@@ -86,17 +100,36 @@ public sealed partial class TextSendRun
         return r with
         {
             Blocks = [.. r.Blocks.Where(b => b.Id != id && b.RegionId != send.RegionId), block],
-            ResolvedRegions = [.. r.ResolvedRegions.Where(d => d.RegionId != send.RegionId), new TextResolved(send.RegionId, id, send.Auto, DateTime.UtcNow)],
+            // 제 언어가 없는 옛 결과에는 지금 기록의 언어를 적어 둠 (기록의 언어를 이번 것으로 바꿔도 그 결과의 판정이 안 바뀌게)
+            ResolvedRegions = [.. r.ResolvedRegions.Where(d => d.RegionId != send.RegionId).Select(d => string.IsNullOrEmpty(d.Target) && !string.IsNullOrEmpty(r.Target) ? d with { Target = r.Target } : d),
+                new TextResolved(send.RegionId, id, send.Auto, DateTime.UtcNow, target)],
             ErasePatches = patches,
             Refused = [.. r.Refused.Where(f => TextSidecar.Iou(f.Box, send.Box) < TextPending.RefusedIou)],
-            HiddenDialogue = [.. r.HiddenDialogue, .. hidden],
+            HiddenDialogue = [.. r.HiddenDialogue.Where(h => h.BlockId != id), .. hidden],
             Off = false,
+            Target = target,
         };
     }
 
-    /// <summary>입력: 식자 정보·보낸 상자 / 반환: 그 상자와 겹치는 보이는 대사 블록의 차례 (효과음 블록·숨긴 것은 뺌 — 0.16 / 0.4)</summary>
-    private static List<int> Overlapped(LetterSidecar letter, SfxBox box) =>
-        [.. Enumerable.Range(0, letter.Blocks.Count).Where(i => letter.Blocks[i] is { Sfx: false, Hidden: false } b && SfxPending.Hides(box, DialogueBox(b, letter)))];
+    /// <summary>입력: 블록 목록·그 식자 정보·보낸 상자 / 반환: 그 상자와 겹치는 보이는 대사 블록의 차례 (효과음 블록·숨긴 것은 뺌 — SfxPending.Hides 문턱)</summary>
+    private static List<int> Overlapped(IReadOnlyList<TextBlockInfo> blocks, LetterSidecar letter, SfxBox box) =>
+        [.. Enumerable.Range(0, blocks.Count).Where(i => blocks[i] is { Sfx: false, Hidden: false } b && SfxPending.Hides(box, DialogueBox(b, letter)))];
+
+    /// <summary>입력: 식자 정보·되살릴 숨긴 대사 / 반환: 그 대사를 되살린 블록 목록 (원문이 같고 상자가 거의 같은 숨긴 블록만 — 되돌리기·다시 보내기가 같이 씀)</summary>
+    /// <param name="matched">되살린 블록을 찾은 숨긴 대사 (못 찾은 것은 빠짐)</param>
+    private static List<TextBlockInfo> Unhide(LetterSidecar letter, IEnumerable<TextHiddenDialogue> hidden, out List<TextHiddenDialogue> matched)
+    {
+        var blocks = letter.Blocks.ToList();
+        matched = [];
+        foreach (var h in hidden)
+        {
+            int i = blocks.FindIndex(b => b is { Hidden: true, Sfx: false } && SameDialogue(h, b.X1, b.Y1, b.X2, b.Y2, letter.SrcW, letter.SrcH, b.SourceText));
+            if (i < 0) continue;
+            blocks[i] = blocks[i] with { Hidden = false };
+            matched.Add(h);
+        }
+        return blocks;
+    }
 
     /// <summary>입력: 대사 블록·그 식자 정보 / 반환: 블록 상자 (0~1000 — SfxPending.DialogueBoxes와 같은 셈)</summary>
     private static SfxBox DialogueBox(TextBlockInfo b, LetterSidecar letter) => DialogueBox(b.X1, b.Y1, b.X2, b.Y2, letter.SrcW, letter.SrcH);
@@ -163,17 +196,9 @@ public sealed partial class TextSendRun
         var letter = LetterSidecar.Load(outPath) ?? throw new FileNotFoundException(Loc.T("식자 정보나 식자 전 원고가 없다냥."));
         if (!letter.BelongsTo(source)) throw new InvalidOperationException(Loc.T("이 결과 자리의 식자 정보는 다른 원고의 것이다냥 — 덮지 않았다냥."));
         // 그 결과가 숨긴 대사를 되살림 (원문이 같고 상자가 거의 같을 때)
-        var blocks = letter.Blocks.ToList();
-        bool unhid = false;
-        foreach (var h in record.HiddenDialogue.Where(h => h.BlockId == id))
-        {
-            int i = blocks.FindIndex(b => b is { Hidden: true, Sfx: false } && SameDialogue(h, b.X1, b.Y1, b.X2, b.Y2, letter.SrcW, letter.SrcH, b.SourceText));
-            if (i < 0) continue;
-            blocks[i] = blocks[i] with { Hidden = false };
-            unhid = true;
-        }
+        var blocks = Unhide(letter, record.HiddenDialogue.Where(h => h.BlockId == id), out var matched);
         // 되살리기 전에 쪽 공통 글자 크기를 붙듦 (되살린 풍선이 가운뎃값에 들어 손대지 않은 풍선 크기가 바뀌지 않게)
-        var shown = (unhid ? letter.PinCommon(s) : letter) with { Blocks = blocks };
+        var shown = (matched.Count > 0 ? letter.PinCommon(s) : letter) with { Blocks = blocks };
         var next = record with
         {
             Blocks = [.. record.Blocks.Where(b => b.Id != id)],
@@ -227,18 +252,9 @@ public sealed partial class TextSendRun
         WriteBytes(path, png);
     }
 
-    /// <summary>바이트를 그 자리에 씀 (임시 파일 뒤 바꿔치기)</summary>
+    /// <summary>바이트를 그 자리에 씀 (임시 파일 뒤 바꿔치기 — 옛 파일을 잠깐 쥔 프로그램이 있으면 다시 해 봄)</summary>
     /// <exception cref="IOException">못 씀</exception>
-    private static void WriteBytes(string path, byte[] bytes)
-    {
-        string temp = path + ".tmp";
-        try
-        {
-            File.WriteAllBytes(temp, bytes);
-            File.Move(temp, path, true);
-        }
-        finally { TryDelete(temp); }
-    }
+    private static void WriteBytes(string path, byte[] bytes) => ImgIo.WriteAllBytesAtomic(path, bytes);
 
     /// <summary>입력: 조각 그림·쓸 경로 / 반환: PNG 바이트</summary>
     /// <exception cref="IOException">못 만듦</exception>

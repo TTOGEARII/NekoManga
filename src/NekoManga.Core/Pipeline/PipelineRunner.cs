@@ -65,6 +65,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     internal Func<Mat, Mat?>? OverlayCensorOverride { get; set; }
     /// <summary>시험용 이음새 — 기본 복원(Aletheia·LaMa)을 모델 없이 갈아 끼운다: (그림, 마스크) → 그림을 제자리에서 고친다. 러너가 복원에 무엇을 넘기는지, 그 뒤 단계가 복원된 그림을 받는지 본다.</summary>
     internal Action<Mat, Mat>? RepairOverride { get; set; }
+    /// <summary>시험용: 채색(ComfyUI)을 갈아 끼움 (작업 그림 경로 → 채색한 그림 경로). 있으면 ComfyUI를 안 띄움</summary>
+    internal Func<string, string>? ColorizeOverride { get; set; }
     private string? _refImageName;   // IPAdapter용으로 업로드한 표지 (서버에 없으면 null)
     /// <summary>표지에서 새로 뽑은 캐릭터 색 태그를 받는 곳 (러너 스레드에서 부름)</summary>
     /// <remarks>러너가 설정 사본으로 돌 때 씀: 사본을 저장하면 그사이 사용자가 바꾼 설정을 옛 값으로 덮음</remarks>
@@ -242,6 +244,14 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     internal static bool NeedsComfy(AppSettings s, bool needTranslator) =>
         s.UsesComfyApartFromTextRegen || (needTranslator && s.UsesTextRegen);
 
+    /// <summary>입력: 설정 / 반환: 채색을 끈 사본 (채색 대역을 건 시험의 ComfyUI 판정)</summary>
+    private static AppSettings NoColor(AppSettings s)
+    {
+        var copy = s.ShallowClone();
+        copy.EnableAutoColor = false;
+        return copy;
+    }
+
     /// <summary>번역기에 줄 설정 — 효과음 Carrot 방식이면 '대사처럼'(풍선 밖 글도 대사) 사본 (사용자 결정)</summary>
     /// <remarks>번역기 안의 판정(효과음 꼴 거르기·제목 규칙·효과음 표시 부탁·늦은 블록)이 '대사처럼'과 같아짐. 효과음 자리와 겹친 블록은 번역 부름에 넘긴 자리로 뺌</remarks>
     /// <returns>흐름이면 TranslateBubbleOnly를 끈 사본, 아니면 그 설정 그대로</returns>
@@ -306,7 +316,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     private async Task<RunContext> PrepareAsync(IReadOnlyList<string> files, IProgress<PageProgress> progress, bool needTranslator, CancellationToken ct)
     {
         // 이 실행이 ComfyUI를 쓰는지 내장 AI의 GPU 자동 규칙에 알림 (세션은 처음 만들 때의 판정으로 굳으므로 모델을 올리기 전에)
-        bool needComfy = NeedsComfy(settings, needTranslator);
+        bool needComfy = NeedsComfy(ColorizeOverride == null ? settings : NoColor(settings), needTranslator);   // 채색 대역이 있으면 채색 몫만 ComfyUI 없이 셈 (시험)
         _onnx.JobUsesComfy = needComfy;
         (_textRegenFailStreak, _textRegenGaveUp) = (0, false);   // 글자 자리 다시 그리기의 '이어진 실패'는 작업마다 다시 셈
         // 번역본 가져오기는 번역 엔진 없이 글자 감지기만 씀
@@ -361,7 +371,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                 Loc.T(" 기능은 ComfyUI가 필요하다냥 — 설정 → 구성요소에서 설치해 줘냥."));
         if (comfyRegen) CheckRegenModels();
         if (textRegen) CheckTextRegenModels();
-        if (settings.EnableAutoColor && !colorCustom && MissingColorPart(settings) is { } missingColor) throw new FileNotFoundException(missingColor);
+        if (settings.EnableAutoColor && !colorCustom && ColorizeOverride == null && MissingColorPart(settings) is { } missingColor) throw new FileNotFoundException(missingColor);
         // 효과음 Carrot 방식: 효과음 자리 찾기 모델은 묻지 않고 받음 (끊기면 다음 작업이 이어받음)
         if (needTranslator && settings.SfxFlowInUse) await EnsureKoharuAsync(files, progress, ct);
         // 번역본 가져오기: 번역본의 글줄 감지·효과음 자리 찾기 모델도 묻지 않고 받음 (조각에서 글이 아닌 새 먹을 가림 — 진짜 감지기로 돌 때만, 다른 확인을 다 지난 뒤)
@@ -665,12 +675,13 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         cx.Ct.ThrowIfCancellationRequested();   // 번역·글자 지우기 뒤
 
         // ── 자동채색 (ComfyUI) ──
-        if (settings.EnableAutoColor && cx.Client != null)
+        bool freshColor = false;   // 이번 작업이 채색을 새로 돌렸는지
+        if (settings.EnableAutoColor && (cx.Client != null || ColorizeOverride != null))
         {
             progress.Report(new(name, cx.CustomColor != null ? Loc.T("채색 중이다냥 (커스텀 워크플로)") : Loc.T("채색 중이다냥 (장당 1~2분)"), 60));
             var png = await File.ReadAllBytesAsync(work, cx.Ct);
             var colorOut = NextOutputPrefix("color");
-            work = await RunOneImageWorkflowAsync(cx.Client, settings.ComfyRoot, cx.ComfyOutputDir, png, $"nm_cl_{_tag}_{i}.png", colorOut,
+            work = ColorizeOverride != null ? ColorizeOverride(work) : await RunOneImageWorkflowAsync(cx.Client!, settings.ComfyRoot, cx.ComfyOutputDir, png, $"nm_cl_{_tag}_{i}.png", colorOut,
                 up => cx.CustomColor != null
                     ? CustomWorkflow.Prepare(cx.CustomColor, up, colorOut).Prompt
                     : WorkflowBuilder.BuildAutoColor(settings, up, colorOut, _refImageName),
@@ -686,26 +697,34 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                     return colored;
                 }, cx.Ct);
             colorized = true;
+            freshColor = true;
         }
         cx.Ct.ThrowIfCancellationRequested();   // 결과물을 쓰기 전의 마지막 취소 경계 (채색 뒤·식자 전)
 
         // ── 식자(번역문 렌더) 및 최종 저장 ──
         var outPath = pg.OutPath;   // 작업 시작 때 정한 경로 (다시 계산 안 함, 1차의 마스크 사이드카와 같은 이름이어야 함)
         var (sfxDraw, sfxWrite) = SfxRecordsFor(cx, pg);   // 얹을·쓸 효과음 기록 (쥐여 있으면 아무것도 쓰기 전에 그 장의 실패)
+        // 치워 둔 식자 정보만 있고 다음 번역이 되살릴 글을 품으면 다시 렌더링은 글·효과음 층 때문에 식자 정보를 새로 쓰지 않음 (빈 식자 정보가 고친 글을 가림)
+        bool asideHeld = !pg.FromSource && !File.Exists(LetterSidecar.JsonPathFor(outPath)) && File.Exists(LetterSidecar.AsidePathFor(outPath)) && LetterSidecar.AsideCarries(outPath);
         // 다시 렌더링은 글 기록에 얹을 결과가 있으면 블록이 없어도 식자 (쥐여 있으면 아무것도 쓰기 전에 그 장의 실패)
-        if (!pg.FromSource) pg.TextLayers = TextLayersOnDisk(cx, pg);
+        bool layersOnDisk = !pg.FromSource && TextLayersOnDisk(cx, pg);
+        if (!pg.FromSource) pg.TextLayers = layersOnDisk && !asideHeld;
+        // 치운 식자 정보 때문에 글·효과음 층을 못 얹었을 때만 알림
+        if (asideHeld && (layersOnDisk || HasSfx(sfxDraw))) Warn(cx, pg, LetterSidecar.AsideRefusal);
         // 옮긴 글은 base에만 있어 채색한 장처럼 적음 (다시 렌더링이 base에서 시작)
         colorized |= pg.Overlaid;
         ForgetStaleRecords(pg, colorized);   // 결과물을 쓰기 전에 — 쓴 뒤의 기록(FinishMaskSidecar)이 실패하거나 그 전에 꺼져도 옛 값(채색 여부·재생성 시드)이 새 결과물을 속이지 않게
         bool textOn = TurnTextOn(cx, pg);   // 원고에서 번역한 쪽의 꺼진 글 기록을 켬 (식자가 디스크의 기록을 얹음)
         // 번역이 실패한 장은 효과음 후보·글 결과가 있어도 식자 정보를 새로 쓰지 않음 (전의 식자 정보를 옆으로 치워 고친 글을 지킴)
-        if (blocks.Count > 0 || pg.Overlaid || ((HasSfx(sfxDraw) || pg.TextLayers) && !pg.TranslateFailed))
+        if (blocks.Count > 0 || pg.Overlaid || (((HasSfx(sfxDraw) && !asideHeld) || pg.TextLayers) && !pg.TranslateFailed))
         {
             // 글을 옮긴 장·효과음이나 제목·글만 있는 장도 블록 없이 식자 정보를 남김 (결과 창에서 손질하고 효과음 창·제목 걸음이 번역한 글을 얹게)
             if (blocks.Count > 0) progress.Report(new(name, Loc.T("식자 중이다냥"), 92));
             // 번역본 가져오기는 결과가 번역본 쪽이라 글 기록을 안 얹음, 식자가 실패하면 켠 글 기록을 되돌림 (남은 옛 결과물에 끝난 제목이 안 얹히게)
             try { LetterAndSave(work, file, blocks, outPath, settings, pg.LetterCommon, pg.SrcW, pg.SrcH, IsOurWorkPng(cx.WorkDir, work), sfxDraw, texts: cx.Donors == null); }
             catch when (textOn) { TurnTextBackOff(pg); throw; }
+            // 새로 채색한 쪽에 끝난 글의 지운 조각을 얹었으면 알림 (조각은 넣을 때의 바탕 색 그대로)
+            if (freshColor && TextPatchesOn(pg)) Warn(cx, pg, Loc.T("채색을 새로 해 끝난 제목·그림 속 글의 지운 조각이 옛 색으로 얹혔다냥 — 🔊 창에서 다시 보내 줘냥"));
         }
         else if (work == file)
         {
@@ -830,6 +849,13 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         // 끝난 제목은 늘 비켜 두고, Codex가 준비된 작업이 자동이면 보낼 묶음도 고름 (깨진 기록의 쪽은 번역기 그대로)
         var keep = TitleKeep.None;
         var titles = textBroken ? null : TitleKeepFor(cx, pg, text, previous ?? handOld, k => keep = k);
+        // 고른 묶음이 기록되지 않으면 그만큼 작업의 자동 상한을 돌려줌 (다음 제목 쪽이 씀)
+        void RefundTitles()
+        {
+            if (cx.Texts == null || keep.GroupIds.Count == 0) return;
+            cx.Texts.Budget.Left += keep.GroupIds.Count;
+            keep = TitleKeep.None;
+        }
         PageTranslation tr;
         try
         {
@@ -838,12 +864,15 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                 : await cx.Translator!.TranslatePageAsync(work, cx.WorkDir, status, cx.Ct, pg.WorkKey, next, previous, order: i, sfxRegions: sfx, titleKeep: titles);   // 쪽의 차례 (쪽마다 검토하면 번역이 차례대로 안 돌아, 앞 쪽 문맥을 차례로 고름)
         }
         catch (OperationCanceledException) when (cx.Ct.IsCancellationRequested) { throw; }   // 사용자 취소만 작업 전체를 멈춤
-        catch (Exception ex) when (censorRemoved) { return Untranslated(ex); }
+        catch (Exception ex) when (censorRemoved) { RefundTitles(); return Untranslated(ex); }
+        catch (Exception) { RefundTitles(); throw; }   // 그 장의 실패
         // 번역기가 읽은 그림은 원고이거나 크기가 같은 그림 (검열을 지운 것)이라 그 크기를 식자에 넘김 (원본을 크기만 보려고 다시 디코드하지 않게)
         (pg.SrcW, pg.SrcH) = (tr.Width, tr.Height);
         pg.Blocks = tr.Blocks;
         // 찾은 후보를 기록함 (Codex가 준비된 작업만, 깨진 기록은 안 덮음)
-        if (cx.Texts != null && !textBroken && tr.Texts != null) pg.TextRecord = SaveTextCandidates(cx, pg, text, tr.Texts, keep);
+        bool recorded = false;
+        if (cx.Texts != null && !textBroken && tr.Texts != null) pg.TextRecord = SaveTextCandidates(cx, pg, text, tr.Texts, keep, out recorded);
+        if (!recorded) RefundTitles();
         // 얹을 결과가 있거나 보낼 제목을 고른 쪽은 블록이 없어도 식자 정보를 남김 (작업 끝 제목 걸음이 얹을 바탕)
         pg.TextLayers = HasTextResults(pg.TextRecord) || keep.GroupIds.Count > 0;
         if (handOld != null)
@@ -1142,6 +1171,14 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <summary>글 기록에 얹을 결과(블록·지운 조각)가 있는지 — 꺼짐은 안 봄 (원고에서 번역하는 작업은 켬)</summary>
     private static bool HasTextResults(TextSidecar? r) => r != null && (r.Blocks.Count > 0 || r.ErasePatches.Count > 0);
 
+    /// <summary>이 쪽의 켜진 글 기록에 지운 조각이 있는지 (식자가 얹는 것)</summary>
+    /// <returns>있으면 true, 기록이 없거나 꺼졌거나 못 읽으면 false</returns>
+    private static bool TextPatchesOn(ReviewPage pg)
+    {
+        try { return TextSidecar.Load(pg.OutPath, pg.File) is { Off: false, ErasePatches.Count: > 0 }; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
+    }
+
     /// <summary>번역기가 원문 그대로 둘 제목을 고르는 함수를 지음 — 끝난 결과는 늘 비켜 두고, Codex가 준비된 작업이 자동이면 보낼 묶음도 고름</summary>
     /// <param name="record">이 쪽의 글 기록 (꺼진 것도 결과를 씀), 없으면 null</param>
     /// <param name="earlier">전 식자 정보의 블록 (고치거나 넣은 대사와 겹치는 묶음은 안 보냄), 없으면 null</param>
@@ -1175,9 +1212,11 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="old">이 쪽의 글 기록 (주인이 맞는 것), 없으면 null</param>
     /// <param name="texts">번역기가 돌려준 이 쪽의 후보</param>
     /// <param name="keep">이 쪽에서 고른 것 (Auto)</param>
+    /// <param name="saved">찾은 것이 기록에 남았는지 (같은 것이라 안 쓴 것도 남은 셈), 못 썼으면 false</param>
     /// <returns>지금의 기록, 못 썼으면 옛 것 (경고)</returns>
-    private static TextSidecar? SaveTextCandidates(RunContext cx, ReviewPage pg, TextSidecar? old, PageTexts texts, TitleKeep keep)
+    private static TextSidecar? SaveTextCandidates(RunContext cx, ReviewPage pg, TextSidecar? old, PageTexts texts, TitleKeep keep, out bool saved)
     {
+        saved = true;
         var found = TitleSend.Found(texts, keep, pg.Blocks, pg.SfxRecord?.SplitBoxes());
         // 옛 기록도 찾은 것도 없으면 새 파일을 안 만듦
         if (old == null && found.Count == 0) return null;
@@ -1192,6 +1231,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Warn(cx, pg, Loc.F($"제목·글 기록을 고치지 못했다냥: {ex.Message}"));
+            saved = false;
             return old;
         }
     }

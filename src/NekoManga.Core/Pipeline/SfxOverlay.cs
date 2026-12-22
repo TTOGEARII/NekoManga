@@ -20,7 +20,7 @@ public sealed class SfxOverlay : IDisposable
     /// <param name="rawBase">식자 전 원고 (BGR, 조각·손질 없음)</param>
     /// <returns>얹을 것 (호출자가 해제), 두 기록이 다 없거나 남의 것·깨짐·꺼짐이거나 얹을 것이 없으면 null</returns>
     /// <param name="font">글꼴로 그리는 블록의 글꼴, 없으면 기본</param>
-    /// <exception cref="IOException">기록·그림이 끝내 쥐여 있음</exception>
+    /// <exception cref="IOException">기록·그림이 끝내 쥐여 있음, 글 그림은 잠금 아닌 까닭으로 못 읽음도</exception>
     public static SfxOverlay? ForPage(string outPath, string source, Mat rawBase, string? font = null)
     {
         SfxSidecar? record;
@@ -54,7 +54,7 @@ public sealed class SfxOverlay : IDisposable
     /// <param name="rawBase">조각·손질을 얹기 전 base (BGR)</param>
     /// <param name="font">글꼴로 그리는 블록의 글꼴, 없으면 기본</param>
     /// <returns>얹을 것 (호출자가 해제), 기록이 없거나 꺼졌거나 하나도 없으면 null</returns>
-    /// <exception cref="IOException">조각·그림 파일이 끝내 쥐여 있음</exception>
+    /// <exception cref="IOException">조각·그림 파일이 끝내 쥐여 있거나 잠금 아닌 까닭으로 못 읽음</exception>
     internal static SfxOverlay? LoadText(SfxFiles files, TextSidecar? record, Mat rawBase, string? font = null)
     {
         // 기록이 없거나 꺼진 쪽(번역본 가져오기)은 안 얹음
@@ -71,12 +71,13 @@ public sealed class SfxOverlay : IDisposable
     /// <param name="waitMs">다시 읽기 전에 쉬는 시간</param>
     /// <param name="font">글꼴로 그리는 블록의 글꼴, 없으면 기본</param>
     /// <returns>얹을 것 (호출자가 해제), 하나도 없으면 null</returns>
-    /// <exception cref="IOException">조각·그림 파일이 끝내 쥐여 있음</exception>
+    /// <exception cref="IOException">조각·그림 파일이 끝내 쥐여 있음, 글 종류는 잠금 아닌 까닭으로 못 읽음도</exception>
     private static SfxOverlay? Build(SfxFiles files, IReadOnlyList<SfxErasePatch> patches, IReadOnlyList<SfxBlock> blocks, Mat rawBase, int retries, int waitMs, string? font)
     {
         // 그림이 비면 안 얹음
         if (rawBase.Empty()) return null;
         int w = rawBase.Width, h = rawBase.Height;
+        bool textKind = files.Kind == TextSidecar.FilesKind;
         var o = new SfxOverlay();
         try
         {
@@ -85,7 +86,7 @@ public sealed class SfxOverlay : IDisposable
             {
                 var at = p.BaseW == w && p.BaseH == h ? new Rect(p.X, p.Y, p.W, p.H) : Scaled(p, w, h);
                 if (at is not { } rect || Visible(rect, w, h) == null) continue;
-                using var piece = Piece(files.Erase(p.Id), retries, waitMs);
+                using var piece = Piece(files.Erase(p.Id), retries, waitMs, textKind);
                 // 그림이 기록의 크기와 다르면 안 맞음
                 if (piece == null || piece.Width != p.W || piece.Height != p.H) continue;
                 o._patches.Add(Place(piece, rect, w, h));
@@ -99,7 +100,7 @@ public sealed class SfxOverlay : IDisposable
                     continue;
                 }
                 if (b.Box.ToPixels(w, h) is not { } rect || Visible(rect, w, h) == null) continue;
-                using var piece = Piece(files.Layer(b.Id), retries, waitMs);
+                using var piece = Piece(files.Layer(b.Id), retries, waitMs, textKind);
                 if (piece == null) continue;
                 o._layers.Add(Place(piece, rect, w, h));
             }
@@ -134,7 +135,7 @@ public sealed class SfxOverlay : IDisposable
     /// <param name="rawBase">조각·손질을 얹기 전 base (BGR)</param>
     /// <param name="font">글꼴로 그리는 블록의 글꼴, 없으면 기본</param>
     /// <returns>합친 것 (호출자가 해제), 둘 다 없으면 null</returns>
-    /// <exception cref="IOException">글 기록·그림이 끝내 쥐여 있음</exception>
+    /// <exception cref="IOException">글 기록·그림이 끝내 쥐여 있거나 잠금 아닌 까닭으로 못 읽음</exception>
     internal static SfxOverlay? WithText(SfxOverlay? sfx, SfxFiles files, string source, Mat rawBase, string? font)
     {
         try
@@ -257,9 +258,10 @@ public sealed class SfxOverlay : IDisposable
     private static byte Byte(float v) => (byte)Math.Clamp((int)MathF.Round(v), 0, 255);
 
     /// <summary>조각 그림 하나를 읽음 (쥐인 파일은 잠깐 기다렸다 다시)</summary>
-    /// <returns>BGRA 그림, 없거나 깨졌거나 알파가 없으면 null</returns>
-    /// <exception cref="IOException">끝내 쥐여 있음</exception>
-    private static Mat? Piece(string path, int retries, int waitMs)
+    /// <param name="textKind">글(제목·그림 속 글) 종류인지 — 알림 글과 잠금 아닌 읽기 실패를 가름</param>
+    /// <returns>BGRA 그림, 없거나 깨졌거나 알파가 없으면 null (효과음은 못 읽음도 null)</returns>
+    /// <exception cref="IOException">끝내 쥐여 있음, 글 종류는 잠금 아닌 까닭으로 못 읽음도</exception>
+    private static Mat? Piece(string path, int retries, int waitMs, bool textKind)
     {
         for (int attempt = 0; ; attempt++)
         {
@@ -271,13 +273,21 @@ public sealed class SfxOverlay : IDisposable
             }
             catch (IOException ex) when ((ex.HResult & 0xFFFF) is 32 or 33)
             {
-                // 32·33 = 공유·잠금 위반, 끝내 안 풀리면 던짐 (효과음 빠진 결과물로 덮지 않게)
+                // 32·33 = 공유·잠금 위반, 끝내 안 풀리면 던짐 (효과음·제목·글이 빠진 결과물로 덮지 않게)
                 if (attempt >= retries)
-                    throw new IOException(Loc.F($"효과음 그림(.neko 폴더의 {Path.GetFileName(path)})을 다른 프로그램이 쥐고 있어 읽지 못했다냥 — 효과음이 빠진 결과물로 덮지 않도록 멈췄다냥. 잠시 뒤 다시 해 줘냥."), ex);
+                    throw new IOException(textKind
+                        ? Loc.F($"제목·글 그림(.neko 폴더의 {Path.GetFileName(path)})을 다른 프로그램이 쥐고 있어 읽지 못했다냥 — 제목·글이 빠진 결과물로 덮지 않도록 멈췄다냥. 잠시 뒤 다시 해 줘냥.")
+                        : Loc.F($"효과음 그림(.neko 폴더의 {Path.GetFileName(path)})을 다른 프로그램이 쥐고 있어 읽지 못했다냥 — 효과음이 빠진 결과물로 덮지 않도록 멈췄다냥. 잠시 뒤 다시 해 줘냥."), ex);
                 Thread.Sleep(waitMs);
                 continue;
             }
-            catch { return null; }   // 지워짐·깨짐은 없는 셈
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }   // 그사이 지워짐은 없는 셈
+            catch (Exception ex) when (textKind && ex is IOException or UnauthorizedAccessException)
+            {
+                // 글 종류는 클라우드 전용 파일·권한 등 잠금 아닌 읽기 실패도 던짐 (끝난 제목이 빠진 결과물로 덮지 않게)
+                throw new IOException(Loc.F($"제목·글 그림(.neko 폴더의 {Path.GetFileName(path)})을 읽지 못했다냥: {ex.Message}"), ex);
+            }
+            catch { return null; }   // 깨짐·효과음의 못 읽음은 없는 셈
             // 깨졌거나 알파가 없으면 안 맞음
             if (m.Empty() || m.Type() != MatType.CV_8UC4)
             {

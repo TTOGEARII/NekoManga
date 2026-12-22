@@ -248,7 +248,7 @@ public sealed class SfxCodexImage : ISfxImageClient
         return null;
     }
 
-    /// <summary>그림 항목에서 바이트를 꺼냄 — result(base64) 먼저, 없으면 codex가 남긴 파일</summary>
+    /// <summary>그림 항목에서 바이트를 꺼냄 — result(base64) 먼저, 없거나 빈 그림이면 codex가 남긴 파일 (빈 파일은 안 씀)</summary>
     private byte[] Bytes(JsonElement image)
     {
         if (Str(image, "result") is { Length: > 0 } result)
@@ -256,8 +256,11 @@ public sealed class SfxCodexImage : ISfxImageClient
             int comma = result.StartsWith("data:image/", StringComparison.Ordinal) ? result.IndexOf(',') : -1;
             var b64 = comma >= 0 ? result[(comma + 1)..] : result;
             if (b64.Length > MaxBase64) throw new CodexException(Loc.T("받은 효과음 그림 자료가 올바르지 않다냥."));
-            try { return Convert.FromBase64String(b64); }
+            byte[] bytes;
+            try { bytes = Convert.FromBase64String(b64); }
             catch (FormatException) { throw new CodexException(Loc.T("받은 효과음 그림 자료가 올바르지 않다냥.")); }
+            // 빈 그림으로 풀리면 남긴 파일을 봄
+            if (bytes.Length > 0) return bytes;
         }
         if (Str(image, "savedPath") is { Length: > 0 } saved)
         {
@@ -265,7 +268,7 @@ public sealed class SfxCodexImage : ISfxImageClient
             var full = Path.GetFullPath(saved);
             bool inside = new[] { Path.Combine(_home, "generated_images"), _server.WorkDir }
                 .Any(root => full.StartsWith(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
-            if (inside && File.Exists(full) && new FileInfo(full).Length <= MaxSavedBytes) return File.ReadAllBytes(full);
+            if (inside && File.Exists(full) && new FileInfo(full).Length is > 0 and <= MaxSavedBytes) return File.ReadAllBytes(full);
         }
         throw new CodexException(Loc.T("효과음 그림을 받지 못했다냥."));
     }

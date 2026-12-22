@@ -358,4 +358,155 @@ public class SfxLayerKeyTests
                 if (title.At<Vec4b>(y, x).Item3 > carrot.At<Vec4b>(y, x).Item3) raised++;
         Assert.Equal(0, raised);
     }
+
+
+    /// <summary>초록 바탕의 네모 글자 (20,20)~(59,59) — 바깥 3px은 초록과 고르게 섞이고, 안쪽 (32,32)~(47,47)은 칠한 네모 (둘레 1px은 글자색과 칠의 반반)</summary>
+    private static Mat FilledGlyph(Vec3b glyph, Vec3b fill)
+    {
+        var m = new Mat(80, 80, MatType.CV_8UC3, Green);
+        var body = new Rect(20, 20, 40, 40);
+        for (int y = 0; y < 80; y++)
+            for (int x = 0; x < 80; x++)
+            {
+                int d = Math.Max(Math.Max(body.X - x, x - body.Right + 1), Math.Max(body.Y - y, y - body.Bottom + 1));
+                if (d <= 3) m.Set(y, x, d <= 0 ? glyph : Mix(glyph, 1 - 0.25 * d));
+            }
+        var half = new Vec3b((byte)Math.Round((glyph.Item0 + fill.Item0) / 2.0), (byte)Math.Round((glyph.Item1 + fill.Item1) / 2.0), (byte)Math.Round((glyph.Item2 + fill.Item2) / 2.0));
+        for (int y = 31; y <= 48; y++)
+            for (int x = 31; x <= 48; x++)
+                m.Set(y, x, x == 31 || x == 48 || y == 31 || y == 48 ? half : fill);
+        return m;
+    }
+
+    // 바탕과 섞인 가장자리만 풀고 거기서 이어지지 않는 안쪽 칠은 Carrot 걷기 그대로 — 초록과 반 섞인 자홍과 회색 칠은 같은 색이라도 자리로 가름
+    [Theory]
+    [InlineData(255, 0, 255, 128, 128, 128)]   // 자홍 글자 + 회색 칠
+    [InlineData(0, 0, 255, 0, 80, 175)]        // 빨강 글자 + 갈색 칠 (BGR)
+    public void Key_TitleEdges_InnerFillOnTheMatteLine_KeptAsCarrot(int gb, int gg, int gr, int fb, int fg, int fr)
+    {
+        var glyph = new Vec3b((byte)gb, (byte)gg, (byte)gr);
+        using var src = FilledGlyph(glyph, new Vec3b((byte)fb, (byte)fg, (byte)fr));
+
+        using var carrot = SfxLayerKey.Key(src, 1);
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+
+        // 칠과 그 둘레는 Carrot 그대로
+        for (int y = 31; y <= 48; y++)
+            for (int x = 31; x <= 48; x++)
+                Assert.Equal(carrot.At<Vec4b>(y, x), title.At<Vec4b>(y, x));
+        // 바탕과 섞인 가장자리는 섞인 비율의 알파·글자색으로 풂
+        foreach (var (d, t) in new[] { (1, 0.75), (2, 0.5), (3, 0.25) })
+        {
+            var p = title.At<Vec4b>(40, 20 - d);
+            Assert.True(Math.Abs(p.Item3 / 255.0 - t) <= 0.02, $"d={d}: alpha {p.Item3}");
+            Assert.True(Distance(p, glyph) <= 18, $"d={d}: colour {p}");
+        }
+    }
+
+
+    // 가는 테의 가운데가 글자색까지 못 가도(섞임 0.9) 테 안의 칠(섞임 0.5)로는 띠가 안 번짐 — 섞임이 줄어드는 쪽이라
+    [Fact]
+    public void Key_TitleEdges_FillInsideAThinOutline_KeptAsCarrot()
+    {
+        var magenta = new Vec3b(255, 0, 255);
+        using var src = new Mat(80, 140, MatType.CV_8UC3, Green);
+        // 글자색 그대로인 굵은 획 (팔레트에 글자색이 들게)
+        Cv2.Rectangle(src, new Rect(10, 20, 30, 40), new Scalar(255, 0, 255), -1);
+        // 가는 테: 바깥 2px은 초록과 섞이고 테 한 줄은 섞임 0.9, 그 안은 회색 칠
+        for (int y = 18; y < 62; y++)
+            for (int x = 68; x < 112; x++)
+            {
+                int d = Math.Max(Math.Max(70 - x, x - 109), Math.Max(20 - y, y - 59));
+                src.Set(y, x, d == 2 ? Mix(magenta, 0.3) : d == 1 ? Mix(magenta, 0.6) : d == 0 ? Mix(magenta, 0.9) : new Vec3b(128, 128, 128));
+            }
+
+        using var carrot = SfxLayerKey.Key(src, 1);
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+
+        for (int y = 21; y < 59; y++)
+            for (int x = 71; x < 109; x++)
+                Assert.Equal(carrot.At<Vec4b>(y, x), title.At<Vec4b>(y, x));
+        var rim = title.At<Vec4b>(40, 70);
+        Assert.True(Math.Abs(rim.Item3 / 255.0 - 0.9) <= 0.02, $"rim alpha {rim.Item3}");
+        Assert.True(Distance(rim, magenta) <= 18, $"rim colour {rim}");
+    }
+
+    // 두 획 사이 좁은 틈에 고르게 낀 빛(섞임이 같음)은 틈 끝의 바탕에서 이어져 끝까지 풂
+    [Fact]
+    public void Key_TitleEdges_EvenMixAlongANarrowGap_AllUnmixed()
+    {
+        var magenta = new Vec3b(255, 0, 255);
+        using var src = new Mat(60, 100, MatType.CV_8UC3, Green);
+        // 위아래 획과 오른쪽 끝을 잇는 획 — 틈은 왼쪽 끝에서만 바탕에 닿음
+        Cv2.Rectangle(src, new Rect(10, 20, 80, 10), new Scalar(255, 0, 255), -1);
+        Cv2.Rectangle(src, new Rect(10, 32, 80, 10), new Scalar(255, 0, 255), -1);
+        Cv2.Rectangle(src, new Rect(90, 20, 6, 22), new Scalar(255, 0, 255), -1);
+        var half = Mix(magenta, 0.5);
+        for (int y = 30; y < 32; y++)
+            for (int x = 10; x < 90; x++)
+                src.Set(y, x, half);
+
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+
+        for (int y = 30; y < 32; y++)
+            for (int x = 10; x < 90; x++)
+            {
+                var p = title.At<Vec4b>(y, x);
+                Assert.True(Math.Abs(p.Item3 / 255.0 - 0.5) <= 0.02 && Distance(p, magenta) <= 18, $"({x},{y}): {p}");
+            }
+    }
+
+    // 다른 팔레트 색의 섞임으로만 풀리는 칠은 빛 띠에 닿아도 띠로 안 번짐 — 분홍 빛에 붙은 갈색 칠(초록과 빨강을 잇는 선 위)은 Carrot 걷기 그대로
+    [Fact]
+    public void Key_TitleEdges_FillTouchingAnotherColoursGlow_KeptAsCarrot()
+    {
+        var (glow, truth) = PinkGlow();   // 분홍 글자 (30,30)~(49,49) + 9칸 빛
+        using var src = new Mat(80, 120, MatType.CV_8UC3, Green);
+        using (glow) glow.CopyTo(new Mat(src, new Rect(0, 0, 80, 80)));
+        // 팔레트에 빨강이 들게 빛 없는 빨강 글자
+        Cv2.Rectangle(src, new Rect(92, 30, 20, 20), new Scalar(0, 0, 255), -1);
+        // 글자 오른쪽 빛(글자에서 2~6칸, 섞임 0.8~0.4) 안의 갈색 칠 — 바깥쪽 빛(섞임 0.3)에 닿고 바탕에는 안 닿음
+        var fill = new Rect(51, 35, 5, 10);
+        Cv2.Rectangle(src, fill, new Scalar(0, 80, 175), -1);
+
+        using var carrot = SfxLayerKey.Key(src, 1);
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+
+        // 갈색 칠과 빨강 글자는 Carrot 그대로
+        for (int y = fill.Y; y < fill.Bottom; y++)
+            for (int x = fill.X; x < fill.Right; x++)
+                Assert.Equal(carrot.At<Vec4b>(y, x), title.At<Vec4b>(y, x));
+        for (int y = 30; y < 50; y++)
+            for (int x = 92; x < 112; x++)
+                Assert.Equal(carrot.At<Vec4b>(y, x), title.At<Vec4b>(y, x));
+        // 칠에 닿은 바깥쪽 빛과 칠에서 먼 빛은 섞인 비율의 알파·분홍으로 풂
+        foreach (var (x, y) in new[] { (56, 40), (57, 40), (24, 40), (22, 40), (40, 24) })
+        {
+            var p = title.At<Vec4b>(y, x);
+            Assert.True(Math.Abs(p.Item3 / 255.0 - truth[y, x]) <= 0.02 && Distance(p, Pink) <= 18, $"({x},{y}) t={truth[y, x]}: {p}");
+        }
+    }
+
+    // 잡음이 한 글자색을 가까운 두 묶음으로 가르면(바탕에서 본 방향이 거의 같음) 짙은 섞임에서 서로의 선에서 18 넘게 떨어져도 한 띠로 이어 풂 — 좁은 틈에 두 색조가 번갈아 낀 빛 (바깥 끝 0.5 → 막힌 끝 0.95)
+    [Fact]
+    public void Key_TitleEdges_GlowSplitAcrossTwoCloseShades_StillOneBand()
+    {
+        var a = new Vec3b(128, 0, 255);
+        var b = new Vec3b(104, 0, 255);   // 바탕에서 본 방향이 a와 거의 같은 색조
+        using var src = new Mat(60, 60, MatType.CV_8UC3, Green);
+        // 위아래 획(두 색조)과 오른쪽 끝을 잇는 획 — 1px 틈은 왼쪽 끝에서만 바탕에 닿음
+        Cv2.Rectangle(src, new Rect(10, 20, 20, 10), new Scalar(a.Item0, a.Item1, a.Item2), -1);
+        Cv2.Rectangle(src, new Rect(10, 31, 20, 10), new Scalar(b.Item0, b.Item1, b.Item2), -1);
+        Cv2.Rectangle(src, new Rect(30, 20, 6, 21), new Scalar(a.Item0, a.Item1, a.Item2), -1);
+        double MixAt(int x) => 0.5 + 0.45 * (x - 10) / 19.0;
+        for (int x = 10; x < 30; x++) src.Set(30, x, Mix(x % 2 == 0 ? a : b, MixAt(x)));
+
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+
+        for (int x = 10; x < 30; x++)
+        {
+            var p = title.At<Vec4b>(30, x);
+            Assert.True(Math.Abs(p.Item3 / 255.0 - MixAt(x)) <= 0.03 && Distance(p, x % 2 == 0 ? a : b) <= 18, $"({x},30) t={MixAt(x):F3}: {p}");
+        }
+    }
 }

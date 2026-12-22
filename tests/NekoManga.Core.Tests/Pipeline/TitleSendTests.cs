@@ -28,6 +28,17 @@ public class TitleSendTests
 
     private static readonly Rect A = new(100, 100, 100, 100), B = new(600, 100, 100, 100), C = new(600, 600, 100, 100);
 
+    /// <summary>창에서 오른쪽으로 넓힌 후보 상자 (100,100)–(500,200) — 찾은 상자는 A</summary>
+    private static readonly SfxBox Widened = new(100, 100, 400, 100);
+
+    /// <summary>A 자리에서 찾은 후보 T001과 그 고친 상자(Widened)가 든 기록</summary>
+    private static TextSidecar EditedRecord(IReadOnlyList<SfxBlock>? blocks = null, IReadOnlyList<TextRefusal>? refused = null, string kind = TextKind.Title) =>
+        Record(blocks, refused) with
+        {
+            Regions = [new TextRegion("T001", kind, new SfxBox(100, 100, 100, 100))],
+            RegionOverrides = [new SfxRegionOverride("T001", Widened, DateTime.UnixEpoch)],
+        };
+
     [Fact]
     public void Choose_AutoOff_OnlyFinishedRegions()
     {
@@ -125,6 +136,18 @@ public class TitleSendTests
         Assert.Equal([new Rect2d(180, 100, 200, 200)], keep.Regions);
     }
 
+    [Fact]
+    public void Choose_FinishedRegionIsTheSourceBox_NotTheWidenedCanvas()
+    {
+        // 그림을 받으며 넓힌 캔버스의 빈 띠로 대사·묶음을 덮지 않게 끝난 자리는 원문 상자 — 띠에만 걸친 묶음은 고름
+        var record = Record([Done("1", new SfxBox(100, 100, 400, 300)) with { SourceBox = new SfxBox(100, 150, 400, 200) }]);
+
+        var keep = TitleSend.Choose(Page(Group(0, new Rect(150, 360, 100, 40))), record, Env(), new TitleBudget());
+
+        Assert.Equal([new Rect2d(100, 150, 400, 200)], keep.Regions);
+        Assert.Equal([0], keep.GroupIds);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -211,6 +234,134 @@ public class TitleSendTests
         var keep = TitleSend.Choose(Page(Group(0, A), Group(1, B)), record, Env(), new TitleBudget());
 
         Assert.Equal([0, 1], keep.GroupIds);
+    }
+
+    [Fact]
+    public void Choose_DismissedArtFoundAgainAsTitle_StaysSkipped()
+    {
+        // 그림 속 글로 찾고 창에서 뺀 후보가 제목 쪽 판정이 바뀌어 제목으로 찾혀도 기록에 뺀 표시가 남아 다음 작업도 자동으로 안 보냄
+        using var t = new TempDir();
+        var src = PipelineTestHelpers.WriteImageFile(t.At("p.png"), seed: 1);
+        var old = TextSidecar.For(src) with { Regions = [new TextRegion("T001", TextKind.Art, new SfxBox(100, 100, 100, 100))], DismissedRegionIds = ["T001"] };
+        var page = Page(Group(0, A));
+        var first = TitleSend.Choose(page, old, Env(), new TitleBudget());
+        var next = TextSidecar.WithFound(old, src, TitleSend.Found(new PageTexts(page, [], []), first, [], null));
+
+        var keep = TitleSend.Choose(page, next, Env(), new TitleBudget());
+
+        Assert.Empty(first.GroupIds);   // 판정이 바뀐 작업은 옛 기록으로 막힘
+        Assert.Equal(["T001"], next.DismissedRegionIds);
+        Assert.Equal(TextKind.Title, Assert.Single(next.Regions).Kind);
+        Assert.Empty(keep.GroupIds);
+    }
+
+    [Theory]
+    [InlineData("sfx")]
+    [InlineData("edited")]
+    [InlineData("finished")]
+    [InlineData("refused")]
+    [InlineData("mask")]
+    public void Choose_EditedBox_JudgedByTheBoxItWillSend(string what)
+    {
+        // 고친 상자가 있는 후보의 묶음은 작업 끝에 그 상자로 보내니 그 상자로 봄 — 찾은 상자(A)와는 안 겹치는 것이 고친 상자와 겹치면 안 고름
+        var spot = new Rect(400, 100, 100, 100);
+        var record = EditedRecord(
+            blocks: what == "finished" ? [Done("2", new SfxBox(400, 100, 100, 100))] : null,
+            refused: what == "refused" ? [new TextRefusal(Widened, "거절", DateTime.UnixEpoch)] : null);
+        var env = Env(touches: what == "mask" ? r => r == new Rect(100, 100, 400, 100) : null,
+            sfx: what == "sfx" ? [spot] : null, edited: what == "edited" ? [spot] : null);
+
+        var keep = TitleSend.Choose(Page(Group(0, A)), record, env, new TitleBudget());
+        var plain = TitleSend.Choose(Page(Group(0, A)), record with { RegionOverrides = [] }, env, new TitleBudget());
+
+        Assert.Empty(keep.GroupIds);
+        Assert.Equal([0], plain.GroupIds);   // 고친 상자가 없으면 찾은 상자로 봐 고름
+    }
+
+    [Fact]
+    public void Choose_EditedBoxAwayFromARefusal_Chosen()
+    {
+        // 찾은 상자가 거절 상자와 같아도 고친 상자로는 다른 요청이라 고름 (창의 거절 표시도 고친 상자로 봄)
+        var record = EditedRecord(refused: [new TextRefusal(new SfxBox(100, 100, 100, 100), "거절", DateTime.UnixEpoch)]);
+
+        Assert.Equal([0], TitleSend.Choose(Page(Group(0, A)), record, Env(), new TitleBudget()).GroupIds);
+    }
+
+    [Fact]
+    public void Choose_EditedBoxOfALesserMatch_NotUsed()
+    {
+        // 묶음은 기록처럼 가장 잘 맞는 후보를 이어받음 — 덜 겹친 후보의 고친 상자는 안 씀
+        var record = Record() with
+        {
+            Regions = [new TextRegion("T001", TextKind.Title, new SfxBox(100, 120, 100, 100)), new TextRegion("T002", TextKind.Title, new SfxBox(100, 100, 100, 100))],
+            RegionOverrides = [new SfxRegionOverride("T001", Widened, DateTime.UnixEpoch)],
+        };
+
+        var keep = TitleSend.Choose(Page(Group(0, A)), record, Env(sfx: [new Rect(400, 100, 100, 100)]), new TitleBudget());
+
+        Assert.Equal([0], keep.GroupIds);
+    }
+
+    [Fact]
+    public void Choose_EditedBoxOfAnArtCandidateFoundAsTitle_JudgedByTheEditedBox()
+    {
+        // 그림 속 글로 찾고 상자를 고친 후보가 제목으로 찾혀도 기록처럼 그 후보를 이어받아 고친 상자로 봄
+        var record = EditedRecord(kind: TextKind.Art);
+
+        var keep = TitleSend.Choose(Page(Group(0, A)), record, Env(sfx: [new Rect(400, 100, 100, 100)]), new TitleBudget());
+
+        Assert.Empty(keep.GroupIds);
+    }
+
+    [Fact]
+    public void Choose_EditedBoxEmptyInPixels_NotChosen()
+    {
+        // 고친 상자가 쪽 픽셀로 비면 가림에 닿는지 못 보니 안 고름
+        var page = new PageTitles(200, 200, [Group(0, new Rect(20, 20, 20, 20))]);
+        var record = Record() with
+        {
+            Regions = [new TextRegion("T001", TextKind.Title, new SfxBox(100, 100, 100, 100))],
+            RegionOverrides = [new SfxRegionOverride("T001", new SfxBox(500, 500, 1, 1), DateTime.UnixEpoch)],
+        };
+
+        Assert.Empty(TitleSend.Choose(page, record, Env(), new TitleBudget()).GroupIds);
+    }
+
+    [Fact]
+    public void Choose_EditedTwice_TheLastBoxCounts()
+    {
+        // 같은 후보를 두 번 고쳤으면 창처럼 뒤의 상자로 봄 — 넓혔다가 되돌린 상자는 효과음 결과와 안 겹쳐 고름
+        var record = EditedRecord() with
+        {
+            RegionOverrides = [new SfxRegionOverride("T001", Widened, DateTime.UnixEpoch), new SfxRegionOverride("T001", new SfxBox(100, 100, 120, 100), DateTime.UnixEpoch)],
+        };
+
+        var keep = TitleSend.Choose(Page(Group(0, A)), record, Env(sfx: [new Rect(400, 100, 100, 100)]), new TitleBudget());
+
+        Assert.Equal([0], keep.GroupIds);
+    }
+
+    [Theory]
+    [InlineData("edited")]
+    [InlineData("sfx")]
+    [InlineData("finished")]
+    public void Choose_EditedBoxShrunkAwayFromAnOverlap_StillSkipped(string what)
+    {
+        // 고른 묶음의 구성원은 원문으로 남으니 겹침은 찾은 상자로도 봄 — 상자를 줄여 겹친 것을 피해도 안 고름 (줄인 상자 밖 구성원의 고친 대사가 원문으로 덮이지 않게)
+        var found = new Rect(100, 100, 400, 100);
+        var spot = new Rect(400, 100, 100, 100);
+        var record = Record(blocks: what == "finished" ? [Done("2", new SfxBox(400, 100, 100, 100))] : null) with
+        {
+            Regions = [new TextRegion("T001", TextKind.Title, new SfxBox(100, 100, 400, 100))],
+            RegionOverrides = [new SfxRegionOverride("T001", new SfxBox(100, 100, 100, 100), DateTime.UnixEpoch)],
+        };
+        var env = Env(sfx: what == "sfx" ? [spot] : null, edited: what == "edited" ? [spot] : null);
+
+        var keep = TitleSend.Choose(Page(Group(0, found)), record, env, new TitleBudget());
+        var clear = TitleSend.Choose(Page(Group(0, found)), record with { Blocks = [] }, Env(), new TitleBudget());
+
+        Assert.Empty(keep.GroupIds);
+        Assert.Equal([0], clear.GroupIds);   // 겹칠 것이 없으면 줄인 상자로 고름
     }
 
     [Fact]

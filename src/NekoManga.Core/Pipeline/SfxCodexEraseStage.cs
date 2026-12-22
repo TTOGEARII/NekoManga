@@ -124,9 +124,9 @@ internal static class SfxCodexEraseStage
     /// <param name="sourceText">지시문에 적을 원문 글</param>
     /// <param name="keep">건드리지 않을 다른 상자 (다른 효과음·글) — 2px 넓혀 지울 자리에서 뺌</param>
     /// <param name="nativeShape">조각을 그림 모델이 제 꼴로 내는 2:3·3:2로 맞출지 (제목)</param>
-    /// <param name="zone">제목의 글자 자리를 품는 쪽 픽셀 상자 — 있으면 덤프에 글자 자리로 적고 가림·검열 자리와 그 곁을 맞추기·톤·차이의 근거로 안 쓰며 가린 픽셀이 조각에 있으면 곧은 길 없이 맞추기 길에서 맞아야 붙임 (그 밖을 가림에 넣은 제목 — 호출자는 같은 줄 상자로 지은 가림을 sendMask로 넘김), 없으면 null</param>
+    /// <param name="zone">제목 글자 자리 상자 — 있으면 조각에 가린 자리가 있을 때 그 자리를 근거에서 빼고 맞추기 길로만 붙임, 없으면 null</param>
     /// <param name="tight">글자 자리가 있으면 그것과 지울 네모로 바짝 자를지 — 끄면 모양 규칙대로 자르고 글자 자리를 근거에서 빼는 것은 그대로</param>
-    /// <param name="placeUnfitted">글자 자리가 있으면 못 맞춤·어긋남이어도 둘레 오차가 가장 작은 틀로 넣을 자리 전체를 가장자리만 부드럽게 바꿀지 (조각의 Forced가 참, 덤프 결과 forced — 그 틀의 둘레 표본이 모자라거나 둘레 오차가 한도를 넘으면 그 틀로 본 못 맞춤·어긋남으로 건너뛰고 덤프에 forceDeclined, 글자 자리가 없으면 안 봄)</param>
+    /// <param name="placeUnfitted">글자 자리 제목이 못 맞춰도 바닥·한도 안이면 넣을 자리 전체를 바꿀지</param>
     /// <returns>조각 (톤 맞춘 그림 + 바뀐 자리만 불투명 — 맞지 않아도 넣었으면 넣을 자리 전체, 호출자가 해제)</returns>
     /// <exception cref="SfxDrawException">건너뜀(<see cref="SfxDrawException.Skip"/>: 너무 길쭉함·지울 자리 없음·받은 그림을 못 읽음·못 맞춤·어긋남·덮지 못함·안 지워짐)이거나 그림 크기를 못 정함 (Skip 없음)</exception>
     /// <exception cref="ArgumentException">검열 자리나 가림의 크기가 쪽과 다름</exception>
@@ -190,12 +190,12 @@ internal static class SfxCodexEraseStage
         finally { CodexDump.Erase(cropPng, maskPng, raw, turn); }
     }
 
-    /// <summary>받은 답으로 지운 조각을 지음 — 꼴이 같고 근거로 안 쓸 자리가 없으면 곧은 길(늘려서 바로 견줌)부터, 그 길이 못 붙이면 Carrot의 맞추기 길(틀 고르기·자리 맞추기 → 덮음 확인 → 옮겨 붙임 → 톤·차이 → 못 맞춤·어긋남 → 안 바뀜, Carrot compositeCodexRepair·recordRepair)</summary>
+    /// <summary>받은 답으로 지운 조각을 지음 — 꼴이 같고 근거로 안 쓸 자리가 없으면 곧은 길부터, 못 붙이면 Carrot 맞추기 길 (compositeCodexRepair·recordRepair)</summary>
     /// <param name="sent">보낸 조각 — 자리 맞추기의 바탕 (Codex가 본 그림)</param>
     /// <param name="compareBase">톤·바뀐 자리를 견줄 바탕</param>
     /// <param name="turn">덤프에 남길 기록 (아는 만큼 채움)</param>
-    /// <param name="unknown">근거로 안 쓸 자리 (조각 크기 8UC1) — 있으면 곧은 길 없이 맞추기 길에서 꼴과 상관없이 맞아야 붙임 (넣기로 했으면 바닥·한도 안에서 못 맞춰도 붙임), 없으면 null</param>
-    /// <param name="force">못 맞춤·어긋남이어도 둘레 오차가 가장 작은 틀로 넣을 자리 전체를 바꿀지 — 그 틀의 둘레 표본이 바닥 이상이고 둘레 오차가 한도 안일 때만, 아니면 그 틀로 본 못 맞춤·어긋남으로 건너뜀 (덮음도 그 틀로 보고, 덮지 못함·안 바뀜은 그대로 건너뜀)</param>
+    /// <param name="unknown">근거로 안 쓸 자리 (조각 크기 8UC1) — 있으면 맞추기 길로만 붙임, 없으면 null</param>
+    /// <param name="force">못 맞춰도 바닥·한도 안이면 둘레 오차가 가장 작은 틀로 넣을 자리 전체를 바꿀지</param>
     /// <param name="pageEdges">쪽 끝에 닿은 조각 끝 — 넣을 자리 전체를 바꿀 때 그쪽은 부드럽게 안 함</param>
     /// <exception cref="SfxDrawException">건너뜀 (<see cref="SfxDrawException.Skip"/>)</exception>
     private static ErasedPiece Repair(byte[] raw, Mat sent, Mat compareBase, Mat allowed, Plan plan, CodexDump.EraseTurn turn, Mat? unknown, bool force,

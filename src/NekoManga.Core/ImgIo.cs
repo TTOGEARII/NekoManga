@@ -73,6 +73,10 @@ public static class ImgIo
     public static void WriteAllTextAtomic(string path, string text) =>
         WriteViaTemp(path, p => File.WriteAllText(p, text));
 
+    /// <summary>바이트(그림·조각 PNG)를 임시 파일 뒤 교체로 씀 — 옛 파일을 잠깐 쥔 프로그램이 있으면 다시 해 보고 끝내 막히면 제자리에 씀</summary>
+    public static void WriteAllBytesAtomic(string path, byte[] bytes) =>
+        WriteViaTemp(path, p => File.WriteAllBytes(p, bytes));
+
     /// <summary>원본을 바이트 그대로 임시 파일에 복사한 뒤 교체함. 수정 시각은 지금으로 맞춤</summary>
     /// <remarks>File.Copy는 원본 시각을 물려줘서 '더 나중에 쓰인 쪽' 규칙·결과 창 캐시 도장이 변경을 못 봄</remarks>
     public static void CopyAtomic(string src, string dst)

@@ -363,6 +363,30 @@ public class TextCodexSessionTests : IDisposable
         Assert.Equal(new Vec3b(80, 80, 80), full.At<Vec3b>(40, 150));
     }
 
+
+    // 가린 자리 (30,15)-(60,25)·한 픽셀 (120,35)에 걸치거나 사방 4px 안에 든 힌트는 글이 요청에 안 나감 — 4px 밖·먼 힌트·쪽 끝 힌트는 그대로, 가림이 없으면 다 그대로
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TranslateTexts_HintsTouchingTheMask_LeftOutOfTheRequest(bool masked)
+    {
+        Script(Turn(Msg(Region())));
+        var page = Page();
+        if (masked) page = page with { Mask = [new SfxMaskStroke(SfxMask.Rectangle, [new(30, 15), new(60, 25)]), new SfxMaskStroke(SfxMask.Rectangle, [new(120, 35), new(121, 36)])] };
+        TextOcrHint over = new(new Rect(30, 15, 60, 12), "魔王城"), right3 = new(new Rect(63, 15, 20, 10), "近道"), below3 = new(new Rect(35, 28, 20, 8), "裏面"), pixel3 = new(new Rect(124, 31, 10, 4), "一点");
+        TextOcrHint right4 = new(new Rect(64, 15, 20, 10), "外伝"), far = new(new Rect(100, 15, 30, 12), "城下町"), corner = new(new Rect(190, 92, 10, 8), "隅");
+        var t = Target() with { Hints = [over, right3, below3, pixel3, right4, far, corner] };
+        await using var s = await SfxCodexSession.StartAsync(Settings(), Ct);
+        await s.TranslateTextsAsync(page, [t], Ct);
+
+        var user = Text(Requests("turn/start").Single().GetProperty("input")[4], "text");
+        foreach (var gone in new[] { "魔王城", "近道", "裏面", "一点" }) Assert.Equal(!masked, user.Contains(gone));
+        Assert.Contains("外伝", user);
+        Assert.Contains("城下町", user);
+        TextOcrHint[] kept = masked ? [right4, far, corner] : [over, right3, below3, pixel3, right4, far, corner];
+        Assert.Equal(TextCodexPrompt.UserPrompt(t with { Hints = kept }, ImagesOf(page, t), Ctx, "ja", "ko"), user);
+    }
+
     [Fact]
     public async Task TranslateTexts_MixedResults_KeepTargetOrder()
     {

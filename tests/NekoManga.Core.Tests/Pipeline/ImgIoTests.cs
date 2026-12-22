@@ -279,6 +279,20 @@ public class ImgIoTests
         Assert.Equal(["side.json"], FilesUnder(t.Root));
     }
 
+    [Fact]
+    public void WriteAllBytesAtomic_ExistingLongerFileInNewFolder_IsReplacedEntirely()
+    {
+        // 그림·조각 PNG 바꿔치기 — 없는 폴더는 만들고, 옛 내용의 꼬리·임시 파일이 남지 않음
+        using var t = new TempDir();
+        var path = t.At("out", ".neko", "layer.png");
+        ImgIo.WriteAllBytesAtomic(path, new byte[4000]);
+
+        ImgIo.WriteAllBytesAtomic(path, [1, 2, 3]);
+
+        Assert.Equal([1, 2, 3], File.ReadAllBytes(path));
+        Assert.Equal(["layer.png"], FilesUnder(t.At("out", ".neko")));
+    }
+
     // ── 원본 그대로 복사 ──
 
     [Fact]

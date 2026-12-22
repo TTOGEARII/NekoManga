@@ -152,10 +152,12 @@ public sealed class SfxCodexSession : ISfxPageTranslator
         {
             ct.ThrowIfCancellationRequested();
             var images = TextCodexImages.Build(mat, t.Box, mask);
+            // 가린 자리에 닿는 힌트 글은 요청 글에 안 넣음 (가림이 없으면 그대로)
+            var asked = mask == null ? t : t with { Hints = Unmasked(t.Hints, mask) };
             string answer;
             try
             {
-                answer = await RunTurnAsync(() => (TextInput(page, t, images), null), ct);
+                answer = await RunTurnAsync(() => (TextInput(page, asked, images), null), ct);
             }
             // 시간 초과·전송 실패는 거절이 아님 — 까닭만 남기고 다음 대상으로 (만료·사용 한도는 던져서 부르는 쪽이 멈춤)
             catch (CodexException ex) when (!ex.AuthExpired && !ex.UsageLimit)
@@ -176,6 +178,21 @@ public sealed class SfxCodexSession : ISfxPageTranslator
         Image(DataUrl(images.CropPng)), Text(TextCodexPrompt.Image1Note(images)),
         Image(DataUrl(images.PagePng)), Text(TextCodexPrompt.Image2Note(images)),
         Text(TextCodexPrompt.UserPrompt(t, images, page.Context, _source, _target)));
+
+    /// <summary>입력: 글자 읽기 힌트·가리기 마스크(쪽 크기) / 반환: 자리를 사방 DerivedGrow px 넓혀 쪽 안으로 자른 곳에 가린 픽셀이 없는 힌트 (그림의 가림 규칙과 같음)</summary>
+    private static List<TextOcrHint> Unmasked(IReadOnlyList<TextOcrHint> hints, OpenCvSharp.Mat mask)
+    {
+        var page = new OpenCvSharp.Rect(0, 0, mask.Width, mask.Height);
+        int g = SfxMask.DerivedGrow;
+        return [.. hints.Where(h => !Touches(new OpenCvSharp.Rect(h.Box.X - g, h.Box.Y - g, h.Box.Width + 2 * g, h.Box.Height + 2 * g) & page))];
+
+        // 쪽 밖이면 빈 자리라 가린 픽셀이 없음
+        bool Touches(OpenCvSharp.Rect r)
+        {
+            using var part = new OpenCvSharp.Mat(mask, r);
+            return OpenCvSharp.Cv2.CountNonZero(part) > 0;
+        }
+    }
 
     /// <summary>입력: 읽은 답 / 반환: 거절 까닭 (쓸 수 있으면 null) — 문제·글 없음·글이 아니라는 항목·원문이 빈 항목 (Carrot 영역 길이 버리는 항목)</summary>
     private static string? Refusal(TextCodexAnswer a)

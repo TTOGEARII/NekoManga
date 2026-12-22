@@ -110,6 +110,7 @@ public class SfxRegionPlanInspectTests : IDisposable
     private readonly string? _home = Environment.GetEnvironmentVariable("NEKO_CODEX_HOME");
     private readonly string? _settings = Environment.GetEnvironmentVariable("NEKO_SETTINGS");
     private readonly FakeCodexServer _server = new();
+    private readonly TaskCompletionSource _turnStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public SfxRegionPlanInspectTests()
     {
@@ -141,6 +142,7 @@ public class SfxRegionPlanInspectTests : IDisposable
     private void OnTurn(params JsonObject[] notes) => _server.On("turn/start", async (msg, pipe) =>
     {
         await pipe.SendAsync(new JsonObject { ["id"] = JsonNode.Parse(msg.GetProperty("id").GetRawText()), ["result"] = new JsonObject { ["turn"] = new JsonObject { ["id"] = "tu1" } } }.ToJsonString());
+        _turnStarted.TrySetResult();
         foreach (var n in notes) await pipe.SendAsync(n.ToJsonString());
         return null;
     });
@@ -222,5 +224,24 @@ public class SfxRegionPlanInspectTests : IDisposable
 
         var ex = await Assert.ThrowsAsync<CodexException>(() => client.InspectAsync(SfxRegionPlan.Instructions, "plan", [1], Ct));
         Assert.Contains("model overloaded", ex.Message);
+    }
+
+
+    [Fact]
+    public async Task Inspect_Cancel_InterruptsTheTurn()
+    {
+        OnTurn();
+        await using var client = await ClientAsync();
+        using var cts = new CancellationTokenSource();
+        var run = client.InspectAsync(SfxRegionPlan.Instructions, "plan", [1], cts.Token);
+        await _turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // 턴 답을 받아 끝 알림을 기다리기 시작한 뒤에 멈춤 — 그 전이면 턴 id를 몰라 끊을 수 없음
+        await Task.Delay(300);
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        await Until(() => Requests("turn/interrupt").Any());
+        var interrupt = Requests("turn/interrupt").Single();
+        Assert.Equal(("th1", "tu1"), (Text(interrupt, "threadId"), Text(interrupt, "turnId")));
     }
 }

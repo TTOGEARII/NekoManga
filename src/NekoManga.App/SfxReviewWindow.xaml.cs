@@ -27,7 +27,7 @@ using WinSize = System.Windows.Size;
 namespace NekoManga.App;
 
 /// <summary>효과음·글 창 — 화의 효과음·제목·그림 속 글 후보를 쪽마다 보고 이번 번역에 넣을 것을 고름 (Carrot SoundEffectReviewModal)
-/// 상자 테는 종류 색, 꼬리표를 누르면 종류가 바뀜. 칩으로 한 종류만 보고, 끝난 글은 원문으로 되돌릴 수 있음
+/// 상자 테는 종류 색, 꼬리표를 누르면 종류가 바뀌고 그 상자가 골라짐. 칩으로 한 종류만 보고, 끝난 글은 원문으로 되돌릴 수 있음
 /// 상자를 누르면 고르고, 고른 상자를 다시 누르면 포함↔제외, Delete·Backspace·Esc로 지우고, 끌어 옮기고 손잡이로 크기를 바꾸고, 빈 곳을 끌어 새 상자를 그림
 /// 편집은 초안(SfxReviewDraft)에만 있다가 [번역]·[검토 완료] 때 한 번에 저장됨 (되돌리기는 곧바로 씀). DialogResult true면 Commit·Options가 참</summary>
 public partial class SfxReviewWindow
@@ -59,6 +59,7 @@ public partial class SfxReviewWindow
     private const double MoveSlop = 2;        // 이만큼(0~1000) 넘게 움직이면 누르기가 아니라 끌기
     private const double HandleReach = 12;    // 손잡이를 잡는 거리 (화면 px)
     private const int DisplayMax = 2400;      // 미리보기 그림의 긴 변 한도
+    private const int BusyRecheckEvery = 5;   // 다른 Codex 일에 막힌 로그인을 다시 확인하는 Poll 간격 (번)
     private static readonly SemaphoreSlim ThumbGate = new(3);
 
     private readonly SfxReviewDraft _draft;
@@ -74,7 +75,10 @@ public partial class SfxReviewWindow
     private BitmapSource? _source, _result;   // 지금 쪽의 원고·결과물
     private int _shownGen;                    // 쪽 그림 읽기 번호 (늦게 온 옛 그림을 버림)
     private bool _loginChecked, _resetting, _syncing, _reverting;
+    private bool _loginBusy, _loginReading;   // 로그인 확인이 다른 Codex 일에 막혔는지·확인이 도는 중인지
+    private int _busyTicks;                   // 로그인 확인이 막힌 동안의 Poll 수
     private string? _loginProblem;
+    private readonly Func<CancellationToken, Task<string?>> _loginCheck;
     private Drag _drag;
     private WinPoint _dragFrom;               // 끌기 시작 자리 (0~1000)
     private SfxBox? _dragBox;                 // 끌기 시작 때의 상자
@@ -114,14 +118,17 @@ public partial class SfxReviewWindow
         PnlLegSfx.Visibility = ChipSfx.Visibility = sfxKinds ? Visibility.Visible : Visibility.Collapsed;
         foreach (var chip in new[] { ChipAll, ChipSfx, ChipText }) chip.Checked += Chip_Checked;
         LstPages.ItemsSource = _rows;
-        SwErase.IsChecked = settings.SfxEraseSourceDefault;
+        // 효과음을 안 보는 창은 자동 걸음과 같은 그림 + 원문 지우기로 시작 (효과음 기본값을 안 따르니 기본값 저장도 숨김), Review 창은 효과음 기본값 그대로
+        if (!sfxKinds) (RbImage.IsChecked, SwErase.IsChecked, ChkSaveDefault.Visibility) = (true, true, Visibility.Collapsed);
+        else SwErase.IsChecked = settings.SfxEraseSourceDefault;
         RebuildRows();
-        _poll.Tick += (_, _) => UpdateState();
+        _poll.Tick += (_, _) => Poll();
         _poll.Start();
         // 되돌리기·저장이 파일을 쓰는 동안은 안 닫힘 (메인 창이 그 뒤에 결과를 읽음)
         Closing += (_, e) => { if (_reverting || _committing) e.Cancel = true; };
         Closed += (_, _) => { _poll.Stop(); _cts.Cancel(); };
-        _ = CheckLoginAsync(loginCheck);
+        _loginCheck = loginCheck;
+        _ = CheckLoginAsync();
     }
 
     private static Brush Frozen(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
@@ -134,13 +141,24 @@ public partial class SfxReviewWindow
         b.Background = Frozen(Color.FromArgb(0x30, c.R, c.G, c.B));
     }
 
-    /// <summary>로그인을 뒤에서 확인해 [번역]을 풀거나 까닭을 보임</summary>
-    private async Task CheckLoginAsync(Func<CancellationToken, Task<string?>> check)
+    /// <summary>로그인을 뒤에서 확인해 [번역]을 풀거나 까닭을 보임 — 다른 Codex 일이 쥐었으면 그 표시를 남김 (그 일이 끝나면 다시 확인)</summary>
+    private async Task CheckLoginAsync()
     {
-        try { _loginProblem = await check(_cts.Token); }
+        _loginReading = true;
+        try { (_loginProblem, _loginBusy) = (await _loginCheck(_cts.Token), false); }
         catch (OperationCanceledException) { return; }
-        catch (Exception ex) { _loginProblem = ex.Message; }
+        catch (NekoManga.Core.Codex.CodexBusyException ex) { (_loginProblem, _loginBusy) = (ex.Message, true); }
+        catch (Exception ex) { (_loginProblem, _loginBusy) = (ex.Message, false); }
+        finally { _loginReading = false; }
         _loginChecked = true;
+        UpdateState();
+    }
+
+    /// <summary>주기마다 — 로그인 확인이 다른 Codex 일에 막혔으면 그 일이 끝난 뒤 다시 확인하고, 상태를 맞춤</summary>
+    private void Poll()
+    {
+        // 바쁨이 풀릴 때까지는 까닭 글을 그대로 둠 (다시 확인하는 동안 글이 깜박이지 않게) — 다른 NekoManga가 쥔 바쁨은 이 앱이 못 보니 몇 번에 한 번만 다시 확인
+        if (_loginBusy && !_loginReading && ++_busyTicks % BusyRecheckEvery == 0 && _busyReason() == null && !NekoManga.Core.Codex.CodexGate.Busy) _ = CheckLoginAsync();
         UpdateState();
     }
 
@@ -349,7 +367,7 @@ public partial class SfxReviewWindow
         var tag = new Border
         {
             Background = TagBrush(b), CornerRadius = new CornerRadius(2, 2, 0, 0), Padding = new Thickness(4, 0, 4, 1), Tag = b.RegionId,
-            Child = new TextBlock { Text = TagText(b), Foreground = Brushes.White, FontSize = 11, FontWeight = FontWeights.SemiBold },
+            Child = new TextBlock { Text = SfxReviewDraft.TagText(b), Foreground = Brushes.White, FontSize = 11, FontWeight = FontWeights.SemiBold },
         };
         tag.Measure(new WinSize(double.PositiveInfinity, double.PositiveInfinity));
         double tw = tag.DesiredSize.Width, th = tag.DesiredSize.Height;
@@ -368,18 +386,6 @@ public partial class SfxReviewWindow
     /// <summary>입력: 상자 / 반환: 꼬리표 바탕 — 끝난 글은 초록, 뺀 후보는 회색, 그 밖은 종류 색</summary>
     private static Brush TagBrush(SfxDraftBox b) => b.Done ? DoneBrush : b.Included ? KindBrush(b.Kind) : ExcludedBrush;
 
-    /// <summary>입력: 종류 / 반환: 화면 이름</summary>
-    private static string KindName(string kind) => kind switch { SfxKind.Sfx => Loc.T("효과음"), TextKind.Title => Loc.T("제목"), _ => Loc.T("그림 속 글") };
-
-    /// <summary>입력: 상자 / 반환: 꼬리표 글 — 종류 이름에 끝남(자동 ✓·✓)이나 뺌을 붙임</summary>
-    private static string TagText(SfxDraftBox b)
-    {
-        string name = KindName(b.Kind);
-        // 끝난 글은 자동으로 끝냈는지, 안 끝난 글은 뺐는지
-        if (b.Done) return b.Auto ? Loc.F($"{name} · 자동 ✓") : name + " · ✓";
-        return b.Included ? name : Loc.F($"{name} · 제외");
-    }
-
     /// <summary>입력: 상자 / 반환: 지금 칩이 보이는 종류인지</summary>
     private bool InChip(SfxDraftBox b) => _chip switch { Chip.Sfx => b.Kind == SfxKind.Sfx, Chip.Text => b.Kind != SfxKind.Sfx, _ => true };
 
@@ -387,12 +393,20 @@ public partial class SfxReviewWindow
     private void Chip_Checked(object sender, RoutedEventArgs e)
     {
         _chip = ReferenceEquals(sender, ChipSfx) ? Chip.Sfx : ReferenceEquals(sender, ChipText) ? Chip.Text : Chip.All;
-        _draft.AddKind = _chip switch { Chip.Sfx => SfxKind.Sfx, Chip.Text => TextKind.Art, _ => _sfxKinds ? SfxKind.Sfx : TextKind.Art };
+        _draft.AddKind = AddKindHere();
         EndDrag(cancel: false);
         if (BoxOf(_selected) == null) _selected = null;
         DrawBoxes();
         UpdateState();
     }
+
+    /// <summary>반환: 지금 칩과 쪽의 손 상자 처음 종류 — 모두 칩은 Review면 효과음이되 그 쪽에 효과음을 못 두면 그림 속 글</summary>
+    private string AddKindHere() => _chip switch
+    {
+        Chip.Sfx => SfxKind.Sfx,
+        Chip.Text => TextKind.Art,
+        _ => _sfxKinds && (_page < 0 || _draft.CanAdd(_page, SfxKind.Sfx)) ? SfxKind.Sfx : TextKind.Art,
+    };
 
     /// <summary>상자의 종류를 다음으로 (효과음 → 제목 → 그림 속 글) — 그 쪽에 둘 수 없는 종류는 건너뜀 (끝난 글은 효과음으로 못 감)</summary>
     private void CycleKind(string id)
@@ -401,7 +415,8 @@ public partial class SfxReviewWindow
         var next = kind;
         for (int i = 0; i < 3; i++)
         {
-            next = SfxReviewDraft.NextKind(next, _sfxKinds);
+            // 제목·글 칩에서는 제목 ↔ 그림 속 글만 (효과음이 되면 칩에서 사라짐)
+            next = SfxReviewDraft.NextKind(next, _sfxKinds && _chip != Chip.Text);
             // 한 바퀴 돌면 그대로
             if (next == kind) return;
             _draft.SetKind(_page, id, next);
@@ -447,8 +462,9 @@ public partial class SfxReviewWindow
         var at = ToNorm(e.GetPosition(ImageHost));
         if (_drag == Drag.None)
         {
-            // 꼬리표 위에서는 누르는 법을, 상자 위에서는 읽은 글을 알려 줌
-            if (_tags.Any(t => t.Area.Contains(at))) { ImageHost.ToolTip = Loc.T("누르면 종류가 바뀐다냥"); return; }
+            // 꼬리표 위에서는 누르는 법(거절·되돌린 글은 자동으로 다시 안 보낸다는 것까지)을, 상자 위에서는 읽은 글을 알려 줌 — 꼬리표는 위에 그린 것부터
+            int tag = _tags.FindLastIndex(t => t.Area.Contains(at));
+            if (tag >= 0) { ImageHost.ToolTip = BoxOf(_tags[tag].Id) is { } tagged ? SfxReviewDraft.TagTip(tagged) : null; return; }
             var over = Hit(at);
             ImageHost.ToolTip = over == null ? null : string.IsNullOrWhiteSpace(over.RecognizedText) ? Loc.T("읽기 불확실") : over.RecognizedText;
             return;
@@ -469,18 +485,19 @@ public partial class SfxReviewWindow
         Shown.Where(b => at.X >= b.Box.X && at.X <= b.Box.X + b.Box.W && at.Y >= b.Box.Y && at.Y <= b.Box.Y + b.Box.H)
             .OrderByDescending(b => b.RegionId == _selected).ThenBy(b => b.Box.W * b.Box.H).FirstOrDefault();
 
-    /// <summary>누름 — 꼬리표면 종류 바꾸기, 손잡이면 크기 바꾸기, 상자면 고르고 옮기기, 빈 곳이면 새 상자 그리기 (하네스도 부름)</summary>
+    /// <summary>누름 — 꼬리표면 종류 바꾸고 고르기, 손잡이면 크기 바꾸기, 상자면 고르고 옮기기, 빈 곳이면 새 상자 그리기 (하네스도 부름)</summary>
     /// <param name="at">쪽의 0~1000 자리</param>
     /// <returns>끌기가 시작됐으면 true</returns>
     private bool BoxDown(WinPoint at)
     {
         if (_page < 0 || Busy || !_draft.Pages[_page].Ready) return false;
         _moved = false;
-        // 꼬리표를 누르면 종류만 바꿈 — 손잡이·상자보다 먼저, 위에 그린 것부터 (끌기 없음 — 작은 상자는 꼬리표가 손잡이 자리와 겹침)
+        // 꼬리표를 누르면 종류를 바꾸고 그 상자를 고름 — 손잡이·상자보다 먼저, 위에 그린 것부터 (끌기 없음 — 작은 상자는 꼬리표가 손잡이 자리와 겹침)
         for (int i = _tags.Count - 1; i >= 0; i--)
         {
             if (!_tags[i].Area.Contains(at)) continue;
             CycleKind(_tags[i].Id);
+            _selected = _tags[i].Id;   // 칩에서 빠지는 종류가 됐으면 AfterEdit가 풂
             AfterEdit();
             return false;
         }
@@ -504,8 +521,9 @@ public partial class SfxReviewWindow
             DrawBoxes();
             return true;
         }
-        // 빈 곳: 고름을 풀고 새 상자
+        // 빈 곳: 고름을 풀고 새 상자 (종류는 칩과 이 쪽에 둘 수 있는 것을 따름)
         _selected = null;
+        _draft.AddKind = AddKindHere();
         (_drag, _dragFrom, _dragBox) = (Drag.Draw, at, null);
         DrawBoxes();
         return true;
@@ -546,8 +564,16 @@ public partial class SfxReviewWindow
     {
         if (_drag == Drag.Move && !_moved && _wasSelected && _selected != null)
             _draft.Toggle(_page, _selected);   // 이미 고른 상자를 다시 누르면 포함↔제외
-        else if (_drag == Drag.Draw && _dragBox is { } r && _draft.AddBox(_page, r) is { } id)
-            _selected = id;
+        else if (_drag == Drag.Draw && _dragBox is { } r)
+        {
+            if (_draft.AddBox(_page, r) is { } id)
+            {
+                _selected = id;
+                ShowError(null);   // 그려졌으면 앞의 '제목·글만' 알림을 지움
+            }
+            // 효과음 칩인데 이 쪽에 효과음을 못 두면 알림 (그린 상자가 말없이 사라지지 않게)
+            else if (_moved && _draft.AddKind == SfxKind.Sfx && !_draft.CanAdd(_page, SfxKind.Sfx)) ShowError(Loc.T("이 쪽에는 제목·글만 그릴 수 있다냥"));
+        }
         EndDrag(cancel: false);
         AfterEdit();
     }
@@ -707,6 +733,15 @@ public partial class SfxReviewWindow
     {
         UpdateState();
         if (!BtnStart.IsEnabled || _committing) return;
+        bool image = RbImage.IsChecked == true, erase = SwErase.IsChecked == true;
+        // 끝난 글의 그림·지운 조각을 버리면 먼저 물음 — 처음 보내는 글에 원문이 비칠 수 있으면 그 물음에 덧붙음 (아니요면 창에 머묾)
+        if (_draft.SendQuestion(image, erase) is { } ask)
+        {
+            if (MessageBox.Show(this, ask, Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            // 물어보는 사이 다른 일이 시작됐으면 그만둠
+            UpdateState();
+            if (!BtnStart.IsEnabled || _committing) return;
+        }
         ShowError(null);
         SfxCommit commit;
         // 쪽마다 기록을 읽고 쓰는 일은 뒤에서 (쪽이 많은 화에서 창이 멈추지 않게) — 그동안 편집·단추를 막음
@@ -728,14 +763,13 @@ public partial class SfxReviewWindow
             ShowError(StaleText(commit.StalePages));
             return;
         }
-        bool erase = SwErase.IsChecked == true;
         if (ChkSaveDefault.IsChecked == true && _settings.SfxEraseSourceDefault != erase)
         {
             _settings.SfxEraseSourceDefault = erase;
             try { _settings.Save(); }
             catch { /* 기본값을 못 적어도 번역은 함 */ }
         }
-        (Commit, Options) = (commit, new SfxRunOptions(erase, Image: RbImage.IsChecked == true, CodexErase: RbImage.IsChecked == true));
+        (Commit, Options) = (commit, new SfxRunOptions(erase, Image: image, CodexErase: image));
         DialogResult = true;
     }
 

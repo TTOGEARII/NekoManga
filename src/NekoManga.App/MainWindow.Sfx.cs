@@ -20,6 +20,8 @@ public partial class MainWindow
     private bool _sfxRunning;
     /// <summary>효과음 창을 여는 중이거나 열려 있음 (연달아 눌러 겹쳐 열거나 그사이 결과 창을 열지 않게)</summary>
     private bool _sfxOpening;
+    /// <summary>마지막으로 연 효과음 창이 효과음도 보는지 (그 흐름의 상태 글이 '효과음'·'제목·글'을 고름)</summary>
+    private bool _sfxFlowKinds;
     private int _sfxPending, _sfxCountGen;
     private DispatcherTimer? _sfxCountTimer;
     /// <summary>다른 방식에서 런처를 보일지 — Codex가 준비됐고 글 상자(대기·끝남·거절된 것도)가 있음 (셀 때마다 다시 정함, 목록이 비면 잊음)</summary>
@@ -67,6 +69,7 @@ public partial class MainWindow
                 BtnSfx.Content = n.Pending > 0 ? $"🔊 {n.Pending}" : "🔊";   // loc:none
                 BtnSfx.Opacity = n.Pending > 0 ? 1 : 0.55;
                 UiText.Bind(BtnSfx, ToolTipProperty, () => sfxKinds ? Loc.F($"효과음·글 번역 실행 — 대기 {_sfxPending}개") : Loc.F($"제목·글 번역 실행 — 대기 {_sfxPending}개"));
+                UiText.Bind(MnuSfxRun, HeaderedItemsControl.HeaderProperty, () => sfxKinds ? Loc.T("효과음·글 번역 실행…") : Loc.T("제목·글 번역 실행…"));
             };
         }
         _sfxCountTimer.Stop();
@@ -78,7 +81,8 @@ public partial class MainWindow
     {
         // 다른 방식은 Codex가 없으면 안 보임 (파일만 봄)
         if (!sfxKinds && !CodexReady(s)) return (0, false);
-        var draft = SfxReviewDraft.Build(pages, sfxKinds);
+        // 다른 언어로 끝난 글도 대기 글로 셈
+        var draft = SfxReviewDraft.Build(pages, sfxKinds, target: s.TranslateTarget);
         // 끝난 글·거절된 글도 셈 (창에서 되돌리기·다시 보내기에 닿게)
         bool text = draft.Pages.Any(p => p.Boxes.Any(b => b.Kind != SfxKind.Sfx));
         return (draft.CandidateCount + draft.TextCandidateCount, text);
@@ -90,16 +94,18 @@ public partial class MainWindow
         : _cts != null || !BtnRun.IsEnabled ? Loc.T("다른 작업이 도는 중이다냥 — 끝난 뒤에 번역할 수 있다냥.")   // [시작]이 꺼져 있으면 번역 표 들여오기 같은 다른 일이 결과물을 쓰는 중
         : null;
 
-    /// <summary>ChatGPT 로그인을 확인함</summary>
+    /// <summary>ChatGPT 로그인을 확인함 (모델 목록은 안 받음)</summary>
     /// <returns>문제의 까닭, 로그인돼 있으면 null</returns>
+    /// <exception cref="CodexBusyException">다른 Codex 일이 문을 쥠 (창이 그 일이 끝난 뒤 다시 확인함)</exception>
     private static async Task<string?> SfxLoginProblemAsync(CancellationToken ct)
     {
         try
         {
-            var state = await Task.Run(() => new CodexAccount(App.Settings, _ => false).ReadAsync(ct, waitForGate: false), ct);
+            var state = await Task.Run(() => new CodexAccount(App.Settings, _ => false).ReadAsync(ct, waitForGate: false, withModels: false), ct);
             return state.LoggedIn ? null : Loc.T("ChatGPT 로그인이 필요하다냥 — ⚙ 설정 → 💬 번역 → ChatGPT 계정에서 로그인해 줘냥.");
         }
         catch (OperationCanceledException) { throw; }
+        catch (CodexBusyException) { throw; }
         catch (Exception ex) { return ex.Message; }
     }
 
@@ -107,18 +113,31 @@ public partial class MainWindow
     private async void BtnSfx_Click(object sender, RoutedEventArgs e)
     {
         if (_rows.Count == 0 || _sfxRunning || _sfxOpening) return;
-        if (OwnedWindows.OfType<ResultWindow>().Any()) { TxtStatus.Text = Loc.T("결과 창이 열려 있다냥 — 닫고 효과음 번역을 열어 줘냥"); return; }
+        // 작업 끝 제목 걸음이 도는 동안은 안 엶 (그 걸음이 기록·Codex 문을 쥠)
+        if (_titleRunning) { TxtStatus.Text = Loc.T("제목 자동 번역 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
+        if (OwnedWindows.OfType<ResultWindow>().Any()) { TxtStatus.Text = SfxKindsOn ? Loc.T("결과 창이 열려 있다냥 — 닫고 효과음 번역을 열어 줘냥") : Loc.T("결과 창이 열려 있다냥 — 닫고 제목·글 번역을 열어 줘냥"); return; }
         _sfxOpening = true;
         try
         {
             var pages = SfxPages();
-            bool sfxKinds = SfxKindsOn;   // 다른 방식은 제목·그림 속 글만
+            bool sfxKinds = _sfxFlowKinds = SfxKindsOn;   // 다른 방식은 제목·그림 속 글만 (이 흐름의 상태 글도 따름)
             bool codexReady = CodexReady(App.Settings);   // 준비됐으면 글 기록이 없는 쪽에도 글 상자를 그림
+            string target = App.Settings.TranslateTarget;   // 다른 언어로 끝난 글은 안 끝난 것처럼 고름
             SfxReviewDraft draft;
-            try { draft = await Task.Run(() => SfxReviewDraft.Build(pages, sfxKinds, codexReady)); }
-            catch (Exception ex) { TxtStatus.Text = Loc.T("효과음 후보를 읽지 못했다냥: ") + ex.Message; return; }
+            // 후보를 읽는 동안 상태 줄·기다림 커서로 알림 (글 기록이 있는 쪽마다 원고를 다 읽어 큰 권은 몇 초 걸림)
+            string before = TxtStatus.Text, reading = sfxKinds ? Loc.T("효과음·글 후보를 읽는 중이다냥…") : Loc.T("제목·글 후보를 읽는 중이다냥…");
+            TxtStatus.Text = reading;
+            System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+            try { draft = await Task.Run(() => SfxReviewDraft.Build(pages, sfxKinds, codexReady, target)); }
+            catch (Exception ex) { TxtStatus.Text = (sfxKinds ? Loc.T("효과음 후보를 읽지 못했다냥: ") : Loc.T("제목·글 후보를 읽지 못했다냥: ")) + ex.Message; return; }
+            finally
+            {
+                System.Windows.Input.Mouse.OverrideCursor = null;
+                // 넣어 둔 읽는 중 글이 그대로면 앞 글로 (창을 닫고 끝나도 '읽는 중'이 안 남게)
+                if (TxtStatus.Text == reading) TxtStatus.Text = before;
+            }
             // 후보를 읽는 사이 결과 창이 열렸으면 그만둠
-            if (OwnedWindows.OfType<ResultWindow>().Any()) { TxtStatus.Text = Loc.T("결과 창이 열려 있다냥 — 닫고 효과음 번역을 열어 줘냥"); return; }
+            if (OwnedWindows.OfType<ResultWindow>().Any()) { TxtStatus.Text = sfxKinds ? Loc.T("결과 창이 열려 있다냥 — 닫고 효과음 번역을 열어 줘냥") : Loc.T("결과 창이 열려 있다냥 — 닫고 제목·글 번역을 열어 줘냥"); return; }
             var window = new SfxReviewWindow(draft, sfxKinds, App.Settings, SfxBusyReason, SfxLoginCheck ?? SfxLoginProblemAsync) { Owner = this };
             bool saved = window.ShowDialog() == true;
             // 창에서 원문으로 되돌린 쪽은 결과물이 바뀜 (닫기·취소여도)
@@ -135,7 +154,7 @@ public partial class MainWindow
                 var mask = new SfxMaskWindow([.. commit.Selected.Select(p => p.Source)], job: true) { Owner = this };
                 if (mask.ShowDialog() != true || mask.Approved == null)
                 {
-                    TxtStatus.Text = Loc.T("그림 보내기를 취소했다냥 — 효과음·글 후보는 그대로다냥.");
+                    TxtStatus.Text = sfxKinds ? Loc.T("그림 보내기를 취소했다냥 — 효과음·글 후보는 그대로다냥.") : Loc.T("그림 보내기를 취소했다냥 — 제목·글 후보는 그대로다냥.");
                     RefreshSfxLauncher();
                     return;
                 }
@@ -151,7 +170,7 @@ public partial class MainWindow
     private async Task RunSfxAsync(List<SfxPageRef> pages, SfxCommit commit, SfxRunOptions options, bool sfxKinds)
     {
         if (SfxBusyReason() is { } busy) { TxtStatus.Text = busy; return; }
-        if (OwnedWindows.OfType<ResultWindow>().Any()) { TxtStatus.Text = Loc.T("결과 창이 열려 있다냥 — 닫고 효과음 번역을 열어 줘냥"); return; }
+        if (OwnedWindows.OfType<ResultWindow>().Any()) { TxtStatus.Text = sfxKinds ? Loc.T("결과 창이 열려 있다냥 — 닫고 효과음 번역을 열어 줘냥") : Loc.T("결과 창이 열려 있다냥 — 닫고 제목·글 번역을 열어 줘냥"); return; }
         bool sfx = commit.Selected.Any(p => p.Targets.Count > 0);
         var sends = TextSends(commit);
         // 보낼 것이 없으면 창의 편집만 저장한 것 ([검토 완료]) — 다른 방식의 창은 제목·글만
@@ -196,7 +215,7 @@ public partial class MainWindow
                 text = await Task.Run(() => run.RunAsync(settings, pages, sends, textOptions, progress, cts.Token));
             }
         }
-        catch (Exception ex) { TxtStatus.Text = Loc.T("효과음 번역 실패: ") + ex.Message; }
+        catch (Exception ex) { TxtStatus.Text = (sfxKinds ? Loc.T("효과음 번역 실패: ") : Loc.T("제목·글 번역 실패: ")) + ex.Message; }
         finally
         {
             _cts = null;
@@ -213,9 +232,9 @@ public partial class MainWindow
         if (outcome == null && text == null) return;
         string end = SfxEndText(outcome, text);
         TxtStatus.Text = end;
-        // 경고는 한 창에 모아 보임
+        // 경고는 한 창에 모아 보임 (창을 닫는 중이면 안 띄움 — 상태 줄은 그대로)
         var warnings = (outcome?.Warnings ?? []).Concat(text?.Warnings ?? []).ToList();
-        if (warnings.Count > 0) ShowWarnings(WarningsTitle(outcome, text, warnings.Count), end, warnings);
+        if (warnings.Count > 0 && !_closeAsking && !_closeAfterStop) ShowWarnings(WarningsTitle(outcome, text, warnings.Count), end, warnings);
     }
 
     /// <summary>끝 상태의 글 (Carrot: 완료·부분 완료·실패·취소)</summary>
@@ -249,7 +268,7 @@ public partial class MainWindow
     private static List<TextSend> TextSends(SfxCommit commit) =>
         [.. commit.Selected.SelectMany(p => (p.Texts ?? []).Select(t => new TextSend(new SfxPageRef(p.OutPath, p.Source, p.PageIndex), t.RegionId, t.Kind, t.Box, t.RecognizedText, Auto: false, t.Redo)))];
 
-    /// <summary>작업의 경고를 따로 보임 (상태 줄은 한 줄이라) — 닫을 때까지 기다림</summary>
+    /// <summary>작업의 경고를 따로 보임 (상태 줄은 한 줄이라) — 닫을 때까지 기다림, 경고가 없으면 머리 글만 (알림)</summary>
     /// <param name="title">창 이름</param>
     /// <param name="head">위의 굵은 글 (끝 상태)</param>
     private void ShowWarnings(string title, string head, IReadOnlyList<string> warnings)
@@ -259,6 +278,8 @@ public partial class MainWindow
             Text = string.Join(Environment.NewLine, warnings), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Width = 620, MaxHeight = 380, BorderThickness = new Thickness(0),
         };
+        // 알림만이면 목록 칸 없이
+        if (warnings.Count == 0) text.Visibility = Visibility.Collapsed;
         var top = new TextBlock { Text = head, TextWrapping = TextWrapping.Wrap, MaxWidth = 620, Margin = new Thickness(0, 0, 0, 10), FontWeight = FontWeights.SemiBold };
         top.SetResourceReference(TextBlock.ForegroundProperty, "NekoText");
         var ok = new Button { Content = Loc.T("확인"), IsDefault = true, IsCancel = true, Padding = new Thickness(16, 6, 16, 6), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
@@ -277,6 +298,8 @@ public partial class MainWindow
     private void SfxPrepareMask_Click(object sender, RoutedEventArgs e)
     {
         if (_rows.Count == 0 || _sfxRunning || _sfxOpening) return;
+        // 작업 끝 제목 걸음이 도는 동안은 안 엶 (그 걸음은 시작할 때의 가림으로 보냄)
+        if (_titleRunning) { TxtStatus.Text = Loc.T("제목 자동 번역 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
         _sfxOpening = true;
         try { new SfxMaskWindow([.. _rows.Select(r => r.Path)], job: false) { Owner = this }.ShowDialog(); }
         finally { _sfxOpening = false; }

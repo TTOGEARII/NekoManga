@@ -11,6 +11,9 @@ public static class TextKind
     public const string Title = "title";
     /// <summary>그림 속 글</summary>
     public const string Art = "art";
+
+    /// <summary>입력: 종류 / 반환: 화면 이름 (제목, 그 밖은 그림 속 글)</summary>
+    public static string Shown(string kind) => kind == Title ? Loc.T("제목") : Loc.T("그림 속 글");
 }
 
 /// <summary>제목 묶음의 한 조각 — 묶음 안 글 상자 하나와 거기서 읽은 글 (번역 요청에 힌트로 보냄)</summary>
@@ -35,7 +38,8 @@ public sealed record TextKindOverride(string RegionId, string Kind, DateTime Upd
 
 /// <summary>번역·그림이 끝난 후보 → 결과 블록</summary>
 /// <param name="Auto">작업이 자동으로 보낸 것 (창에서 보냈으면 false)</param>
-public sealed record TextResolved(string RegionId, string BlockId, bool Auto, DateTime ResolvedAt);
+/// <param name="Target">결과를 넣은 목표 언어 (빈 값은 이 칸이 없던 옛 결과 — 기록의 <see cref="TextSidecar.Target"/>을 따름)</param>
+public sealed record TextResolved(string RegionId, string BlockId, bool Auto, DateTime ResolvedAt, string Target = "");
 
 /// <summary>거절·실패한 상자 — 다음 작업이 자동으로 다시 보내지 않음</summary>
 public sealed record TextRefusal(SfxBox Box, string Reason, DateTime At);
@@ -97,6 +101,8 @@ public sealed record TextSidecar
     public IReadOnlyList<TextSfxMove> SfxMoves { get; init; } = [];
     /// <summary>번역본 가져오기 작업이 켬 — 글을 얹지 않음 (파일은 둠)</summary>
     public bool Off { get; init; }
+    /// <summary>마지막으로 결과를 넣은 목표 언어 — 결과마다의 언어가 없는 옛 결과가 따름 (빈 값은 이 칸이 없던 옛 기록 — 지금 목표 언어와 같은 것으로 봄)</summary>
+    public string Target { get; init; } = "";
 
     /// <summary>얹을 결과(블록·지운 조각)가 있는지 — 꺼진 기록은 없는 셈</summary>
     [JsonIgnore]
@@ -157,9 +163,9 @@ public sealed record TextSidecar
     /// <param name="used">이미 쓰인 id들 — 다른 머리말의 것은 안 셈</param>
     internal static string NextId(string head, IEnumerable<string> used) => IdOf(head, MaxNumber(head, used) + 1);
 
-    /// <summary>이번 작업이 찾은 후보로 기록을 다시 지음 — 옛 후보와 같은 종류이고 상자가 IoU 0.5 이상 겹치면 옛 id를 이어받고, 나머지는 새 id(T001…)</summary>
+    /// <summary>이번 작업이 찾은 후보로 기록을 다시 지음 — 옛 후보와 같은 종류(손댄 안 끝난 후보는 종류 상관없이)이고 상자 IoU ≥ ReuseIou면 옛 id를 이어받고, 나머지는 새 id(T001…)</summary>
     /// <remarks>이어받은 후보의 고침·뺀 표시·효과음으로 옮긴 것은 남고 사라진 후보의 것은 버림. 끝난 후보(끝난 표시가 있는 것)는 못 찾아도 옛 자리에 그 고침과 함께 남음.
-    /// 손 상자·결과·지운 조각·거절·숨긴 대사·Off는 그대로.
+    /// 손 상자·결과·지운 조각·거절·숨긴 대사·Off·Target은 그대로.
     /// 새 번호는 결과가 가리키는 번호 뒤로 이음 (사라진 후보의 결과가 남아 있으므로 그 번호를 새 후보에 주면 새 후보가 끝난 것으로 보임).
     /// Auto·TitlePage·Hints는 이번에 찾은 값 (못 찾아 옛 자리에 남긴 끝난 후보는 옛 값). 같은 것을 또 찾으면 같은 기록이 됨 (러너가 옛 것과 견줘 다를 때만 씀)</remarks>
     /// <param name="old">이 쪽의 옛 기록 (주인이 맞는 것), 없으면 null</param>
@@ -167,7 +173,7 @@ public sealed record TextSidecar
     /// <param name="found">이번에 찾은 후보 (id는 무시)</param>
     internal static TextSidecar WithFound(TextSidecar? old, string source, IReadOnlyList<TextRegion> found)
     {
-        var reused = Reuse(old?.Regions ?? [], found);
+        var reused = Reuse(old, found);
         int n = old == null ? 0 : MaxNumber(FoundIdHead, old.Regions.Select(g => g.Id).Concat(old.ManualRegions.Select(m => m.Id))
             .Concat(old.ResolvedRegions.Select(d => d.RegionId)).Concat(old.Blocks.Select(b => b.RegionId)));
         var regions = new List<TextRegion>(found.Count);
@@ -198,25 +204,44 @@ public sealed record TextSidecar
             HiddenDialogue = old.HiddenDialogue,
             SfxMoves = [.. old.SfxMoves.Where(m => alive.Contains(m.RegionId))],
             Off = old.Off,
+            Target = old.Target,
         };
     }
 
-    /// <summary>찾은 후보마다 이어받을 옛 id를 정함 — 같은 종류이고 IoU 0.5 이상인 쌍을 더 겹친 것부터 짝지음 (옛 id는 한 번만)</summary>
+    /// <summary>찾은 후보마다 이어받을 옛 id를 정함 — 같은 종류이고 IoU ≥ ReuseIou인 쌍을 더 겹친 것부터 짝지은 뒤,
+    /// 짝 없는 옛 후보 가운데 사용자가 손댄 것(뺌·상자·종류 고침·효과음으로 옮김)은 안 끝났으면 종류와 상관없이 같은 규칙으로 짝지음 (옛 id는 한 번만)</summary>
+    /// <param name="old">옛 기록, 없으면 null</param>
+    /// <param name="found">이번에 찾은 후보</param>
     /// <returns>찾은 후보와 같은 차례의 id, 이어받을 것이 없으면 null</returns>
-    private static string?[] Reuse(IReadOnlyList<TextRegion> old, IReadOnlyList<TextRegion> found)
+    internal static string?[] Reuse(TextSidecar? old, IReadOnlyList<TextRegion> found)
+    {
+        var ids = new string?[found.Count];
+        if (old == null) return ids;
+        var taken = new HashSet<int>();
+        Pair(old.Regions, found, ids, taken, (f, o) => f.Kind == o.Kind);
+        // 제목 쪽 판정이 바뀌어 종류가 달라져도 손댄 후보의 표시가 안 버려지게 (끝난 후보는 옛 자리에 남으니 뺌)
+        var marked = old.DismissedRegionIds.Concat(old.RegionOverrides.Select(o => o.RegionId)).Concat(old.KindOverrides.Select(k => k.RegionId))
+            .Concat(old.SfxMoves.Select(m => m.RegionId)).Except(old.ResolvedRegions.Select(d => d.RegionId), StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+        Pair(old.Regions, found, ids, taken, (_, o) => marked.Contains(o.Id));
+        return ids;
+    }
+
+    /// <summary>짝 없는 찾은 후보와 안 쓴 옛 후보 가운데 조건에 맞고 IoU ≥ ReuseIou인 쌍을 더 겹친 것부터 짝지음</summary>
+    /// <param name="ids">찾은 후보마다 이어받은 id (채움)</param>
+    /// <param name="taken">이미 쓴 옛 후보의 차례 (채움)</param>
+    /// <param name="fits">찾은 후보와 옛 후보가 짝이 될 수 있는지</param>
+    private static void Pair(IReadOnlyList<TextRegion> old, IReadOnlyList<TextRegion> found, string?[] ids, HashSet<int> taken, Func<TextRegion, TextRegion, bool> fits)
     {
         var pairs = new List<(double Iou, int Found, int Old)>();
         for (int i = 0; i < found.Count; i++)
             for (int j = 0; j < old.Count; j++)
             {
+                if (!fits(found[i], old[j])) continue;
                 double iou = Iou(found[i].Box, old[j].Box);
-                if (found[i].Kind == old[j].Kind && iou >= ReuseIou) pairs.Add((iou, i, j));
+                if (iou >= ReuseIou) pairs.Add((iou, i, j));
             }
-        var ids = new string?[found.Count];
-        var taken = new HashSet<int>();
         foreach (var (_, i, j) in pairs.OrderByDescending(p => p.Iou).ThenBy(p => p.Found).ThenBy(p => p.Old))
             if (ids[i] == null && taken.Add(j)) ids[i] = old[j].Id;
-        return ids;
     }
 
     /// <summary>기록을 그대로 씀 (임시 파일 뒤 바꿔치기)</summary>

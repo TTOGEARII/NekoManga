@@ -35,7 +35,7 @@ internal static class LetterLayers
     /// <param name="baseBgr">그 파일에서 읽은 그림 (BGR, 직접 고침 → 재는 그림)</param>
     /// <returns>그리는 그림과 대사 뒤에 얹을 효과음·글 (호출자가 해제), 효과음·글이 없으면 둘 다 null</returns>
     /// <param name="font">글꼴로 그리는 효과음·글 블록의 글꼴, 없으면 기본</param>
-    /// <exception cref="IOException">손질·효과음·글 파일이 끝내 쥐여 있음</exception>
+    /// <exception cref="IOException">손질·효과음·글 파일이 끝내 쥐여 있음, 글 그림은 잠금 아닌 까닭으로 못 읽음도</exception>
     internal static LetterDraw ApplyBeside(string basePath, string source, Mat baseBgr, string? font = null)
     {
         if (baseBgr.Empty() || baseBgr.Type() != MatType.CV_8UC3) return new LetterDraw(null, null);
@@ -46,7 +46,7 @@ internal static class LetterLayers
     }
 
     /// <summary>base 옆의 효과음과 글을 합친 것 (깨진 기록은 저마다 없는 셈)</summary>
-    /// <exception cref="IOException">기록·그림이 끝내 쥐여 있음</exception>
+    /// <exception cref="IOException">기록·그림이 끝내 쥐여 있음, 글 그림은 잠금 아닌 까닭으로 못 읽음도</exception>
     private static SfxOverlay? SfxBeside(string basePath, string source, Mat baseBgr, string? font)
     {
         if (SfxFiles.Beside(basePath) is not { } files) return null;

@@ -88,7 +88,7 @@
                         <ui:Button x:Name="BtnSfx" Content="🔊" Click="BtnSfx_Click" Padding="8,1" Margin="0,0,6,0" FontSize="12" Visibility="Collapsed" ToolTip="효과음·글 번역 실행">
                             <ui:Button.ContextMenu>
                                 <ContextMenu>
-                                    <MenuItem Header="효과음·글 번역 실행…" Click="BtnSfx_Click"/>
+                                    <MenuItem x:Name="MnuSfxRun" Header="효과음·글 번역 실행…" Click="BtnSfx_Click"/>
                                     <MenuItem Header="보내기 전 가리기 미리 편집…" Click="SfxPrepareMask_Click"/>
                                 </ContextMenu>
                             </ui:Button.ContextMenu>

@@ -9,7 +9,7 @@ using OpenCvSharp;
 
 namespace NekoManga.Core.Tests;
 
-/// <summary>글 보내기(TextSendRun): 제목·그림 속 글을 번역 → 그림 → 지우기 한 뒤 다 됐을 때만 기록·파일·결과물에 넣음 — 거절 기억·멈춤·창에서 보낸 것의 겹침·되돌리기 (가짜 번역기·그림 도구·지우개)</summary>
+/// <summary>글 보내기(TextSendRun): 제목·그림 속 글을 번역 → 지우기 → 그림 한 뒤 다 됐을 때만 기록·파일·결과물에 넣음 — 거절 기억·멈춤·창에서 보낸 것의 겹침·되돌리기 (가짜 번역기·그림 도구·지우개)</summary>
 public class TextSendRunTests
 {
     internal const int W = 200, H = 300;
@@ -370,7 +370,7 @@ public class TextSendRunTests
         var ran = await Run(t, [a], images: images);
 
         Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
-        Assert.Empty(images.Erases);   // 그림이 안 되면 지우지 않음
+        Assert.Single(images.Erases);   // 지우기가 먼저 — 그림이 안 되면 지운 조각은 버림
         var saved = Record(a);
         Assert.Empty(saved.Blocks);
         Assert.Empty(saved.ResolvedRegions);
@@ -378,7 +378,22 @@ public class TextSendRunTests
         var refusal = saved.Refused.Single();
         Assert.Equal((TitleBox, "그림 도구가 거절했다"), (refusal.Box, refusal.Reason));
         Assert.Equal(Without(before, t, json), Without(Snapshot(t.Root), t, json));   // 기록 말고는 그대로
-        Assert.Equal(["00.png: 제목·글 T001은 원문 그대로 뒀다냥 — 그림 도구가 거절했다"], ran.Outcome.Warnings);
+        Assert.Equal(["00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: ChatGPT가 그림을 내지 않았다냥 — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task Run_DrawAnswerUnusable_RefusedWithThePlainReason()
+    {
+        // 받은 그림을 쓸 수 없는 그림 걸음의 실패(까닭 없는 효과음 글)는 경고에 글 길의 까닭으로 — 기록에는 원래 글
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var images = new FakeImages { DrawFails = _ => new SfxDrawException("효과음 그림의 단색 바탕을 못 찾았다냥.") };
+
+        var ran = await Run(t, [a], images: images);
+
+        Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal("효과음 그림의 단색 바탕을 못 찾았다냥.", Record(a).Refused.Single().Reason);
+        Assert.Equal(["00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 받은 그림을 쓸 수 없었다냥 — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
     }
 
     [Fact]
@@ -393,7 +408,7 @@ public class TextSendRunTests
         var ran = await Run(t, [a], images: images);
 
         Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
-        Assert.Single(images.Draws);   // 그렸지만 버림
+        Assert.Empty(images.Draws);   // 못 지우면 나누기·그림 요청을 안 씀
         Assert.False(File.Exists(LayerPath(a)));
         var saved = Record(a);
         Assert.Empty(saved.Blocks);
@@ -428,7 +443,7 @@ public class TextSendRunTests
         var saved = Record(a);
         Assert.Empty(saved.Blocks);
         Assert.Equal((TitleBox, "생성된 배경을 작업 영역에 맞춰도 원본 경계가 맞지 않아 보류했다냥."), (saved.Refused.Single().Box, saved.Refused.Single().Reason));
-        Assert.Equal(["00.png: 제목·글 T001은 원문 그대로 뒀다냥 — 생성된 배경을 작업 영역에 맞춰도 원본 경계가 맞지 않아 보류했다냥."], ran.Outcome.Warnings);
+        Assert.Equal(["00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 지운 바탕이 원본과 안 맞아 넣지 않았다냥 — ⚙ 설정의 '지운 바탕이 원본과 어긋나도 제목 넣기'를 켜면 넣는다냥 — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
         Assert.Equal(Without(before, t, json), Without(Snapshot(t.Root), t, json));
     }
 
@@ -491,9 +506,9 @@ public class TextSendRunTests
     };
 
     [Theory]
-    [InlineData(false, 40, 0, 1, "00.png: 제목·글 T001은 원문 그대로 뒀다냥 — 생성된 배경을 작업 영역에 맞춰도 원본 경계가 맞지 않아 보류했다냥.")]
-    [InlineData(true, 40, 1, 0, "00.png: 제목·글 T001은 원본과 잘 맞지 않지만 넣었다냥 — 글자 둘레에 이음새가 보일 수 있다냥.")]
-    [InlineData(true, 70, 0, 1, "00.png: 제목·글 T001은 원문 그대로 뒀다냥 — 생성된 배경을 작업 영역에 맞춰도 원본 경계가 맞지 않아 보류했다냥.")]
+    [InlineData(false, 40, 0, 1, "00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 지운 바탕이 원본과 안 맞아 넣지 않았다냥 — ⚙ 설정의 '지운 바탕이 원본과 어긋나도 제목 넣기'를 켜면 넣는다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData(true, 40, 1, 0, "00.png: 제목 「タイトル」 — 원본과 잘 맞지 않지만 넣었다냥 — 글자 둘레에 이음새가 보일 수 있다냥.")]
+    [InlineData(true, 70, 0, 1, "00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 지운 바탕이 원본과 안 맞아 넣지 않았다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
     public async Task Run_ZoneTitleThatDoesNotFit_PlacedWithASeamWarningOnlyWhenAskedAndNearEnough(bool place, int dim, int done, int refused, string warning)
     {
         // 글자 자리가 있는 제목의 못 맞춤: 끄면 거절로 남기고, 켜면 가장 덜 틀린 틀로 넣고 오차가 뚜렷하면 이음새를 알림 — 그 틀도 둘레 오차가 한도를 넘으면 끈 것과 같은 거절
@@ -507,8 +522,8 @@ public class TextSendRunTests
         Assert.Equal(done == 1, File.Exists(PatchPath(a)));
     }
 
-    /// <summary>이음새 경고 글 (쪽 이름과 후보 id가 든 꼴)</summary>
-    private const string SeamWarning = "00.png: 제목·글 T001은 원본과 잘 맞지 않지만 넣었다냥 — 글자 둘레에 이음새가 보일 수 있다냥.";
+    /// <summary>이음새 경고 글 (쪽 이름과 종류·읽은 글이 든 꼴)</summary>
+    private const string SeamWarning = "00.png: 제목 「タイトル」 — 원본과 잘 맞지 않지만 넣었다냥 — 글자 둘레에 이음새가 보일 수 있다냥.";
 
     [Theory]
     [InlineData(10, false)]
@@ -540,13 +555,13 @@ public class TextSendRunTests
         var ran = await Run(t, [a], images: Unfittable(), options: new TextRunOptions(true, true, PlaceUnfitted: true));
 
         Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
-        Assert.Equal(["00.png: 제목·글 T001은 원문 그대로 뒀다냥 — 생성된 배경을 작업 영역에 맞춰도 원본 경계가 맞지 않아 보류했다냥."], ran.Outcome.Warnings);
+        Assert.Equal(["00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 지운 바탕이 원본과 안 맞아 넣지 않았다냥 — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
         Assert.False(File.Exists(PatchPath(a)));
     }
 
     [Theory]
-    [InlineData(false, 0, 1, "00.png: 제목·글 T001은 원문 그대로 뒀다냥 — 생성된 배경의 구도·경계가 원본과 맞지 않아 적용하지 못했다냥.")]
-    [InlineData(true, 1, 0, "00.png: 제목·글 T001은 원본과 잘 맞지 않지만 넣었다냥 — 글자 둘레에 이음새가 보일 수 있다냥.")]
+    [InlineData(false, 0, 1, "00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 지운 바탕이 원본과 안 맞아 넣지 않았다냥 — ⚙ 설정의 '지운 바탕이 원본과 어긋나도 제목 넣기'를 켜면 넣는다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData(true, 1, 0, "00.png: 제목 「タイトル」 — 원본과 잘 맞지 않지만 넣었다냥 — 글자 둘레에 이음새가 보일 수 있다냥.")]
     public async Task Run_ZoneTitleMisaligned_PlacedWithASeamWarningOnlyWhenAsked(bool place, int done, int refused, string warning)
     {
         // 조각 안에 가린 픽셀이 없는 글자 자리 제목에 많이 밀린 답: 끄면 어긋남으로 거절, 켜면 넣고 이음새를 알림
@@ -578,12 +593,15 @@ public class TextSendRunTests
     }
 
     [Theory]
-    [InlineData("moved")]
-    [InlineData("noHints")]
-    [InlineData("art")]
-    public async Task Run_NoLetteringZone_PlaceUnfittedChangesNothing(string kind)
+    [InlineData("moved", "제목", true)]
+    [InlineData("noHints", "제목", true)]
+    [InlineData("art", "그림 속 글", true)]
+    [InlineData("moved", "제목", false)]
+    [InlineData("noHints", "제목", false)]
+    [InlineData("art", "그림 속 글", false)]
+    public async Task Run_NoLetteringZone_PlaceUnfittedChangesNothing(string kind, string shown, bool place)
     {
-        // 상자를 고친 제목·줄 상자 없는 제목·그림 속 글은 넣기 선택을 안 봄 — 같은 답이 그대로 못 맞춤으로 거절됨
+        // 상자를 고친 제목·줄 상자 없는 제목·그림 속 글은 넣기 선택을 안 봄 — 같은 답이 그대로 못 맞춤으로 거절되고, 설정을 켜도 안 넣으니 설정 안내도 없음
         using var t = new TempDir();
         Func<TextSidecar, TextSidecar> fill = kind switch
         {
@@ -593,10 +611,11 @@ public class TextSendRunTests
         };
         var a = Page(t, 0, fill);
 
-        var ran = await Run(t, [a], images: Unfittable(), options: new TextRunOptions(true, true, PlaceUnfitted: true));
+        var ran = await Run(t, [a], images: Unfittable(), options: new TextRunOptions(true, true, PlaceUnfitted: place));
 
         Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
-        Assert.Equal(["00.png: 제목·글 T001은 원문 그대로 뒀다냥 — 생성된 배경을 작업 영역에 맞춰도 원본 경계가 맞지 않아 보류했다냥."], ran.Outcome.Warnings);
+        Assert.Equal([$"00.png: {shown} 「タイトル」 — 원문 그대로 뒀다냥: 지운 바탕이 원본과 안 맞아 넣지 않았다냥 — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
+        Assert.Equal("생성된 배경을 작업 영역에 맞춰도 원본 경계가 맞지 않아 보류했다냥.", Record(a).Refused.Single().Reason);   // 기록에는 원래 까닭
         Assert.False(File.Exists(PatchPath(a)));
     }
 
@@ -628,7 +647,7 @@ public class TextSendRunTests
         Assert.Equal((0, 0), (ran.Texts.Starts, ran.Images.Starts));
         var refusal = Record(a).Refused.Single();
         Assert.Equal((strip, "너무 길쭉해 Codex로 못 지웠다냥."), (refusal.Box, refusal.Reason));
-        Assert.Equal(["00.png: 제목·글 T001은 원문 그대로 뒀다냥 — 너무 길쭉해 Codex로 못 지웠다냥."], ran.Outcome.Warnings);
+        Assert.Equal(["00.png: 그림 속 글 「タイトル」 — 원문 그대로 뒀다냥: 상자가 너무 길쭉해 지울 수 없었다냥 — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
     }
 
     [Fact]
@@ -647,6 +666,7 @@ public class TextSendRunTests
         Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
         Assert.Equal((0, 0), (ran.Texts.Starts, ran.Images.Starts));
         Assert.Equal("지울 수 있는 자리가 없다냥.", Record(a).Refused.Single().Reason);
+        Assert.Equal(["00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 가림·다른 결과를 빼면 지울 자리가 없었다냥 — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
     }
 
     /// <summary>쪽 가운데의 세로 상자</summary>
@@ -921,7 +941,7 @@ public class TextSendRunTests
         var ran = await Run(t, [a], [done, Window(a)]);
 
         Assert.Equal((0, 0, 2, false, null), Counts(ran.Outcome));
-        Assert.Equal("00.png: 제목·글 T002은 이미 끝나 다시 보내지 않았다냥.", ran.Outcome.Warnings[0]);
+        Assert.Equal("00.png: 그림 속 글 「看板」 — 이미 끝나 다시 보내지 않았다냥.", ran.Outcome.Warnings[0]);
         Assert.Equal(2, ran.Outcome.Warnings.Count);
     }
 
@@ -975,7 +995,7 @@ public class TextSendRunTests
         Assert.Equal(0, ran.Images.Starts);
         Assert.Equal(before, Snapshot(t.Root));   // 거절로 안 남김
         // 세션의 경고 줄은 안 쓰고 못 받은 까닭만 한 번
-        Assert.Equal(["00.png: 제목·글 T001은 원문 그대로 뒀다냥 — Codex 답을 기다리다 시간을 넘겼다냥."], ran.Outcome.Warnings);
+        Assert.Equal(["00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: Codex 답을 기다리다 시간을 넘겼다냥."], ran.Outcome.Warnings);
     }
 
     [Fact]
@@ -1023,13 +1043,62 @@ public class TextSendRunTests
         var pages = Enumerable.Range(0, 3).Select(i => Page(t, i)).ToList();
         var images = new FakeImages { DrawFails = _ => new CodexException("Codex 답을 기다리다 시간을 넘겼다냥.") };
 
-        var ran = await Run(t, pages, images: images);
+        var ran = await Run(t, pages, images: images, options: new TextRunOptions(true, false));   // 그림만 (지우기를 켜면 지우기가 먼저 — Run_ErasesTimeOutTwice_StopsBeforeDrawing)
 
         Assert.Equal(2, images.Draws.Count);   // 셋째는 안 그림
         Assert.Equal((0, 0, 2, true), (ran.Outcome.Done, ran.Outcome.Refused, ran.Outcome.Failed, ran.Outcome.Stopped));
         Assert.NotNull(ran.Outcome.Error);
         Assert.Contains(ran.Outcome.Error, ran.Outcome.Warnings);
         Assert.All(pages, p => Assert.Empty(Record(p).Refused));   // 시간 초과는 거절로 안 남김
+    }
+
+    [Fact]
+    public async Task Run_ErasesTimeOutTwice_StopsBeforeDrawing()
+    {
+        // 지우기가 그림보다 먼저 — 멈춘 그림 서버는 지우기 답이 잇달아 안 와 남은 것을 안 보내고, 못 지운 것은 그리지도 않음
+        using var t = new TempDir();
+        var pages = Enumerable.Range(0, 3).Select(i => Page(t, i)).ToList();
+        var images = new FakeImages { Erased = (_, _) => throw new CodexException("Codex 답을 기다리다 시간을 넘겼다냥.") };
+
+        var ran = await Run(t, pages, images: images);
+
+        Assert.Equal(2, images.Erases.Count);   // 셋째는 안 보냄
+        Assert.Empty(images.Draws);
+        Assert.Equal((0, 0, 2, true), (ran.Outcome.Done, ran.Outcome.Refused, ran.Outcome.Failed, ran.Outcome.Stopped));
+        Assert.Contains(ran.Outcome.Error, ran.Outcome.Warnings);
+        Assert.All(pages, p => Assert.Empty(Record(p).Refused));
+    }
+
+    [Fact]
+    public async Task Run_ErasedButDrawsTimeOutTwice_StopsDrawing()
+    {
+        // 지우기는 되고 그림만 시간을 넘기는 서버도 잇단 실패로 셈 — 지운 답은 잇단 실패를 안 끊음 (그림이 끝나야 끊음)
+        using var t = new TempDir();
+        var pages = Enumerable.Range(0, 3).Select(i => Page(t, i)).ToList();
+        var images = new FakeImages { DrawFails = _ => new CodexException("Codex 답을 기다리다 시간을 넘겼다냥.") };
+
+        var ran = await Run(t, pages, images: images);
+
+        Assert.Equal((2, 2), (images.Erases.Count, images.Draws.Count));   // 셋째는 안 보냄
+        Assert.Equal((0, 0, 2, true), (ran.Outcome.Done, ran.Outcome.Refused, ran.Outcome.Failed, ran.Outcome.Stopped));
+        Assert.Contains(ran.Outcome.Error, ran.Outcome.Warnings);
+        Assert.All(pages, p => Assert.Empty(Record(p).Refused));   // 시간 초과는 거절로 안 남김
+    }
+
+    [Fact]
+    public async Task Run_ErasedAndPlannedButDrawsTimeOutTwice_StopsDrawing()
+    {
+        // 나누기를 거치는 긴 제목도 — 나누기 답은 잇단 실패를 안 끊음 (그림이 끝나야 끊음)
+        using var t = new TempDir();
+        var pages = Enumerable.Range(0, 3).Select(i => Page(t, i, r => r with { Regions = [r.Regions[0] with { Box = WideBox }] })).ToList();
+        var images = new FakeImages { DrawFails = _ => new CodexException("Codex 답을 기다리다 시간을 넘겼다냥.") };
+
+        var ran = await Run(t, pages, images: images);
+
+        Assert.Equal((2, 2, 2), (images.Erases.Count, images.Plans.Count, images.Draws.Count));   // 셋째는 안 보냄
+        Assert.Equal((0, 0, 2, true), (ran.Outcome.Done, ran.Outcome.Refused, ran.Outcome.Failed, ran.Outcome.Stopped));
+        Assert.Contains(ran.Outcome.Error, ran.Outcome.Warnings);
+        Assert.All(pages, p => Assert.Empty(Record(p).Refused));
     }
 
     [Fact]
@@ -1098,7 +1167,7 @@ public class TextSendRunTests
         Assert.Equal((0, 0, 1, false, null), Counts(ran.Outcome));
         Assert.Equal(before, Snapshot(t.Root));
         Assert.Equal(stalePrev, File.Exists(LetterSidecar.AsidePathFor(a.OutPath)));
-        Assert.Contains(ran.Outcome.Warnings, w => w.StartsWith("00.png: 제목·글 T001은 원문 그대로 뒀다냥", StringComparison.Ordinal) && w.Contains("기록을 쓰지 못함"));
+        Assert.Contains(ran.Outcome.Warnings, w => w.StartsWith("00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: ", StringComparison.Ordinal) && w.Contains("기록을 쓰지 못함"));
     }
 
     [Fact]
@@ -1269,6 +1338,7 @@ public class TextSendRunTests
         Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
         Assert.Empty(Record(a).Blocks);
         Assert.Equal(TitleBox, Record(a).Refused.Single().Box);
+        Assert.Equal(["00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 원문 글자를 찾지 못했다냥. — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);   // 지우기 걸음의 글은 그대로
         Assert.Equal(Without(before, t, json), Without(Snapshot(t.Root), t, json));
     }
 
@@ -1287,6 +1357,41 @@ public class TextSendRunTests
         Assert.Equal((1, 1, 0, false, null), Counts(ran.Outcome));
         Assert.Equal(255, Blue(a.OutPath, 48, 60));   // T001 원문은 지워짐
         Assert.Equal(Ink, Blue(a.OutPath, 100, 120));   // T002 원문은 T001 지울 자리 안에서도 그대로
+    }
+
+    [Fact]
+    public async Task Run_TwoTitlesOnAPage_NoLetteringZone_RefusedOneStaysWhole()
+    {
+        // 글자 자리 없이 지울 네모를 통째로 지우는 제목도 안 겹치는 곁 제목(T002)이 거절되면 그 획을 지울 네모 안에서도 건드리지 않음
+        using var t = new TempDir();
+        var below = new SfxBox(100, 390, 800, 200);   // 쪽 픽셀 (20,117)–(180,177) — T001 지울 자리(…121)에 걸침
+        var a = Page(t, 0, r => r with { Regions = [r.Regions[0] with { Hints = null }, new TextRegion("T002", TextKind.Title, below, "副題", Auto: true, TitlePage: true)] },
+            paint: m => m.Rectangle(new Rect(40, 119, 120, 20), Scalar.All(Ink), -1));
+        var texts = new FakeTexts { Answer = (page, x) => x.RegionId == "T002" ? FakeTexts.Miss(x, true, "ChatGPT가 읽을 글이 없다고 답했다냥.") : FakeTexts.Good(page, x) };
+
+        var ran = await Run(t, [a], texts: texts);
+
+        Assert.Equal((1, 1, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal(255, Blue(a.OutPath, 48, 60));   // T001 원문은 지워짐
+        Assert.Equal(Ink, Blue(a.OutPath, 100, 120));   // T002 원문은 T001 지울 자리 안에서도 그대로
+    }
+
+    [Fact]
+    public async Task Run_TwoOverlappingAutoTitles_RefusedOneKeepsItsStrokesInTheOverlap()
+    {
+        // 자동끼리는 서로 겹쳐도 둘 다 보내니 곁 상자로 둠 — 거절된 제목(T002)의 원문은 넣은 제목(T001)과 겹친 자리에서도 그대로
+        using var t = new TempDir();
+        var below = new SfxBox(100, 350, 800, 200);   // 쪽 픽셀 (20,105)–(180,165) — T001(…120)과 서로 겹침
+        var a = Page(t, 0, r => r with { Regions = [r.Regions[0] with { Hints = null }, new TextRegion("T002", TextKind.Title, below, "副題", Auto: true, TitlePage: true)] },
+            paint: m => m.Rectangle(new Rect(40, 108, 120, 40), Scalar.All(Ink), -1));   // T002 원문 — 위쪽은 T001 상자 안
+        var texts = new FakeTexts { Answer = (page, x) => x.RegionId == "T002" ? FakeTexts.Miss(x, true, "ChatGPT가 읽을 글이 없다고 답했다냥.") : FakeTexts.Good(page, x) };
+
+        var ran = await Run(t, [a], texts: texts);
+
+        Assert.Equal((1, 1, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal(["T001"], Record(a).ResolvedRegions.Select(d => d.RegionId));
+        Assert.Equal(255, Blue(a.OutPath, 48, 60));   // T001 원문은 지워짐
+        Assert.Equal(Ink, Blue(a.OutPath, 100, 112));   // T002 원문은 겹친 자리에서도 그대로
     }
 
     [Fact]
@@ -1413,7 +1518,7 @@ public class TextSendRunTests
         Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));   // 나누기 실패는 거절이 아님
         Assert.Single(images.Plans);
         Assert.DoesNotContain("Additional observed family characteristics", images.Draws.Single().Prompt);
-        Assert.Contains(ran.Outcome.Warnings, w => w.StartsWith("00.png", StringComparison.Ordinal) && w.Contains("T001"));
+        Assert.Contains(ran.Outcome.Warnings, w => w.StartsWith("00.png: 제목 「タイトル」 — 모양 나누기를 못 해 묶음 설명 없이 그린다냥: ", StringComparison.Ordinal));
         Assert.Empty(Record(a).Refused);
     }
 
@@ -1511,7 +1616,7 @@ public class TextSendRunTests
         Assert.Equal(0, ran.Texts.Starts);   // 보낼 것이 없으니 세션도 안 띄움
         Assert.Equal((0, 0, 1, false, null), Counts(ran.Outcome));
         Assert.Equal(before, Snapshot(t.Root));
-        Assert.Contains(ran.Outcome.Warnings, w => w.StartsWith("00.png", StringComparison.Ordinal) && w.Contains("T001"));
+        Assert.Equal(["00.png: 제목 「タイトル」 — 끝난 효과음과 겹쳐 보내지 않았다냥."], ran.Outcome.Warnings);
     }
 
     [Theory]
@@ -1539,7 +1644,7 @@ public class TextSendRunTests
         Assert.Equal(0, ran.Texts.Starts);
         Assert.Equal((0, 0, 1, false, null), Counts(ran.Outcome));
         Assert.Equal(before, Snapshot(t.Root));
-        Assert.Equal(["00.png: 제목·글 T001은 끝난 제목·글과 겹쳐 보내지 않았다냥."], ran.Outcome.Warnings);
+        Assert.Equal(["00.png: 제목 「タイトル」 — 끝난 제목·글과 겹쳐 보내지 않았다냥."], ran.Outcome.Warnings);
     }
 
     [Fact]
@@ -1560,7 +1665,60 @@ public class TextSendRunTests
         Assert.Equal(["T001", "TM002", "TM001"], ran.Texts.Calls.Select(c => c.Target.RegionId));
         Assert.Equal(["T001", "TM002"], Record(a).ResolvedRegions.Select(d => d.RegionId));
         Assert.Equal(["TM001"], Record(b).ResolvedRegions.Select(d => d.RegionId));
-        Assert.Equal(["00.png: 제목·글 TM001은 같이 고른 다른 제목·글과 겹쳐 보내지 않았다냥."], ran.Outcome.Warnings);
+        Assert.Equal(["00.png: 제목 「손으로 그린 상자」 — 같이 고른 다른 제목·글과 겹쳐 보내지 않았다냥."], ran.Outcome.Warnings);
+    }
+
+    [Theory]
+    [InlineData(false, "T001", "제목 「손으로 그린 상자」")]   // 찾은 상자가 앞
+    [InlineData(true, "TM001", "제목 「タイ」")]   // 손 상자가 앞
+    public async Task Run_WindowSend_DrawnBoxOverFoundBox_NoStrayRefusal_OverlapErased(bool drawnFirst, string sent, string skipped)
+    {
+        // 같이 보내 겹쳐 빠진 상자는 남은 것의 지우기가 비켜 둘 곁 상자가 아님 — 앞의 것이 '지울 자리 없음'으로 거절되지 않고, 받은 쪽이 겹친 자리의 원문까지 지움
+        using var t = new TempDir();
+        var part = new SfxBox(200, 400 / 3.0, 300, 100);   // 쪽 픽셀 (40,40)–(100,70) — 제목 획의 왼쪽 일부
+        var a = Page(t, 0, r => r with { Regions = [new TextRegion("T001", TextKind.Title, part, "タイ")], ManualRegions = [new TextRegion("TM001", TextKind.Title, TitleBox)] });
+        TextSend found = new(a, "T001", TextKind.Title, part, "タイ", false, false), drawn = new(a, "TM001", TextKind.Title, TitleBox, null, false, false);
+
+        var ran = await Run(t, [a], drawnFirst ? [drawn, found] : [found, drawn]);
+
+        Assert.Equal((1, 0, 1, false, null), Counts(ran.Outcome));
+        Assert.Empty(Record(a).Refused);
+        Assert.Equal([sent], Record(a).ResolvedRegions.Select(d => d.RegionId));
+        Assert.Equal([$"00.png: {skipped} — 같이 고른 다른 제목·글과 겹쳐 보내지 않았다냥."], ran.Outcome.Warnings);
+        Assert.Equal(255, Blue(a.OutPath, 44, 66));   // 겹친 자리의 원문 획도 지워짐
+    }
+
+    [Fact]
+    public async Task Run_WindowSend_PartlyOverlappingSkippedBox_DoesNotShieldTheOriginal()
+    {
+        // 뒤에 고른 작은 상자가 앞의 큰 상자에 일부만 걸쳐 빠져도(작은 상자 쪽에서만 겹침) 큰 상자의 지우기가 그 자리를 비켜 가지 않음
+        using var t = new TempDir();
+        var corner = new SfxBox(750, 1000 / 3.0, 200, 400 / 3.0);   // 쪽 픽셀 (150,100)–(190,140) — 제목 상자(…180, …120)에 일부만 걸침
+        var a = Page(t, 0, r => r with { Regions = [r.Regions[0] with { Hints = null }], ManualRegions = [new TextRegion("TM001", TextKind.Art, corner)] },
+            paint: m => m.Rectangle(new Rect(155, 102, 20, 15), Scalar.All(Ink), -1));   // 두 상자가 겹친 자리의 원문 획
+
+        var ran = await Run(t, [a], [Window(a), new TextSend(a, "TM001", TextKind.Art, corner, null, false, false)]);
+
+        Assert.Equal((1, 0, 1, false, null), Counts(ran.Outcome));
+        Assert.Equal(["T001"], Record(a).ResolvedRegions.Select(d => d.RegionId));
+        Assert.Equal(255, Blue(a.OutPath, 165, 110));   // 겹친 자리의 원문 획도 지워짐
+    }
+
+    [Fact]
+    public async Task Run_WindowSend_SmallBoxFirstThenRefusedBigBox_OverlapStillErased()
+    {
+        // 같이 보내 서로 겹친 것은 곁 상자로 안 둠 — 먼저 받은 작은 상자의 지우기가 뒤에 거절된 큰 상자의 원문도 겹친 자리에서 지움 (알고 둔 맞바꿈: 비켜 두면 작은 상자가 지울 자리를 잃고 거절됨)
+        using var t = new TempDir();
+        var corner = new SfxBox(750, 1000 / 3.0, 200, 400 / 3.0);   // 쪽 픽셀 (150,100)–(190,140) — 제목 상자(…180, …120)에 일부만 걸침
+        var a = Page(t, 0, r => r with { Regions = [r.Regions[0] with { Hints = null }], ManualRegions = [new TextRegion("TM001", TextKind.Art, corner)] },
+            paint: m => m.Rectangle(new Rect(155, 102, 20, 15), Scalar.All(Ink), -1));   // 두 상자가 겹친 자리의 원문 획
+        var texts = new FakeTexts { Answer = (page, x) => x.RegionId == "T001" ? FakeTexts.Miss(x, true, "ChatGPT가 읽을 글이 없다고 답했다냥.") : FakeTexts.Good(page, x) };
+
+        var ran = await Run(t, [a], [new TextSend(a, "TM001", TextKind.Art, corner, null, false, false), Window(a)], texts: texts);
+
+        Assert.Equal((1, 1, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal(["TM001"], Record(a).ResolvedRegions.Select(d => d.RegionId));
+        Assert.Equal(255, Blue(a.OutPath, 156, 104));   // 거절된 제목의 겹친 자리 원문도 지워짐 (그린 네모 밖)
     }
 
     [Fact]
@@ -1615,6 +1773,117 @@ public class TextSendRunTests
     }
 
     [Fact]
+    public async Task Run_Redo_OldLayerHeldByAnotherProgram_StillReplaced()
+    {
+        // 다시 보내기가 옛 그림 파일을 갈아 끼울 때 다른 프로그램(동기화·백신)이 그 파일을 쥐어 바꿔치기가 막혀도 다시 해 보고 제자리에 써서 넣음 — 번역·그림·지우기를 버리지 않게
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        await Run(t, [a]);   // 자동으로 끝남 — 그림·지운 조각
+
+        TextRunOutcome outcome;
+        using (new FileStream(LayerPath(a), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            outcome = (await Run(t, [a], [Window(a, redo: true)])).Outcome;
+
+        Assert.Equal((1, 0, 0, false, null), Counts(outcome));
+        Assert.Equal([("T001", false)], Record(a).ResolvedRegions.Select(d => (d.RegionId, d.Auto)));
+    }
+
+    [Fact]
+    public async Task Run_RedoWithSmallerBox_UnhidesTheDialogueItNoLongerCovers()
+    {
+        // 큰 상자로 보내 숨긴 대사는 그 대사와 안 겹치는 작은 상자로 다시 보내면 되살아남 — 옛 결과가 숨긴 기록도 빠짐
+        using var t = new TempDir();
+        var a = Page(t, 0, dialogue: Over);
+        await Run(t, [a], [Window(a)]);   // 큰 상자로 보내 대사를 숨김
+        Assert.True(LetterSidecar.Load(a.OutPath)!.Blocks.Single().Hidden);
+        var lower = new SfxBox(100, 300, 800, 100);   // 쪽 픽셀 (20,90)–(180,120) — 대사(…70)와 안 겹침
+
+        var ran = await Run(t, [a], [new TextSend(a, "T001", TextKind.Title, lower, "タイトル", false, true)], new TextRunOptions(false, false));
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.False(LetterSidecar.Load(a.OutPath)!.Blocks.Single().Hidden);
+        Assert.Empty(Record(a).HiddenDialogue);
+        Assert.Equal(lower, Record(a).Blocks.Single().Box);
+    }
+
+    [Fact]
+    public async Task Run_RedoStillOverTheDialogue_KeepsItHiddenOnce()
+    {
+        // 다시 보낸 상자가 여전히 대사를 덮으면 그대로 숨기고 그 결과의 숨긴 기록은 하나로 갈아 끼움
+        using var t = new TempDir();
+        var a = Page(t, 0, dialogue: Over);
+        await Run(t, [a], [Window(a)]);
+
+        var ran = await Run(t, [a], [Window(a, redo: true)], new TextRunOptions(false, false));
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.True(LetterSidecar.Load(a.OutPath)!.Blocks.Single().Hidden);
+        var hidden = Record(a).HiddenDialogue.Single();
+        Assert.Equal(("txt-T001", "あ"), (hidden.BlockId, hidden.SourceText));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Run_RedoWithTheHiddenDialogueGoneFromTheLettering_KeepsItsRecordOnlyWhileTheBoxStillCoversIt(bool stillOver)
+    {
+        // 숨긴 대사를 지금 식자 정보에서 못 찾은 다시 보내기(번역 실패로 블록 없이 다시 지은 식자 정보 등)는 새 상자가 그 자리를 여전히 덮을 때만 숨긴 기록을 남김 — 다음 번역이 다시 숨기게
+        using var t = new TempDir();
+        var a = Page(t, 0, dialogue: Over);
+        await Run(t, [a], [Window(a)]);   // 큰 상자로 보내 대사를 숨김
+        (LetterSidecar.Load(a.OutPath)! with { Blocks = [] }).Save(a.OutPath);   // 숨긴 대사가 식자 정보에서 사라짐
+        var box = stillOver ? TitleBox : new SfxBox(100, 300, 800, 100);   // 아래 상자는 쪽 픽셀 (20,90)–(180,120) — 대사(…70)와 안 겹침
+
+        var ran = await Run(t, [a], [new TextSend(a, "T001", TextKind.Title, box, "タイトル", false, true)], new TextRunOptions(false, false));
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        (string, string)[] want = stillOver ? [("txt-T001", "あ")] : [];
+        Assert.Equal(want, Record(a).HiddenDialogue.Select(h => (h.BlockId, h.SourceText)));
+    }
+
+    [Fact]
+    public async Task Run_RedoUnhiding_UnpinnedPage_KeepsOtherBubbleSizes()
+    {
+        // 다시 보내 숨긴 대사를 되살릴 때도 쪽 공통 글자 크기를 먼저 붙듦 — 손대지 않은 풍선 크기가 안 바뀌게
+        using var t = new TempDir();
+        var page = TallPage(t);
+        var s = FitSettings(t);
+        await Run(t, [page], [new TextSend(page, "T001", TextKind.Title, TallTitle, "タイトル", false, false)], settings: s);
+        var hidden = LetterSidecar.Load(page.OutPath)! with { CommonSize = 0 };
+        hidden.Save(page.OutPath);
+        var before = Sizes(hidden, hidden.Blocks, 0, s);
+        // 붙들지 않고 되살리면 다른 풍선이 바뀌는 쪽인지 먼저 봄
+        var unpinned = Sizes(hidden, [hidden.Blocks[0] with { Hidden = false }, .. hidden.Blocks.Skip(1)], 0, s);
+        Assert.NotEqual(before.Skip(1), unpinned.Skip(1));
+        var away = new SfxBox(150, 300, 700, 50);   // 쪽 픽셀 (150,450)–(850,525) — 어느 대사와도 안 겹침
+
+        var ran = await Run(t, [page], [new TextSend(page, "T001", TextKind.Title, away, "タイトル", false, true)], new TextRunOptions(false, false), settings: s);
+
+        Assert.Equal(1, ran.Outcome.Done);
+        var redone = LetterSidecar.Load(page.OutPath)!;
+        Assert.False(redone.Blocks[0].Hidden);
+        Assert.True(redone.CommonSize > 0);
+        Assert.Equal(before.Skip(1), Sizes(redone, redone.Blocks, redone.CommonSize, s).Skip(1));
+    }
+
+    [Fact]
+    public async Task Run_RedoWithNothingHiddenOrToHide_LeavesTheLetteringAsItWas()
+    {
+        // 옛 결과가 숨긴 것도 새로 숨길 것도 없는 다시 보내기는 식자 정보를 그대로 둠 (쪽 공통 크기를 붙들지 않음)
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        await Run(t, [a]);   // 자동으로 끝남 — 대사를 안 숨김
+        var json = LetterSidecar.JsonPathFor(a.OutPath);
+        var before = Sha(json);
+
+        var ran = await Run(t, [a], [Window(a, redo: true)], new TextRunOptions(false, false));
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal(0, LetterSidecar.Load(a.OutPath)!.CommonSize);
+        Assert.Equal(before, Sha(json));
+    }
+
+    [Fact]
     public async Task Run_DoneWithoutRedo_NotSentAgain()
     {
         using var t = new TempDir();
@@ -1628,6 +1897,71 @@ public class TextSendRunTests
         Assert.Equal(0, ran.Texts.Starts);
         Assert.Equal((0, 0, 1, false, null), Counts(ran.Outcome));
         Assert.Equal(before, Snapshot(t.Root));
+    }
+
+    [Theory]
+    [InlineData(TextKind.Title, "タイトル", null, "제목 「タイトル」")]
+    [InlineData(TextKind.Art, "看板", "別の字", "그림 속 글 「看板」")]   // 읽은 글이 답의 원문보다 먼저
+    [InlineData(TextKind.Title, "魔王城の勇者と七人の仲間たち", null, "제목 「魔王城の勇者と七人の仲間…」")]   // 앞 12자만
+    [InlineData(TextKind.Title, "𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷", null, "제목 「𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷𠮷…」")]   // 글자를 반으로 가르지 않음
+    [InlineData(TextKind.Title, " 魔王\n城　の ", null, "제목 「魔王 城 の」")]   // 줄바꿈·빈칸은 한 칸
+    [InlineData(TextKind.Title, null, "タイトル", "제목 「タイトル」")]   // 읽은 글이 없으면 답의 원문
+    [InlineData(TextKind.Art, " ", null, "그림 속 글 「손으로 그린 상자」")]   // 둘 다 없으면 손 상자
+    public void Label_KindAndTheFirstCharsOfTheText(string kind, string? recognized, string? source, string want)
+    {
+        // 경고는 창에 안 보이는 후보 id 대신 종류와 읽은 글로 대상을 가리킴
+        var send = new TextSend(new SfxPageRef("out.png", "src.png", 0), "TM001", kind, TitleBox, recognized, false, false);
+
+        Assert.Equal(want, TextSendRun.Label(send, source));
+    }
+
+    [Fact]
+    public async Task Run_MovedFoundBox_WarningsBeforeTranslatingNameTheFoundText()
+    {
+        // 사용자가 옮긴 찾은 상자는 보낸 것에 읽은 글이 없어도 번역 전 경고가 기록의 후보 글로 가리킴 (손으로 그린 상자로 안 부름 — 창에서 찾을 수 있게)
+        using var t = new TempDir();
+        var done = Page(t, 0, r => r with
+        {
+            ResolvedRegions = [new TextResolved("T001", "txt-T001", false, DateTime.UnixEpoch)],
+            Blocks = [new SfxBlock("txt-T001", "T001", TitleBox, "タイトル", "제목")],
+        });
+        var strip = new SfxBox(0, 0, 1000, 20);
+        var tooLong = Page(t, 1, r => r with { Regions = [new TextRegion("T001", TextKind.Art, new SfxBox(100, 100, 800, 100), "看板")] });
+        var moved = new SfxBox(150, 120, 700, 280);
+
+        var ran = await Run(t, [done, tooLong], [new TextSend(done, "T001", TextKind.Title, moved, null, false, false), new TextSend(tooLong, "T001", TextKind.Art, strip, null, false, false)]);
+
+        Assert.Equal((0, 1, 1, false, null), Counts(ran.Outcome));
+        Assert.Equal(["00.png: 제목 「タイトル」 — 이미 끝나 다시 보내지 않았다냥.", "01.png: 그림 속 글 「看板」 — 원문 그대로 뒀다냥: 상자가 너무 길쭉해 지울 수 없었다냥 — 🔊 창에서 다시 보낼 수 있다냥"],
+            ran.Outcome.Warnings);
+    }
+
+    [Theory]
+    [InlineData("sexual", false, false, "ChatGPT가 성인 내용이라 그림을 막았다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("refused", true, false, "ChatGPT가 그림을 내지 않았다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("NoFit", true, false, "지운 바탕이 원본과 안 맞아 넣지 않았다냥 — ⚙ 설정의 '지운 바탕이 원본과 어긋나도 제목 넣기'를 켜면 넣는다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("NoFit", false, false, "지운 바탕이 원본과 안 맞아 넣지 않았다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("Misaligned", true, false, "지운 바탕이 원본과 안 맞아 넣지 않았다냥 — ⚙ 설정의 '지운 바탕이 원본과 어긋나도 제목 넣기'를 켜면 넣는다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("Misaligned", false, false, "지운 바탕이 원본과 안 맞아 넣지 않았다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("Unchanged", true, false, "ChatGPT가 원문을 지우지 않았다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("Uncovered", false, false, "받은 그림을 쓸 수 없었다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("ShapeMismatch", false, false, "받은 그림을 쓸 수 없었다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("TooLong", true, false, "상자가 너무 길쭉해 지울 수 없었다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("NoRoom", false, false, "가림·다른 결과를 빼면 지울 자리가 없었다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("none", false, false, "건너뛴 까닭 — 🔊 창에서 다시 보낼 수 있다냥")]     // 지우기 걸음의 까닭 없는 실패는 그 글 그대로 (내장 지우기의 글자 못 찾음 등)
+    [InlineData("none", false, true, "받은 그림을 쓸 수 없었다냥 — 🔊 창에서 다시 보낼 수 있다냥")]   // 그림 걸음의 까닭 없는 실패는 효과음 글 대신
+    public void Why_RefusalShownWithTheNextStep(string what, bool offerPlacing, bool drawing, string want)
+    {
+        // 그림·지우기 거절의 경고는 효과음 글·서버 로그 대신 글 길의 까닭과 다음 할 일 — 설정 안내는 그 설정이 넣어 줄 대상에만
+        Exception ex = what switch
+        {
+            "sexual" => new SfxImageRefusedException("그림 도구가 효과음 그림을 내지 않았다냥: moderation_blocked sexual …", true),
+            "refused" => new SfxImageRefusedException("그림 도구가 효과음 그림을 내지 않았다냥: server log …", false),
+            "none" => new SfxDrawException("건너뛴 까닭"),
+            _ => new SfxDrawException("건너뛴 까닭") { Skip = Enum.Parse<SfxEraseSkip>(what) },
+        };
+
+        Assert.Equal(want, TextSendRun.Why(ex, offerPlacing, drawing));
     }
 
     // ── 자동 ──
@@ -1659,6 +1993,131 @@ public class TextSendRunTests
         Assert.Equal(1, ran.Outcome.Done);
         Assert.False(LetterSidecar.Load(a.OutPath)!.Blocks.Single().Hidden);
         Assert.Empty(Record(a).HiddenDialogue);
+    }
+
+    [Theory]
+    [InlineData("added")]
+    [InlineData("edited")]
+    [InlineData("moved")]
+    public async Task Run_Auto_OverDialogueEditedSinceTranslating_SkippedWithoutRefusal(string edit)
+    {
+        // 번역 뒤에 결과 창에서 넣거나 고친 대사가 자동 제목과 겹치면 자동으로 안 넣음 — 거절로도 안 남겨 🔊 창 후보로 둠 (번역 때 고르기와 같은 규칙)
+        using var t = new TempDir();
+        var block = edit switch
+        {
+            "edited" => Over with { Machine = "기계 번역" },
+            "moved" => Over with { ManualRect = true },
+            _ => Over with { Added = true },
+        };
+        var a = Page(t, 0, dialogue: block);
+        var before = Snapshot(t.Root);
+
+        var ran = await Run(t, [a]);
+
+        Assert.Equal((0, 0, 1, false, null), Counts(ran.Outcome));
+        Assert.Equal((0, 0), (ran.Texts.Starts, ran.Images.Starts));
+        Assert.Equal(before, Snapshot(t.Root));
+        Assert.Equal(["00.png: 제목 「タイトル」 — 고치거나 넣은 대사와 겹쳐 자동으로 넣지 않았다냥 — 🔊 창에서 보낼 수 있다냥"], ran.Outcome.Warnings);
+        Assert.Single(TextSendRun.AutoSends([a]));   // 거절로 안 남아 후보 그대로
+    }
+
+    [Theory]
+    [InlineData("hidden", false)]   // 숨긴 대사는 안 봄
+    [InlineData("sfx", false)]   // 효과음 블록은 안 봄
+    [InlineData("added", true)]   // 창에서 보낸 것은 그 대사를 숨기고 넣음
+    public async Task Run_EditedDialogueThatDoesNotBlock_Placed(string edit, bool window)
+    {
+        // 숨긴 대사·효과음 블록은 자동을 안 막고, 창에서 보낸 것은 겹친 대사를 숨기고 넣음
+        using var t = new TempDir();
+        var block = edit switch
+        {
+            "hidden" => Over with { Added = true, Hidden = true },
+            "sfx" => Over with { Added = true, Sfx = true },
+            _ => Over with { Added = true },
+        };
+        var a = Page(t, 0, dialogue: block);
+
+        var ran = await Run(t, [a], window ? [Window(a)] : null);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal(["T001"], Record(a).ResolvedRegions.Select(d => d.RegionId));
+    }
+
+    [Theory]
+    [InlineData("sfx")]
+    [InlineData("text")]
+    public async Task Run_Auto_OverFinishedSfxOrText_SkippedWithoutRefusal(string what)
+    {
+        // 자동 제목도 끝난 효과음·다른 후보의 끝난 글 결과와 겹치면 안 넣음 (두 그림이 포개지지 않게) — 거절로 안 남겨 🔊 창 후보로 둠
+        using var t = new TempDir();
+        var spot = new SfxBox(150, 150, 200, 100);
+        var a = what == "text"
+            ? Page(t, 0, r => r with
+            {
+                Regions = [.. r.Regions, new TextRegion("T002", TextKind.Art, spot, "看板")],
+                ResolvedRegions = [new TextResolved("T002", "txt-T002", false, DateTime.UnixEpoch)],
+                Blocks = [new SfxBlock("txt-T002", "T002", spot, "看板", "간판")],
+            })
+            : Page(t, 0);
+        if (what == "sfx")
+            SfxSidecar.Write(a.OutPath, SfxSidecar.For(a.Source) with
+            {
+                Regions = [new SfxRegion("FX001", spot, 0.9)],
+                ResolvedRegions = [new SfxResolved("FX001", "sfx-FX001", DateTime.UnixEpoch)],
+                Blocks = [new SfxBlock("sfx-FX001", "FX001", spot, "ドン", "쾅")],
+            });
+        var before = Snapshot(t.Root);
+
+        var ran = await Run(t, [a]);
+
+        Assert.Equal((0, 0, 1, false, null), Counts(ran.Outcome));
+        Assert.Equal((0, 0), (ran.Texts.Starts, ran.Images.Starts));
+        Assert.Equal(before, Snapshot(t.Root));
+        Assert.Equal([what == "sfx" ? "00.png: 제목 「タイトル」 — 끝난 효과음과 겹쳐 보내지 않았다냥." : "00.png: 제목 「タイトル」 — 끝난 제목·글과 겹쳐 보내지 않았다냥."],
+            ran.Outcome.Warnings);
+        Assert.Single(TextSendRun.AutoSends([a]));   // 거절로 안 남아 후보 그대로
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Run_OverOnlyTheWidenedCanvasOfAFinishedText_AutoSentWindowSkipped(bool window)
+    {
+        // 자동은 고를 때(TitleSend.Choose)처럼 끝난 글을 원문 상자로 봄 — 넓힌 캔버스의 빈 띠에만 걸친 제목도 보냄, 창에서 보내면 그린 상자도 봄
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with
+        {
+            Regions = [.. r.Regions, new TextRegion("T002", TextKind.Art, new SfxBox(100, 500, 800, 200), "看板")],
+            ResolvedRegions = [new TextResolved("T002", "txt-T002", false, DateTime.UnixEpoch)],
+            Blocks = [new SfxBlock("txt-T002", "T002", new SfxBox(100, 300, 800, 400), "看板", "간판", SourceBox: new SfxBox(100, 500, 800, 200))],
+        });
+
+        var ran = await Run(t, [a], window ? [Window(a)] : null);
+
+        Assert.Equal(window ? 0 : 1, ran.Texts.Calls.Count);
+        Assert.Equal(window, ran.Outcome.Warnings.Contains("00.png: 제목 「タイトル」 — 끝난 제목·글과 겹쳐 보내지 않았다냥."));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Run_OverOnlyTheSourceBoxOfAFinishedSfx_AutoSentWindowSkipped(bool window)
+    {
+        // 자동은 고를 때처럼 끝난 효과음을 그린 상자로만 봄, 창에서 보내면 원문 상자도 봄
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var spot = new SfxBox(150, 150, 200, 100);
+        SfxSidecar.Write(a.OutPath, SfxSidecar.For(a.Source) with
+        {
+            Regions = [new SfxRegion("FX001", spot, 0.9)],
+            ResolvedRegions = [new SfxResolved("FX001", "sfx-FX001", DateTime.UnixEpoch)],
+            Blocks = [new SfxBlock("sfx-FX001", "FX001", new SfxBox(100, 800, 200, 100), "ドン", "쾅", SourceBox: spot)],
+        });
+
+        var ran = await Run(t, [a], window ? [Window(a)] : null);
+
+        Assert.Equal(window ? 0 : 1, ran.Texts.Calls.Count);
+        Assert.Equal(window, ran.Outcome.Warnings.Contains("00.png: 제목 「タイトル」 — 끝난 효과음과 겹쳐 보내지 않았다냥."));
     }
 
     // ── 되돌리기와 자동 목록 ──
@@ -1699,6 +2158,21 @@ public class TextSendRunTests
         TextSendRun.Revert(a.OutPath, a.Source, "T001", Settings(t));
 
         Assert.Equal([true, false], LetterSidecar.Load(a.OutPath)!.Blocks.Select(b => b.Hidden));
+    }
+
+    [Fact]
+    public async Task Revert_RenderFails_LeavesPageAsWas()
+    {
+        // 되돌리던 중 결과물을 못 바꾸면 글 기록·식자 정보·층 그림·조각을 다 전 그대로 둠 — 기록에서만 결과가 빠지고 결과물에는 제목이 남는 어긋남이 없게
+        using var t = new TempDir();
+        var a = Page(t, 0, dialogue: Over);
+        await Run(t, [a], [Window(a)]);   // 창에서 보내 겹친 대사를 숨김
+        var before = Snapshot(t.Root);
+
+        using (new FileStream(a.OutPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.ThrowsAny<IOException>(() => TextSendRun.Revert(a.OutPath, a.Source, "T001", Settings(t)));
+
+        Assert.Equal(before, Snapshot(t.Root));
     }
 
     [Fact]
@@ -1798,6 +2272,127 @@ public class TextSendRunTests
         var sends = TextSendRun.AutoSends([off, on]);
 
         Assert.Equal([on], sends.Select(x => x.Page));
+    }
+
+    [Fact]
+    public async Task Commit_WritesTheTargetLanguage()
+    {
+        // 넣은 결과의 목표 언어를 기록에 적음 (다음 작업이 다른 언어로 넣은 것을 알게)
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var s = Settings(t);
+        s.TranslateTarget = "en";
+
+        var ran = await Run(t, [a], settings: s);
+
+        Assert.Equal(1, ran.Outcome.Done);
+        Assert.Equal("en", Record(a).Target);
+        Assert.Equal(["en"], Record(a).ResolvedRegions.Select(d => d.Target));   // 결과마다도 적음
+    }
+
+    [Fact]
+    public async Task Run_ResendOneOfTwoInTheNewLanguage_TheOtherStaysMarked()
+    {
+        // 한국어로 넣은 제목 둘 가운데 하나만 영어로 다시 넣어도 남은 하나는 '다른 언어' 그대로 (결과마다 넣은 언어를 적음)
+        using var t = new TempDir();
+        var sub = new SfxBox(100, 700, 300, 100);
+        var a = Page(t, 0, r => r with { Regions = [.. r.Regions, new TextRegion("T002", TextKind.Title, sub, "副題")] });
+        var en = Settings(t);
+        en.TranslateTarget = "en";
+        var first = await Run(t, [a], [Window(a), new TextSend(a, "T002", TextKind.Title, sub, "副題", false, false)], new TextRunOptions(false, false));
+        Assert.Equal(2, first.Outcome.Done);
+
+        var ran = await Run(t, [a], [Window(a, redo: true)], new TextRunOptions(false, false), settings: en);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal([("T001", false), ("T002", true)], TextPending.Of(Record(a), [], "en").Select(c => (c.RegionId, c.OtherLanguage)));
+        Assert.Equal(1, TextSendRun.JobNotes([a], "en", false).OtherLanguage);
+    }
+
+    [Fact]
+    public async Task Commit_OldResultWithoutItsLanguage_StaysMarkedAfterAnotherLanguageIsCommitted()
+    {
+        // 결과마다 언어 칸이 없던 옛 결과(T001)는 기록의 언어(ko)로 읽힘 — 같은 쪽에 다른 언어(en)로 하나를 넣어도 옛 결과의 '다른 언어' 표시가 안 바뀜 (그 결과에 그때 기록의 언어를 적어 둠)
+        using var t = new TempDir();
+        var sub = new SfxBox(100, 700, 300, 100);
+        var third = new SfxBox(600, 700, 300, 100);
+        var a = Page(t, 0, r => r with
+        {
+            Regions = [.. r.Regions, new TextRegion("T002", TextKind.Title, sub, "副題"), new TextRegion("T003", TextKind.Title, third, "作者")],
+            ResolvedRegions = [new TextResolved("T001", "txt-T001", true, DateTime.UnixEpoch), new TextResolved("T002", "txt-T002", false, DateTime.UnixEpoch, "ko")],
+            Blocks = [new SfxBlock("txt-T001", "T001", TitleBox, "タイトル", "제목"), new SfxBlock("txt-T002", "T002", sub, "副題", "부제")],
+            Target = "ko",
+        });
+        var en = Settings(t);
+        en.TranslateTarget = "en";
+        Assert.Equal(2, TextSendRun.JobNotes([a], "en", false).OtherLanguage);
+
+        var ran = await Run(t, [a], [new TextSend(a, "T003", TextKind.Title, third, "作者", false, false)], new TextRunOptions(false, false), settings: en);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal([("T001", true), ("T002", true), ("T003", false)], TextPending.Of(Record(a), [], "en").Select(c => (c.RegionId, c.OtherLanguage)));
+        Assert.Equal(2, TextSendRun.JobNotes([a], "en", false).OtherLanguage);
+        Assert.Equal(["ko", "ko", "en"], Record(a).ResolvedRegions.Select(d => d.Target));
+    }
+
+    [Fact]
+    public void JobNotes_OtherLanguage_FinishedResultsOfAnotherLanguage_NotSentAgain()
+    {
+        // 작업 끝 알림용 — 다른 언어로 끝난 결과만 셈 (옛 기록·꺼진 기록·깨진 기록·안 끝난 후보는 안 셈), 자동으로 다시 보내지는 않음
+        using var t = new TempDir();
+        static TextSidecar FinishedIn(TextSidecar r, string target) => r with
+        {
+            ResolvedRegions = [new TextResolved("T001", "txt-T001", true, DateTime.UnixEpoch)],
+            Blocks = [new SfxBlock("txt-T001", "T001", TitleBox, "タイトル", "제목")],
+            Target = target,
+        };
+        var ko = Page(t, 0, r => FinishedIn(r, "ko") with { Regions = [.. r.Regions, new TextRegion("T002", TextKind.Title, new SfxBox(100, 700, 300, 100), "副題", Auto: true)] });
+        var en = Page(t, 1, r => FinishedIn(r, "en"));
+        var old = Page(t, 2, r => FinishedIn(r, ""));
+        var off = Page(t, 3, r => FinishedIn(r, "ko") with { Off = true });
+        var broken = Page(t, 4);
+        File.WriteAllText(TextSidecar.JsonPathFor(broken.OutPath), "{ broken");
+        var pages = new[] { ko, en, old, off, broken };
+
+        Assert.Equal(1, TextSendRun.JobNotes(pages, "en", false).OtherLanguage);
+        Assert.Equal(2, TextSendRun.JobNotes(pages, "ja", false).OtherLanguage);   // ko·en 둘 다 다른 언어
+        Assert.Equal(["T002"], TextSendRun.AutoSends(pages).Select(x => x.RegionId));   // 다른 언어로 끝난 T001은 자동으로 안 보냄
+    }
+
+    [Fact]
+    public void JobNotes_TitleCandidates_FoundTitlesOnTitlePagesUpToTheJobLimit()
+    {
+        // 로그인이 안 된 작업의 끝 알림용 — 자동 걸음이 고를 수 있는 것만 셈: 제목 쪽에서 찾은 안 끝나고 안 거절되고 안 뺀 제목 (손 상자·종류를 제목으로 고친 그림 속 글·제목 쪽이 아닌 것·꺼진 기록·깨진 기록은 안 셈), 한 작업의 자동 상한까지
+        using var t = new TempDir();
+        var chosen = Page(t, 0);
+        var notChosen = Page(t, 1, r => r with { Regions = [r.Regions[0] with { Auto = false }] });
+        var finished = Page(t, 2, r => r with
+        {
+            ResolvedRegions = [new TextResolved("T001", "txt-T001", true, DateTime.UnixEpoch)],
+            Blocks = [new SfxBlock("txt-T001", "T001", TitleBox, "タイトル", "제목")],
+        });
+        var refused = Page(t, 3, r => r with { Refused = [new TextRefusal(TitleBox, "거절", DateTime.UnixEpoch)] });
+        var dismissed = Page(t, 4, r => r with { DismissedRegionIds = ["T001"] });
+        var toArt = Page(t, 5, r => r with { Regions = [r.Regions[0] with { Auto = false }], KindOverrides = [new TextKindOverride("T001", TextKind.Art, DateTime.UnixEpoch)] });
+        var art = Page(t, 6, r => r with { Regions = [r.Regions[0] with { Kind = TextKind.Art, Auto = false, TitlePage = false }] });
+        var off = Page(t, 7, r => r with { Off = true });
+        var broken = Page(t, 8);
+        File.WriteAllText(TextSidecar.JsonPathFor(broken.OutPath), "{ broken");
+        var drawn = Page(t, 9, r => r with { Regions = [], ManualRegions = [new TextRegion("TM001", TextKind.Title, TitleBox)] });
+        var artToTitle = Page(t, 10, r => r with
+        {
+            Regions = [r.Regions[0] with { Kind = TextKind.Art, Auto = false, TitlePage = false }],
+            KindOverrides = [new TextKindOverride("T001", TextKind.Title, DateTime.UnixEpoch)],
+        });
+        var notTitlePage = Page(t, 11, r => r with { Regions = [r.Regions[0] with { Auto = false, TitlePage = false }] });
+        var pages = new[] { chosen, notChosen, finished, refused, dismissed, toArt, art, off, broken, drawn, artToTitle, notTitlePage };
+
+        Assert.Equal(2, TextSendRun.JobNotes(pages, "ko", true).TitleCandidates);
+        Assert.Equal(0, TextSendRun.JobNotes(pages, "ko", false).TitleCandidates);   // 셀 때만
+        Assert.Equal([chosen.OutPath], TextSendRun.AutoSends(pages).Select(x => x.Page.OutPath));   // 자동 걸음은 고른 것만 보냄
+        // 한 작업에 자동으로 보낼 만큼까지
+        var many = Enumerable.Range(20, TitleBudget.PerJob + 2).Select(i => Page(t, i, r => r with { Regions = [r.Regions[0] with { Auto = false }] })).ToArray();
+        Assert.Equal(TitleBudget.PerJob, TextSendRun.JobNotes(many, "ko", true).TitleCandidates);
     }
 }
 

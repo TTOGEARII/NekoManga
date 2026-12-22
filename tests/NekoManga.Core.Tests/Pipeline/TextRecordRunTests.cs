@@ -45,8 +45,10 @@ public class TextRecordRunTests : IDisposable
         public IReadOnlyList<ArtBlock> Art = [];
         /// <summary>원문 언어가 아니라 빠진 블록 — 있으면 그림 속 글을 번역기와 같은 함수(TextsOf)로 지음</summary>
         public IReadOnlyList<(DetectedBlock Box, string Text)>? Rejected;
-        /// <summary>번역기처럼 끝난 자리에 덮인 블록은 원문 그대로 두고(UnderFinished) 전에 고친 글을 옮김(CarryEdits)</summary>
+        /// <summary>번역기처럼 고른 묶음과 끝난 자리에 덮인 풍선 밖 블록·묶음 구성원은 원문 그대로 두고(ClassifyBlocks — 묶음 번호는 Blocks의 차례) 전에 고친 글을 옮김(CarryEdits)</summary>
         public bool AsTranslator;
+        /// <summary>블록 자리가 풍선 안인지 (번역기의 풍선 판정 대역)</summary>
+        public Func<Rect, bool> InBubble = _ => false;
 
         public PageTranslation Invoke(PipelineRunner.TranslateCall call)
         {
@@ -58,8 +60,9 @@ public class TextRecordRunTests : IDisposable
             var blocks = Blocks;
             if (AsTranslator && keep != null)
             {
-                var px = EmbeddedTranslator.KeepRegionsPx(keep, img.Width, img.Height);
-                blocks = [.. blocks.Where(b => !EmbeddedTranslator.UnderFinished(new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1), b.SourceText, px, keep))];
+                var fates = EmbeddedTranslator.ClassifyBlocks([.. blocks.Select(b => (new DetectedBlock(b.X1, b.Y1, b.X2, b.Y2, 0.9f, true), b.SourceText))],
+                    null, titles, keep, new bool[blocks.Count], null, InBubble);
+                blocks = [.. blocks.Where((_, k) => fates[k] != BlockFate.Title)];
             }
             if (AsTranslator && call.Previous is { Count: > 0 } previous) blocks = TextBlockInfo.CarryEdits(blocks, previous, out _);
             foreach (var b in blocks) Cv2.Rectangle(img, new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1), Scalar.White, -1);
@@ -148,6 +151,21 @@ public class TextRecordRunTests : IDisposable
     }
 
     [Fact]
+    public async Task Run_NotLoggedIn_TitleCountedButNothingAutoSent()
+    {
+        // 로그인이 안 된 작업은 묶음을 안 골라 자동 걸음이 보낼 것이 없음 — 끝 알림은 남은 제목 후보를 셈
+        using var t = new TempDir();
+        var src = Page(t);
+        var s = Settings(t, auto: false);
+        Ready(true);
+        using (var runner = Runner(s, t, new TranslateStub())) await Run(runner, src);
+        SfxPageRef[] pages = [new(PipelineRunner.OutputPathFor(s, src), src, 0)];
+
+        Assert.Empty(TextSendRun.AutoSends(pages));
+        Assert.Equal(1, TextSendRun.JobNotes(pages, s.TranslateTarget, true).TitleCandidates);
+    }
+
+    [Fact]
     public async Task Run_Ready_NothingFound_WritesNoRecord()
     {
         // 옛 기록도 찾은 후보도 없으면 새 파일을 안 만듦
@@ -230,6 +248,81 @@ public class TextRecordRunTests : IDisposable
             pages.Select(p => TextSidecar.Load(PipelineRunner.OutputPathFor(s, p), p)!.Regions.Single().Auto));
     }
 
+    /// <summary>제목 쪽 일곱 장을 자동으로 돌리는 설정 (검열 제거와 같이 켜 쪽 차례로 번역하는 두 단계 흐름)</summary>
+    private static (string[] Pages, AppSettings S) SevenTitlePages(TempDir t)
+    {
+        var pages = Enumerable.Range(1, 7).Select(n => Page(t, $"{n:D2}.png", n)).ToArray();
+        var s = Settings(t, auto: true);
+        s.EnableDecensor = true;
+        s.DecensorMode = "Basic";
+        s.DecensorReview = false;
+        s.CollectCorrections = false;
+        WriteBytesFile(Path.Combine(s.RuntimeRoot, "models", LamaInpainter.ActiveModelFile), 64);
+        Ready(true);
+        return (pages, s);
+    }
+
+    /// <summary>둘째 쪽은 묶음을 고른 뒤 번역이 실패하는 번역 단계</summary>
+    private static Func<PipelineRunner.TranslateCall, PageTranslation> FailsSecond(TranslateStub tr) => call =>
+    {
+        var done = tr.Invoke(call);
+        return call.Order == 1 ? throw new InvalidOperationException("번역기 오류") : done;
+    };
+
+    /// <summary>쪽마다 기록된 제목의 Auto (기록이 없으면 null)</summary>
+    private static bool?[] AutoOf(string[] pages, AppSettings s) =>
+        [.. pages.Select(p => TextSidecar.Load(PipelineRunner.OutputPathFor(s, p), p)?.Regions.Single().Auto)];
+
+    [Fact]
+    public async Task Run_Auto_TranslationFailsAfterChoosing_GivesTheBudgetBack()
+    {
+        // 고른 쪽의 번역이 실패해 검열 제거만 저장하면 그 제목은 기록되지 않음 — 상한을 돌려줘 일곱째 제목 쪽이 골라짐
+        using var t = new TempDir();
+        var (pages, s) = SevenTitlePages(t);
+        var bar = new Rect(60, 10, 30, 10);
+
+        using (var runner = new PipelineRunner(s)
+        {
+            WorkRootOverride = t.At("work"), DetectorOverride = (img, _) => RectMask(img.Width, img.Height, bar),
+            RepairOverride = (img, mask) => img.SetTo(new Scalar(128, 128, 128), mask), TranslatePageOverride = FailsSecond(new TranslateStub()),
+        })
+            await Run(runner, pages);
+
+        Assert.Equal([true, null, true, true, true, true, true], AutoOf(pages, s));
+    }
+
+    [Fact]
+    public async Task Run_Auto_PageFailsAfterChoosing_GivesTheBudgetBack()
+    {
+        // 검열을 안 지운 쪽은 번역 실패가 그 장의 실패 — 고른 제목은 기록되지 않으니 상한을 돌려줌
+        using var t = new TempDir();
+        var (pages, s) = SevenTitlePages(t);
+        var log = new ProgressLog();
+
+        using (var runner = new PipelineRunner(s) { WorkRootOverride = t.At("work"), DetectorOverride = (_, _) => null, TranslatePageOverride = FailsSecond(new TranslateStub()) })
+            await runner.RunAsync(pages, log, CancellationToken.None);
+
+        Assert.NotNull(log.FinalOf(pages[1]).Error);
+        Assert.Equal([true, null, true, true, true, true, true], AutoOf(pages, s));
+    }
+
+    [Fact]
+    public async Task Run_Auto_RecordCannotBeWritten_GivesTheBudgetBack()
+    {
+        // 글 기록을 못 고친 쪽은 고른 제목이 기록되지 않음 (경고만) — 상한을 돌려줘 일곱째 제목 쪽이 골라지고, 그 쪽은 보낼 제목이 없어 식자 바탕도 안 남김
+        using var t = new TempDir();
+        var (pages, s) = SevenTitlePages(t);
+        Directory.CreateDirectory(TextSidecar.JsonPathFor(PipelineRunner.OutputPathFor(s, pages[1])));   // 기록 자리를 폴더가 막음
+        ProgressLog log;
+
+        using (var runner = new PipelineRunner(s) { WorkRootOverride = t.At("work"), DetectorOverride = (_, _) => null, TranslatePageOverride = new TranslateStub { Blocks = [] }.Invoke })
+            log = await Run(runner, pages);
+
+        Assert.Contains("제목·글 기록을 고치지 못했다냥", log.FinalOf(pages[1]).Stage);
+        Assert.Equal([true, null, true, true, true, true, true], AutoOf(pages, s));
+        Assert.Equal([true, false, true, true, true, true, true], pages.Select(p => File.Exists(LetterSidecar.JsonPathFor(PipelineRunner.OutputPathFor(s, p)))));
+    }
+
     [Fact]
     public async Task Run_FinishedResult_KeptAndDrawnOnRerun()
     {
@@ -275,6 +368,28 @@ public class TextRecordRunTests : IDisposable
         Assert.Equal("T001", Assert.Single(record.ResolvedRegions).RegionId);
         Assert.Equal("txt-T001", Assert.Single(record.Blocks).Id);
         Assert.Equal(Red, PixelOf(outPath, TitleAt));
+    }
+
+    [Fact]
+    public async Task Run_FinishedInAnotherLanguage_KeptDrawn_CountedNotSent()
+    {
+        // 한국어로 끝난 제목이 있는 쪽을 영어로 다시 돌림 — 끝난 제목은 그대로 얹고 기록의 언어도 그대로라 다른 언어로 셈, 자동으로 다시 보내지는 않음
+        using var t = new TempDir();
+        var src = Page(t);
+        var s = Settings(t, auto: true);
+        s.TranslateTarget = "en";
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        TextSidecar.Write(outPath, Finished(outPath, src, TitleAt) with { Target = "ko" });
+        Ready(true);
+        var tr = new TranslateStub();
+
+        using (var runner = Runner(s, t, tr)) await Run(runner, src);
+
+        var page = new SfxPageRef(outPath, src, 0);
+        Assert.Equal(Red, PixelOf(outPath, TitleAt));
+        Assert.Equal("ko", TextSidecar.Load(outPath, src)!.Target);
+        Assert.Equal(1, TextSendRun.JobNotes([page], "en", false).OtherLanguage);
+        Assert.Empty(TextSendRun.AutoSends([page]));
     }
 
     /// <summary>제목 자리(TitleAt)에 반쯤 덮인 대사 · 거의 다 덮인 대사 · 먼 대사</summary>
@@ -329,6 +444,71 @@ public class TextRecordRunTests : IDisposable
         Assert.Equal([("いい", false, "이이"), ("うう", false, "고친 글"), ("え", false, "에")],
             LetterSidecar.Load(outPath)!.Blocks.Select(b => (b.SourceText, b.Hidden, b.Translation)));
         Assert.Empty(TextSidecar.Load(outPath, src)!.HiddenDialogue);
+    }
+
+    /// <summary>3:1 넘는 가로 제목의 원문 상자와 그림을 받으며 위아래로 넓힌 캔버스</summary>
+    private static readonly Rect WideSource = new(10, 10, 80, 20), WideCanvas = new(10, 0, 80, 40);
+
+    /// <summary>캔버스 아래 띠의 풍선 대사 · 띠의 풍선 밖 글 · 원문 상자 아래 풍선 대사 · 원문 상자 아래 풍선 밖 로고 조각</summary>
+    private static readonly TextBlockInfo BandBubble = new(30, 32, 60, 39, "した", "아래", 12, false, "#000000"),
+        BandCaption = new(62, 31, 88, 39, "せつめい", "설명", 12, false, "#000000"),
+        TitleBubble = new(62, 12, 88, 28, "ふきだし", "말풍선", 12, false, "#000000"),
+        LogoPiece = new(12, 12, 58, 28, "タイトル", "제목", 12, false, "#000000");
+
+    [Fact]
+    public async Task Run_ReRun_WidenedTitle_OnlyTheLogoStaysSource()
+    {
+        // 넓힌 캔버스로 끝난 제목을 다시 돌려도 띠의 글과 원문 상자 아래 풍선 대사는 번역·식자, 원문 상자 아래 풍선 밖 글만 원문 그대로
+        using var t = new TempDir();
+        var src = Page(t);
+        var s = Settings(t);
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        var record = Finished(outPath, src, WideCanvas);
+        var source = SfxBox.FromPixels(WideSource.X, WideSource.Y, WideSource.Right, WideSource.Bottom, W, H);
+        TextSidecar.Write(outPath, record with { Blocks = [record.Blocks[0] with { SourceBox = source }] });
+        Ready(false);
+        var inBubble = new[] { BandBubble, TitleBubble }.Select(b => new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1)).ToList();
+        var tr = new TranslateStub
+        {
+            TitlesOf = _ => new PageTitles(W, H, []),
+            Blocks = [BandBubble, BandCaption, TitleBubble, LogoPiece],
+            AsTranslator = true,
+            InBubble = inBubble.Contains,
+        };
+
+        using (var runner = Runner(s, t, tr)) await Run(runner, src);
+
+        Assert.Equal(["した", "せつめい", "ふきだし"], LetterSidecar.Load(outPath)!.Blocks.Select(b => b.SourceText));
+        Assert.Equal(Red, PixelOf(outPath, WideCanvas));
+    }
+
+    /// <summary>원문 상자 아래 로고의 두 조각 (한 묶음의 구성원 — 둘째 조각은 씨앗이 아니라 풍선 판정을 안 받음)</summary>
+    private static readonly TextBlockInfo LogoHead = new(12, 12, 34, 28, "有料", "유료", 12, false, "#000000"),
+        LogoTail = new(36, 12, 58, 28, "少女", "소녀", 12, false, "#000000");
+
+    [Fact]
+    public async Task Run_ReRun_InBubbleTitleMember_StaysSource()
+    {
+        // 끝난 제목을 다시 돌려도 그 묶음의 구성원은 풍선 안으로 보여도 원문 그대로 (번역·식자하면 끝난 제목 위에 두 겹) — 묶음 밖의 풍선 대사는 번역·식자
+        using var t = new TempDir();
+        var src = Page(t);
+        var s = Settings(t);
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        Finished(outPath, src, WideSource);
+        Ready(false);
+        var inBubble = new[] { LogoTail, TitleBubble }.Select(b => new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1)).ToList();
+        var tr = new TranslateStub
+        {
+            TitlesOf = _ => new PageTitles(W, H, [new TitleGroup(0, new Rect(12, 12, 46, 16), [0, 1], [], [], "有料 少女", true)]),
+            Blocks = [LogoHead, LogoTail, TitleBubble],
+            AsTranslator = true,
+            InBubble = inBubble.Contains,
+        };
+
+        using (var runner = Runner(s, t, tr)) await Run(runner, src);
+
+        Assert.Equal(["ふきだし"], LetterSidecar.Load(outPath)!.Blocks.Select(b => b.SourceText));
+        Assert.Equal(Red, PixelOf(outPath, WideSource));
     }
 
     [Fact]
@@ -454,6 +634,41 @@ public class TextRecordRunTests : IDisposable
             await Run(runner, src);
 
         Assert.Equal([2], tr.Kept.Single()!.GroupIds);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Run_ReRun_EditedTitleBoxOverSfxResult_NotChosenNorSent(bool edited)
+    {
+        // 창에서 넓혀 둔 제목 상자가 끝난 효과음 결과와 겹치면 다시 돌려도 자동으로 안 고름 — 번역기가 원문으로 두지 않고 작업 끝 걸음도 안 보냄 (고친 상자가 없으면 찾은 상자로 봐 고름)
+        using var t = new TempDir();
+        var src = Page(t);
+        var s = Settings(t, auto: true);
+        s.SfxMode = "Review";
+        WriteBytesFile(Path.Combine(s.RuntimeRoot, "models", KoharuLayout.ModelFile), 64);
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        SfxSidecar.Write(outPath, SfxSidecar.For(src) with { Blocks = [new SfxBlock("b1", "FX001", new SfxBox(600, 100, 300, 200), "ドン", "쾅")] });
+        var title = new SfxBox(100, 100, 400, 200);   // TitleAt
+        TextSidecar.Write(outPath, TextSidecar.For(src) with
+        {
+            Regions = [new TextRegion("T001", TextKind.Title, title, "有料少女", Auto: true, TitlePage: true)],
+            RegionOverrides = edited ? [new SfxRegionOverride("T001", new SfxBox(100, 100, 800, 200), DateTime.UnixEpoch)] : [],
+        });
+        Ready(true);
+        var tr = new TranslateStub();
+
+        using (var runner = new PipelineRunner(s)
+        {
+            WorkRootOverride = t.At("work"), TranslatePageOverride = tr.Invoke,
+            KoharuOverride = _ => throw new InvalidOperationException("효과음 기록이 있어 다시 찾지 않음"),   // loc:none
+        })
+            await Run(runner, src);
+
+        int[] chosen = edited ? [] : [0];
+        SfxBox[] sent = edited ? [] : [title];
+        Assert.Equal(chosen, tr.Kept.Single()!.GroupIds);
+        Assert.Equal(sent, TextSendRun.AutoSends([new SfxPageRef(outPath, src, 0)]).Select(x => x.Box));
     }
 
     [Fact]
@@ -738,6 +953,189 @@ public class TextRecordRunTests : IDisposable
 
         Assert.NotNull(LetterSidecar.Load(outPath));
         Assert.Equal(Red, PixelOf(outPath, TitleAt));
+    }
+
+    /// <summary>다시 렌더링에서 찾을 검열 자리</summary>
+    private static readonly Rect RedoBar = new(60, 10, 30, 10);
+
+    /// <summary>검열 자리 하나를 찾아 회색으로 메우는 러너 (대사 없음)</summary>
+    private static PipelineRunner Redoer(AppSettings s, TempDir t, Func<string, string>? colorize = null) => new(s)
+    {
+        WorkRootOverride = t.At("work"),
+        DetectorOverride = (img, _) => RectMask(img.Width, img.Height, RedoBar),
+        RepairOverride = (img, mask) => img.SetTo(new Scalar(128, 128, 128), mask),
+        TranslatePageOverride = new TranslateStub { Blocks = [] }.Invoke,
+        ColorizeOverride = colorize,
+    };
+
+    /// <summary>검토를 켜고 한 번 돌린 쪽 — 다시 렌더링할 마스크 기록·검열 제거 전 원고가 있고, 대사가 없어 식자 정보는 없음</summary>
+    /// <returns>원고·결과 경로·설정</returns>
+    private static async Task<(string Src, string OutPath, AppSettings S)> ReviewedOnce(TempDir t)
+    {
+        var src = Page(t);
+        var s = Settings(t);
+        s.EnableDecensor = true;
+        s.DecensorMode = "Basic";
+        s.DecensorReview = true;
+        s.DecensorReviewMode = "PerPage";
+        s.ReuseStoredMasks = true;
+        s.CollectCorrections = false;
+        WriteBytesFile(Path.Combine(s.RuntimeRoot, "models", LamaInpainter.ActiveModelFile), 64);
+        using (var first = Redoer(s, t))
+        {
+            first.PageWaiting += pg => first.ConfirmPage(pg.File);
+            await Run(first, src);
+        }
+        return (src, PipelineRunner.OutputPathFor(s, src), s);
+    }
+
+    /// <summary>번역이 실패한 다시 돌리기가 치워 둔 식자 정보 (.json.prev) — 블록 하나, 고친 번역이면 '고친 글'</summary>
+    private static void SetAside(string outPath, string src, bool edited)
+    {
+        var block = new TextBlockInfo(60, 60, 90, 90, "あ", edited ? "고친 글" : "아", 12, false, "#000000", Machine: "아");
+        new LetterSidecar(src, W, H, LetterSidecar.BasePathFor(outPath), [block], SrcLen: MaskSidecar.LengthOf(src), Target: "ko").Save(outPath);
+        Assert.True(LetterSidecar.SetAside(outPath, src));
+    }
+
+    [Theory]
+    [InlineData(false)]   // 끝난 글 기록이 있는 쪽
+    [InlineData(true)]    // 효과음 기록이 있는 쪽
+    public async Task RedoPage_AsideHoldsEdits_LeavesItForTheNextTranslation(bool sfx)
+    {
+        // 치워 둔 식자 정보에 고친 번역이 있으면 다시 렌더링은 글·효과음 층이 있어도 식자 정보를 새로 쓰지 않음 — 다음 번역이 고친 글을 되살림
+        using var t = new TempDir();
+        var (src, outPath, s) = await ReviewedOnce(t);
+        SetAside(outPath, src, edited: true);
+        if (sfx) SfxSidecar.Write(outPath, SfxSidecar.For(src) with { Blocks = [new SfxBlock("b1", "FX001", new SfxBox(100, 100, 400, 200), "ドン", "쾅")] });
+        else Finished(outPath, src, TitleAt);
+        var log = new ProgressLog();
+
+        using (var again = Redoer(s, t))
+            await again.RedoPageAsync(src, log, CancellationToken.None, outPath, new PipelineRunner.RedoPageOptions(DecensorAndLetterOnly: true));
+
+        Assert.True(File.Exists(LetterSidecar.AsidePathFor(outPath)));
+        Assert.False(File.Exists(LetterSidecar.JsonPathFor(outPath)));
+        Assert.Equal("고친 글", Assert.Single(PipelineRunner.PreviousBlocks(outPath, src, "ko", out _)!).Translation);
+        Assert.Contains(LetterSidecar.AsideRefusal, log.FinalOf(src).Stage);
+    }
+
+    [Fact]
+    public async Task RedoPage_AsideHoldsEdits_NoLayers_NoWarning()
+    {
+        // 얹을 글·효과음 층이 없는 쪽은 치운 식자 정보가 막은 것이 없음 — 전처럼 식자 없이 저장하고 경고도 안 남김 (치운 것은 그대로)
+        using var t = new TempDir();
+        var (src, outPath, s) = await ReviewedOnce(t);
+        SetAside(outPath, src, edited: true);
+        var log = new ProgressLog();
+
+        using (var again = Redoer(s, t))
+            await again.RedoPageAsync(src, log, CancellationToken.None, outPath, new PipelineRunner.RedoPageOptions(DecensorAndLetterOnly: true));
+
+        Assert.Null(log.FinalOf(src).Error);
+        Assert.True(File.Exists(LetterSidecar.AsidePathFor(outPath)));
+        Assert.False(File.Exists(LetterSidecar.JsonPathFor(outPath)));
+        Assert.DoesNotContain(LetterSidecar.AsideRefusal, log.FinalOf(src).Stage);
+    }
+
+    [Fact]
+    public async Task RedoPage_AsideWithNothingToRestore_LettersAndDropsIt()
+    {
+        // 되살릴 글이 없는 치운 식자 정보는 지금처럼 — 끝난 글을 얹고 식자 정보를 새로 쓰며 치운 것은 지움
+        using var t = new TempDir();
+        var (src, outPath, s) = await ReviewedOnce(t);
+        SetAside(outPath, src, edited: false);
+        Finished(outPath, src, TitleAt);
+        var log = new ProgressLog();
+
+        using (var again = Redoer(s, t))
+            await again.RedoPageAsync(src, log, CancellationToken.None, outPath, new PipelineRunner.RedoPageOptions(DecensorAndLetterOnly: true));
+
+        Assert.False(File.Exists(LetterSidecar.AsidePathFor(outPath)));
+        Assert.NotNull(LetterSidecar.Load(outPath));
+        Assert.Equal(Red, PixelOf(outPath, TitleAt));
+        Assert.DoesNotContain(LetterSidecar.AsideRefusal, log.FinalOf(src).Stage);
+    }
+
+    [Fact]
+    public async Task RedoPage_LetteringStillThere_AsideNotHeld()
+    {
+        // 식자 정보가 있으면 다음 번역은 그것을 읽으니 치운 것을 지키지 않음 — 지금처럼 끝난 글을 얹고 치운 것은 지움
+        using var t = new TempDir();
+        var (src, outPath, s) = await ReviewedOnce(t);
+        SetAside(outPath, src, edited: true);
+        new LetterSidecar(src, W, H, LetterSidecar.BasePathFor(outPath), [], SrcLen: MaskSidecar.LengthOf(src), Target: "ko").Save(outPath);
+        Finished(outPath, src, TitleAt);
+
+        using (var again = Redoer(s, t))
+            await again.RedoPageAsync(src, new ProgressLog(), CancellationToken.None, outPath, new PipelineRunner.RedoPageOptions(DecensorAndLetterOnly: true));
+
+        Assert.False(File.Exists(LetterSidecar.AsidePathFor(outPath)));
+        Assert.Equal(Red, PixelOf(outPath, TitleAt));
+    }
+
+    // ── 채색을 새로 한 쪽의 끝난 글 ──
+
+    private const string StalePatches = "채색을 새로 해 끝난 제목·그림 속 글의 지운 조각이 옛 색으로 얹혔다냥 — 🔊 창에서 다시 보내 줘냥";
+
+    /// <summary>채색 대역 — 작업 그림을 시험 폴더에 그대로 옮겨 채색한 그림으로 돌려줌</summary>
+    private static Func<string, string> Colorize(TempDir t) => work =>
+    {
+        var to = t.At("colored", Path.GetFileName(work));
+        Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+        File.Copy(work, to, overwrite: true);
+        return to;
+    };
+
+    /// <summary>끝난 제목 (TitleAt의 빨간 그림)과, 있으면 넣을 때 지운 조각</summary>
+    private static void FinishedWithPatch(string outPath, string src, bool patch, bool off = false)
+    {
+        using var size = new Mat(H, W, MatType.CV_8UC3, Scalar.All(0));
+        using var piece = new Mat(TitleAt.Height, TitleAt.Width, MatType.CV_8UC4, new Scalar(200, 200, 200, 255));
+        using var layer = new Mat(TitleAt.Height, TitleAt.Width, MatType.CV_8UC4, new Scalar(0, 0, 255, 255));
+        TextLayersTests.WriteText(outPath, src, size, patch ? TitleAt.Location : null, patch ? piece : null, TitleAt.Location, layer, off);
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]     // 새로 채색 + 지운 조각
+    [InlineData(false, true, false)]   // 채색 안 함
+    [InlineData(true, false, false)]   // 지운 조각 없음
+    public async Task Run_FreshColorUnderFinishedErasePatch_Warns(bool color, bool patch, bool warned)
+    {
+        // 채색을 새로 돌린 쪽에 끝난 글의 지운 조각이 얹히면 넣을 때의 색이라 알림 — 그림은 그대로
+        using var t = new TempDir();
+        var src = Page(t);
+        var s = Settings(t);
+        s.EnableAutoColor = color;
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        FinishedWithPatch(outPath, src, patch);
+        Ready(false);
+        ProgressLog log;
+
+        using (var runner = new PipelineRunner(s) { WorkRootOverride = t.At("work"), TranslatePageOverride = new TranslateStub().Invoke, ColorizeOverride = Colorize(t) })
+            log = await Run(runner, src);
+
+        Assert.Equal(warned, log.FinalOf(src).Stage.Contains(StalePatches));
+        Assert.Equal(Red, PixelOf(outPath, TitleAt));
+    }
+
+    [Theory]
+    [InlineData(false, true)]   // 켜진 글 기록
+    [InlineData(true, false)]   // 꺼진 글 기록 (얹지 않음)
+    public async Task RedoPage_FreshColor_WarnsOnlyForTextPatchesItDraws(bool off, bool warned)
+    {
+        // 채색부터 다시: 켜진 글 기록의 지운 조각만 얹히니 그때만 알림 (효과음 기록이 있어 식자는 늘 돎)
+        using var t = new TempDir();
+        var (src, outPath, s) = await ReviewedOnce(t);
+        FinishedWithPatch(outPath, src, patch: true, off: off);
+        SfxSidecar.Write(outPath, SfxSidecar.For(src) with { Blocks = [new SfxBlock("b1", "FX001", new SfxBox(100, 100, 400, 200), "ドン", "쾅")] });
+        s.EnableAutoColor = true;
+        var log = new ProgressLog();
+
+        using (var again = Redoer(s, t, Colorize(t)))
+            await again.RedoPageAsync(src, log, CancellationToken.None, outPath);
+
+        Assert.Null(log.FinalOf(src).Error);
+        Assert.Equal(warned, log.FinalOf(src).Stage.Contains(StalePatches));
     }
 
     // ── 번역본에서 말풍선 가져오기 ──

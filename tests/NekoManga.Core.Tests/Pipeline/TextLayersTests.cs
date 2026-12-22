@@ -349,6 +349,105 @@ public class TextLayersTests
         Assert.False(File.Exists(LetterSidecar.JsonPathFor(outPath)));
     }
 
+
+    /// <summary>제목 T001의 지운 조각(te1)·그림(txt-T001)이 든 글 기록을 쓰고 고른 쪽 파일의 경로를 돌려줌</summary>
+    private static string TextPiece(string outPath, string src, Mat white, string which)
+    {
+        using var patch = Opaque(20, 20, 150);
+        using var layer = Opaque(20, 20, 0);
+        WriteText(outPath, src, white, new Point(10, 100), patch, new Point(40, 100), layer);
+        var files = SfxFiles.ForOut(outPath, TextSidecar.FilesKind);
+        return which == "layer" ? files.Layer("txt-T001") : files.Erase("te1");
+    }
+
+    // 쥐인 제목·글 그림도 기다렸다 던짐 — 알림은 효과음이 아니라 제목·글 얘기 (아무것도 쓰기 전)
+    [Theory]
+    [InlineData("layer")]
+    [InlineData("erase")]
+    public void LetterAndSave_HeldTextPiece_FailsBeforeWritingAnything(string which)
+    {
+        using var dir = new TempDir();
+        var (src, work, outPath) = Page(dir);
+        using var white = Solid(W, H, 255);
+        var piece = TextPiece(outPath, src, white, which);
+
+        IOException ex;
+        using (new FileStream(piece, FileMode.Open, FileAccess.Read, FileShare.None))
+            ex = Assert.Throws<IOException>(() => PipelineRunner.LetterAndSave(work, src, [Far()], outPath, Arial(), 0, W, H, false));
+
+        Assert.Equal($"제목·글 그림(.neko 폴더의 {Path.GetFileName(piece)})을 다른 프로그램이 쥐고 있어 읽지 못했다냥 — 제목·글이 빠진 결과물로 덮지 않도록 멈췄다냥. 잠시 뒤 다시 해 줘냥.", ex.Message);
+        Assert.False(File.Exists(outPath));
+        Assert.False(File.Exists(LetterSidecar.BasePathFor(outPath)));
+        Assert.False(File.Exists(LetterSidecar.JsonPathFor(outPath)));
+    }
+
+
+    // 쥐인 효과음 그림의 알림은 전과 같은 효과음 얘기
+    [Fact]
+    public void LetterAndSave_HeldSfxPiece_SaysSoundEffect()
+    {
+        using var dir = new TempDir();
+        var (src, work, outPath) = Page(dir);
+        using var white = Solid(W, H, 255);
+        using var sfxLayer = Opaque(20, 20, 60);
+        var sfx = SfxLayersTests.WriteDone(outPath, src, white, null, null, new Point(40, 10), sfxLayer);
+        var piece = SfxFiles.ForOut(outPath).Layer("b1");
+
+        IOException ex;
+        using (new FileStream(piece, FileMode.Open, FileAccess.Read, FileShare.None))
+            ex = Assert.Throws<IOException>(() => PipelineRunner.LetterAndSave(work, src, [Far()], outPath, Arial(), 0, W, H, false, sfx));
+
+        Assert.Equal("효과음 그림(.neko 폴더의 p.sfx-layer-b1.png)을 다른 프로그램이 쥐고 있어 읽지 못했다냥 — 효과음이 빠진 결과물로 덮지 않도록 멈췄다냥. 잠시 뒤 다시 해 줘냥.", ex.Message);
+    }
+
+    // 잠금이 아닌 까닭(클라우드 전용·권한)으로 못 읽는 제목·글 그림도 없는 셈 치지 않고 던짐 — 끝난 제목이 든 결과물을 제목 없이 덮지 않음 (작업·경로판·결과 창)
+    [Theory]
+    [InlineData("layer")]
+    [InlineData("erase")]
+    public void Lettering_UnreadableTextPiece_ThrowsAndKeepsTheResult(string which)
+    {
+        using var dir = new TempDir();
+        var (src, work, outPath) = Page(dir);
+        using var white = Solid(W, H, 255);
+        var piece = TextPiece(outPath, src, white, which);
+        PipelineRunner.LetterAndSave(work, src, [Far()], outPath, Arial(), 0, W, H, false);
+        var before = Snapshot(dir.Root);
+        var again = dir.At("again", "p.png");
+
+        using (new PipelineTestHelpers.DenyRead(piece))
+        {
+            var job = Assert.Throws<IOException>(() => PipelineRunner.LetterAndSave(work, src, [Far()], outPath, Arial(), 0, W, H, false));
+            Assert.StartsWith($"제목·글 그림(.neko 폴더의 {Path.GetFileName(piece)})을 읽지 못했다냥: ", job.Message);
+            Assert.Throws<IOException>(() => TextRenderer.RenderBlocks(LetterSidecar.BasePathFor(outPath), src, W, H, [Far()], again, Arial()));
+            Assert.Throws<IOException>(() => SfxOverlay.ForPage(outPath, src, white));
+        }
+
+        Assert.Equal(before, Snapshot(dir.Root));
+    }
+
+    // 효과음 그림은 실패 경우까지 전과 같음 — 못 읽는 조각·그림은 없는 셈 (그것만 빠지고 식자는 됨)
+    [Theory]
+    [InlineData("layer")]
+    [InlineData("erase")]
+    public void LetterAndSave_UnreadableSfxPiece_SameAsMissing(string which)
+    {
+        using var dir = new TempDir();
+        var (src, work, outPath) = Page(dir);
+        using var white = Solid(W, H, 255);
+        using var sfxPatch = Opaque(20, 20, 100);
+        using var sfxLayer = Opaque(20, 20, 60);
+        var sfx = SfxLayersTests.WriteDone(outPath, src, white, new Point(10, 10), sfxPatch, new Point(40, 10), sfxLayer);
+        var piece = which == "layer" ? SfxFiles.ForOut(outPath).Layer("b1") : SfxFiles.ForOut(outPath).Erase("e1");
+
+        using (new PipelineTestHelpers.DenyRead(piece))
+            PipelineRunner.LetterAndSave(work, src, [Far()], outPath, Arial(), 0, W, H, false, sfx);
+        var denied = File.ReadAllBytes(outPath);
+        File.Delete(piece);
+        PipelineRunner.LetterAndSave(work, src, [Far()], outPath, Arial(), 0, W, H, false, sfx);
+
+        Assert.Equal(File.ReadAllBytes(outPath), denied);
+    }
+
     [Fact]
     public void EnsureForLayers_Existing_ReturnsIt()
     {

@@ -774,7 +774,7 @@ public class AppSettingsTests
         Assert.False(LoadJson(t, "{\"TitleAutoOn\": true}").TitleAutoOn);
     }
 
-    // ── 제목이 원본과 안 맞아도 넣기 — 설정은 켬이 기본 ──
+    // ── 지운 바탕이 원본과 어긋나도 제목 넣기 — 설정은 켬이 기본 ──
 
     [Fact]
     public void Defaults_TitlePlaceUnfitted_On()

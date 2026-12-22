@@ -431,6 +431,8 @@ public partial class MainWindow
             TxtStatus.Text = Loc.T("먼저 이미지를 올려 줘냥 (・ω・`)");
             return;
         }
+        // 효과음 창을 여는 중이거나 그 흐름이 도는 중이면 시작하지 않음 (창이 도는 작업 위에 막힌 채 뜨지 않게)
+        if (_sfxOpening || _sfxRunning) { TxtStatus.Text = _sfxFlowKinds ? Loc.T("효과음·글 창을 여는 중이다냥 — 닫은 뒤에 시작해 줘냥") : Loc.T("제목·글 창을 여는 중이다냥 — 닫은 뒤에 시작해 줘냥"); return; }
         if (_updating) { TxtStatus.Text = Loc.T("업데이트를 받는 중이다냥 — 곧 앱이 다시 시작된다냥"); return; }
         // 작업은 지금 설정의 사본으로 돎 (도는 중에 스위치를 바꿔도 남은 장에 안 먹게, 검열 제거의 검토·방식도 시작 때 값 그대로)
         // 표지 색 태그 캐시는 러너가 콜백으로 알려 주면 살아 있는 설정에 적음 (ColorRefTagsCached)
@@ -535,8 +537,9 @@ public partial class MainWindow
 
         try
         {
-            // 제목 자동 번역은 시작 때 한 번 로그인을 봄 (번역기가 보낼 제목을 원문 그대로 두는 것이 이 값에 달림), 바쁘거나 실패하면 이번 작업은 안 보냄
-            s.TitleAutoOn = await TitleAutoAllowedAsync(s, _cts.Token);
+            // 제목 자동 번역은 시작 때 한 번 로그인을 봄 (번역기가 보낼 제목을 원문 그대로 두는 것이 이 값에 달림), 바쁘거나 실패하면 이번 작업은 안 보냄, 로그인이 안 됐으면 작업 끝에 알림
+            var titleGate = await TitleAutoAllowedAsync(s, _cts.Token);
+            s.TitleAutoOn = titleGate == TitleGate.Send;
             await Task.Run(() => runner.RunAsync(files, progress, _cts.Token));
             RefreshResultViews();         // 목록 썸네일·미리보기를 결과물로
             var failed = _rows.Count(r => r.Failed);
@@ -574,24 +577,41 @@ public partial class MainWindow
                     _runner = null;
                     work.Dispose();
                 }
-                if (await RunTitleAutoAsync(s, JobPages(), _cts.Token) is { } titleNote) TxtStatus.Text = done + " · " + titleNote;
+                if (await RunTitleAutoAsync(s, JobPages(), _cts.Token) is { } title)
+                {
+                    // 건너뛴 알림은 줄 앞에 (좁은 상태 줄에서 안 잘리게)
+                    done = title.Skipped ? title.Note + " · " + done : done + " · " + title.Note;
+                    TxtStatus.Text = done;
+                }
+            }
+            // 끝난 쪽의 제목 알림 (멈췄으면 안 셈) — 로그인이 안 돼 안 넣은 제목 후보·다른 언어로 들어가 있는 제목·그림 속 글
+            if (!_cts.IsCancellationRequested && await JobTitleNotesAsync(s, titleGate) is { Length: > 0 } notes)
+            {
+                done += notes;
+                TxtStatus.Text = done;
             }
         }
         catch (OperationCanceledException)
         {
-            TxtStatus.Text = Loc.T("멈췄다냥") + DecensorOnlyNote();
+            string end = Loc.T("멈췄다냥") + DecensorOnlyNote();
+            TxtStatus.Text = end;
             // 진행 중이던 장이 '번역 중' 같은 상태로 안 남게 (끝난 장·검열 제거만 저장한 장은 그대로)
             foreach (var r in _rows)
                 if (!r.Done && !r.Failed && !r.DecensorOnly && r.Started)
                     r.Stage = Loc.T("멈춤");
+            // 끝난 쪽에서 고른 자동 제목이 원문으로 남았으면 그 수
+            if (await UnsentTitlesNoteAsync(s) is { Length: > 0 } unsent) TxtStatus.Text = end + unsent;
         }
         catch (Exception ex)
         {
-            TxtStatus.Text = Loc.F($"오류: {ex.Message}") + DecensorOnlyNote();
+            string end = Loc.F($"오류: {ex.Message}") + DecensorOnlyNote();
+            TxtStatus.Text = end;
             // 작업 전체가 오류로 끝나면(엔진 안 뜸 등) 도는 중이던 행이 '엔진 깨우는 중 10%'로 안 남게
             foreach (var r in _rows)
                 if (!r.Done && !r.Failed && !r.DecensorOnly && r.Started)
                 { r.Stage = Loc.T("멈춤 — 오류로 작업이 끝났다냥"); r.Percent = 0; }
+            // 끝난 쪽에서 고른 자동 제목이 원문으로 남았으면 그 수
+            if (await UnsentTitlesNoteAsync(s) is { Length: > 0 } unsent) TxtStatus.Text = end + unsent;
         }
         finally
         {
@@ -855,7 +875,7 @@ public partial class MainWindow
         // 제목 자동 번역 중에도 열지 않음 (창의 저장과 제목 결과가 쓰는 결과물·기록이 서로 덮음)
         if (_titleRunning) { TxtStatus.Text = Loc.T("제목 자동 번역 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
         // 효과음 번역 중에도 열지 않음 (창의 저장과 번역이 쓰는 결과물·기록이 서로 덮음)
-        if (_sfxRunning || _sfxOpening) { TxtStatus.Text = Loc.T("효과음 번역 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
+        if (_sfxRunning || _sfxOpening) { TxtStatus.Text = _sfxFlowKinds ? Loc.T("효과음 번역 중이다냥 — 끝난 뒤에 열어 줘냥") : Loc.T("제목·글 번역 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
 
         // 창 안에서 ◀ ▶로 넘겨 보게 목록 전체를 넘김 (결과물 경로 = .neko 사이드카 위치도 함께)
         var pages = _rows.Select(r => new ResultWindow.PageRef(r.ViewPath, OutPathOf(r), r.Path)).ToList();

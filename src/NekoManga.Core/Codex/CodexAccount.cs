@@ -36,16 +36,17 @@ public sealed class CodexAccount(AppSettings settings, Func<string, bool> openBr
 
     /// <summary>계정 상태를 읽음 (갱신 없이 — 판정 R2), 로그인됐으면 모델 목록까지</summary>
     /// <param name="waitForGate">이 앱의 다른 Codex 일(번역 등)이 끝나길 기다릴지 — 설정 카드는 안 기다림</param>
+    /// <param name="withModels">모델 목록도 받을지 — 로그인만 보는 확인은 안 받음 (빈 목록)</param>
     /// <returns>상태 — 설치 안 됐거나 시험 실행(설정 사본)이면 띄우지 않고 로그아웃</returns>
     /// <exception cref="CodexBusyException">다른 NekoManga 창이 쓰는 중 (기다리지 않으면 이 앱의 다른 일도)</exception>
     /// <exception cref="CodexException">읽기 실패 (만료는 상태의 AuthError로)</exception>
-    public async Task<CodexAccountState> ReadAsync(CancellationToken ct, bool waitForGate = true)
+    public async Task<CodexAccountState> ReadAsync(CancellationToken ct, bool waitForGate = true, bool withModels = true)
     {
         var exe = CodexCli.FindExe(settings.RuntimeRoot);
         // 설치 안 됐거나 안전망이면 띄우지 않음
         if (exe == null || CodexLaunch.Home() is not { } home) return LoggedOut(exe != null);
         await using var server = await CodexServer.StartAsync(new(home, exe, AppVersion), ct, waitForGate);
-        return await ReadWithAsync(server, ct);
+        return await ReadWithAsync(server, ct, withModels);
     }
 
     /// <summary>ChatGPT로 로그인 — 실행 파일이 없으면 먼저 받음, 브라우저를 열고 완료를 10분까지 기다림</summary>
@@ -108,7 +109,8 @@ public sealed class CodexAccount(AppSettings settings, Func<string, bool> openBr
     private static CodexAccountState LoggedOut(bool installed, string? authError = null) => new(installed, false, null, null, [], authError);
 
     /// <summary>account/read → chatgpt면 model/list (쪽마다 100개, 500개까지)</summary>
-    private static async Task<CodexAccountState> ReadWithAsync(CodexServer server, CancellationToken ct)
+    /// <param name="withModels">모델 목록도 받을지 — 아니면 빈 목록</param>
+    private static async Task<CodexAccountState> ReadWithAsync(CodexServer server, CancellationToken ct, bool withModels = true)
     {
         JsonElement read;
         try { read = await server.Rpc.RequestAsync("account/read", new JsonObject { ["refreshToken"] = false }, RpcWait, ct); }
@@ -116,7 +118,7 @@ public sealed class CodexAccount(AppSettings settings, Func<string, bool> openBr
         // ChatGPT 계정만 로그인으로 봄 (forced_login_method=chatgpt)
         if (!read.TryGetProperty("account", out var account) || account.ValueKind != JsonValueKind.Object || Text(account, "type") != "chatgpt")
             return LoggedOut(true);
-        return new(true, true, Cap(Text(account, "email"), 320), Cap(Text(account, "planType"), 120), await ListModelsAsync(server, ct), null);
+        return new(true, true, Cap(Text(account, "email"), 320), Cap(Text(account, "planType"), 120), withModels ? await ListModelsAsync(server, ct) : [], null);
     }
 
     /// <summary>model/list를 쪽마다 100개씩 500개까지 읽어 다듬음 (계정 카드·효과음 번역 세션이 같이 씀)</summary>

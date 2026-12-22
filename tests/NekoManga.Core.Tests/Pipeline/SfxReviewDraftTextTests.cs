@@ -123,7 +123,7 @@ public class SfxReviewDraftTextTests
         var a = Page(dir, "a", null, r => r with { Regions = [Txt("T001", TextKind.Title, 100)] });
         var sfxJson = SfxSidecar.JsonPathFor(a.OutPath);
         File.WriteAllText(sfxJson, "{ broken");
-        Assert.NotNull(SfxReviewDraft.Build([a]).Pages[0].Problem);   // Review 창이면 이 기록 때문에 못 씀
+        Assert.NotNull(SfxReviewDraft.Build([a]).Pages[0].Problem);   // Review 창이면 이 기록의 까닭을 알림
 
         var draft = SfxReviewDraft.Build([a], sfxKinds: false);
 
@@ -267,6 +267,52 @@ public class SfxReviewDraftTextTests
         Assert.False(draft.CanReset);
     }
 
+    [Fact]
+    public void Build_FinishedInAnotherLanguage_PickedAndCounted()
+    {
+        // 지금 목표 언어와 다른 언어로 끝난 글은 끝나지 않은 것처럼 처음에 고르고 대기 수에 셈 — 보내면 다시 보내기로 감 (언어를 안 주면 전과 같음)
+        using var dir = new TempDir();
+        static TextSidecar FinishedIn(TextSidecar r, string target) => r with
+        {
+            Regions = [Txt("T001", TextKind.Title, 100, "題名", auto: true)],
+            ResolvedRegions = [new("T001", "txt-T001", true, At)],
+            Target = target,
+        };
+        var ko = Page(dir, "a", null, r => FinishedIn(r, "ko"));
+        var en = Page(dir, "b", null, r => FinishedIn(r, "en")) with { PageIndex = 1 };
+
+        var plain = SfxReviewDraft.Build([ko, en], sfxKinds: false);
+        var draft = SfxReviewDraft.Build([ko, en], sfxKinds: false, target: "en");
+
+        Assert.True(draft.Pages[0].Boxes.Single() is { Done: true, OtherLanguage: true, Included: true });
+        Assert.True(draft.Pages[1].Boxes.Single() is { Done: true, OtherLanguage: false, Included: false });
+        Assert.Equal(1, draft.TextCandidateCount);
+        Assert.True(plain.Pages[0].Boxes.Single() is { OtherLanguage: false, Included: false });
+        Assert.Equal(0, plain.TextCandidateCount);
+        Assert.Equal([new TextTarget("T001", TextKind.Title, Spot(100), "題名", true)], draft.Commit().Selected.Single().Texts!);
+    }
+
+    [Fact]
+    public void RebuildPage_OtherLanguage_StaysUntilResentInTheTargetLanguage()
+    {
+        // 다시 지어도 다른 언어 표시는 남고, 지금 언어로 다시 넣은 뒤에는 고른 표시를 풂 (또 보내지 않게)
+        using var dir = new TempDir();
+        var a = Page(dir, "a", null, r => r with
+        {
+            Regions = [Txt("T001", TextKind.Title, 100, "題名", auto: true)],
+            ResolvedRegions = [new("T001", "txt-T001", true, At)],
+            Target = "ko",
+        });
+        var draft = SfxReviewDraft.Build([a], sfxKinds: false, target: "en");
+        Assert.True(draft.RebuildPage(0));
+        Assert.True(BoxOf(draft, "T001") is { OtherLanguage: true, Included: true });
+        TextSidecar.Write(a.OutPath, TextOf(a) with { Target = "en" });   // 창에서 영어로 다시 넣음
+
+        Assert.True(draft.RebuildPage(0));
+
+        Assert.True(BoxOf(draft, "T001") is { Done: true, OtherLanguage: false, Included: false });
+    }
+
     [Theory]
     [InlineData(false)]   // 제목·글 창
     [InlineData(true)]    // 효과음 창
@@ -341,6 +387,74 @@ public class SfxReviewDraftTextTests
         }
 
         Assert.Equal(["FX002"], SfxOf(a).DismissedRegionIds);
+    }
+
+
+    // 효과음 기록이 깨졌으면 효과음 상자만 뺌 — 끝난 제목은 그대로 보여 되돌리기·다시 보내기에 닿음
+    [Fact]
+    public void Build_BrokenSfxRecord_BlocksOnlySfx()
+    {
+        using var dir = new TempDir();
+        var a = Page(dir, "a", r => r with { Regions = [Fx("FX001", 10)] }, r => r with
+        {
+            Regions = [Txt("T001", TextKind.Title, 100, auto: true), Txt("T002", TextKind.Art, 300)],
+            ResolvedRegions = [new("T001", "txt-T001", true, At)],
+        });
+        var json = SfxSidecar.JsonPathFor(a.OutPath);
+        File.WriteAllText(json, "{ broken");
+
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.True(draft.Pages[0] is { Ready: true, SfxReady: false, TextReady: true, Problem: not null });   // 효과음 기록의 까닭은 알리고
+        Assert.Equal(["T001", "T002"], Ids(draft.Pages[0]));                                                     // 글 상자는 그대로
+        Assert.True(BoxOf(draft, "T001").Done);
+        draft.SetKind(0, "T002", SfxKind.Sfx);
+        Assert.Equal(TextKind.Art, BoxOf(draft, "T002").Kind);                 // 효과음으로는 못 옮김 (깨진 기록을 덮게 됨)
+        draft.AddKind = SfxKind.Sfx;
+        Assert.Null(draft.AddBox(0, new SfxBox(500, 700, 40, 40)));
+        draft.AddKind = TextKind.Art;
+        Assert.NotNull(draft.AddBox(0, new SfxBox(500, 700, 40, 40)));         // 글 손 상자는 그림
+        Assert.True(draft.Delete(0, "T002"));
+        Assert.True(draft.Commit().Ok);
+        Assert.Equal(["T002"], TextOf(a).DismissedRegionIds);                  // 글 편집은 저장
+        Assert.Equal("{ broken", File.ReadAllText(json));                      // 깨진 기록은 안 덮음
+    }
+
+    [Fact]
+    public void Build_LockedSfxRecord_BlocksOnlySfx()
+    {
+        using var dir = new TempDir();
+        var a = Page(dir, "a", r => r with { Regions = [Fx("FX001", 10)] }, r => r with
+        {
+            Regions = [Txt("T001", TextKind.Title, 100, auto: true)],
+            ResolvedRegions = [new("T001", "txt-T001", true, At)],
+        });
+
+        // 다른 프로그램이 효과음 기록을 쥔 채
+        using (new FileStream(SfxSidecar.JsonPathFor(a.OutPath), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var draft = SfxReviewDraft.Build([a]);
+
+            Assert.True(draft.Pages[0] is { Ready: true, SfxReady: false, Problem: not null });
+            Assert.Equal(["T001"], Ids(draft.Pages[0]));
+        }
+    }
+
+    // 두 기록을 다 못 읽으면 상자 없이 두 까닭을 다 보임
+    [Fact]
+    public void Build_BothRecordsBroken_ShowsBothReasons()
+    {
+        using var dir = new TempDir();
+        var a = Page(dir, "a", r => r with { Regions = [Fx("FX001", 10)] }, r => r with { Regions = [Txt("T001", TextKind.Title, 100)] });
+        File.WriteAllText(SfxSidecar.JsonPathFor(a.OutPath), "{ broken");
+        File.WriteAllText(TextSidecar.JsonPathFor(a.OutPath), "{ broken");
+        string textWhy = Assert.Throws<InvalidDataException>(() => TextSidecar.Load(a.OutPath, a.Source)).Message;
+        string sfxWhy = Assert.Throws<InvalidDataException>(() => SfxSidecar.Load(a.OutPath, a.Source)).Message;
+
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.True(draft.Pages[0] is { Ready: false, Boxes.Count: 0 });
+        Assert.Equal(textWhy + "\n" + sfxWhy, draft.Pages[0].Problem);
     }
 
     // ── 종류 바꾸기 ──
@@ -735,6 +849,63 @@ public class SfxReviewDraftTextTests
         Assert.Equal(["T009"], TextOf(a).DismissedRegionIds);   // 모르는 후보의 삭제는 둠
         Assert.Equal(["T001", "T002"], Ids(draft.Pages[0]));
         Assert.False(draft.CanReset);
+    }
+
+    [Fact]
+    public void Reset_UnchangedPageWithNothingToRevive_NotReadAgain()
+    {
+        // [초기화]는 기록을 쓴 쪽만 디스크에서 다시 짓고, 지은 뒤로 판이 그대로이고 되살릴 것이 없던 쪽은 기록을 다시 안 읽고(원고 지문을 다시 안 냄) 초안에서 처음 고르기로 되돌림
+        // — b의 원고를 바꿔 둔 것은 다시 읽었는지 보려는 것 (원고는 판에 안 들어 판은 그대로, 다시 읽으면 남의 기록이 되어 글 상자가 빠짐)
+        using var dir = new TempDir();
+        var a = Page(dir, "a", null, r => r with { Regions = [Txt("T001", TextKind.Title, 100), Txt("T002", TextKind.Title, 300)], DismissedRegionIds = ["T002"] });
+        var b = Page(dir, "b", null, r => r with { Regions = [Txt("T001", TextKind.Title, 100), Txt("T002", TextKind.Art, 300)] }) with { PageIndex = 1 };
+        var draft = SfxReviewDraft.Build([a, b], sfxKinds: false);
+        draft.Toggle(1, "T001");
+        draft.Toggle(1, "T002");
+        string revision = draft.Pages[1].Revision;
+        using (var img = new Mat(40, 40, MatType.CV_8UC3, new Scalar(10, 20, 30))) Assert.True(ImgIo.Write(b.Source, img));
+        Assert.Equal(revision, SfxPending.Revision(b.OutPath));   // 전제: 원고는 판에 안 듦
+
+        var restore = draft.RestoreDismissed();
+
+        Assert.True(restore.Ok);
+        Assert.Equal(2, restore.Count);                              // 되살린 a의 T002 + 다시 고른 b의 T001
+        Assert.Empty(TextOf(a).DismissedRegionIds);
+        Assert.Equal(["T001+", "T002+"], Picks(draft.Pages[0]));     // 쓴 쪽은 디스크에서 다시 지음
+        Assert.Equal(["T001+", "T002-"], Picks(draft.Pages[1]));     // 안 쓴 쪽은 초안에서 처음 고르기로
+        Assert.Equal(revision, draft.Pages[1].Revision);
+    }
+
+    [Fact]
+    public void Reset_PageChangedOutside_RebuiltFromDisk()
+    {
+        // 창이 열린 동안 바뀐 쪽은 되살릴 것이 없어도 전처럼 디스크에서 다시 지음 (새 판·새 후보)
+        using var dir = new TempDir();
+        var a = Page(dir, "a", null, r => r with { Regions = [Txt("T001", TextKind.Title, 100)] });
+        var draft = SfxReviewDraft.Build([a], sfxKinds: false);
+        draft.Toggle(0, "T001");
+        TextSidecar.Write(a.OutPath, TextOf(a) with { Regions = [Txt("T001", TextKind.Title, 100), Txt("T002", TextKind.Title, 300)] });
+
+        Assert.True(draft.RestoreDismissed().Ok);
+
+        Assert.Equal(["T001+", "T002+"], Picks(draft.Pages[0]));
+        Assert.Equal(SfxPending.Revision(a.OutPath), draft.Pages[0].Revision);
+    }
+
+    [Fact]
+    public void Reset_PageThatBecameReady_RebuiltFromDisk()
+    {
+        // 상자를 못 두던 쪽은 [초기화] 때 전처럼 디스크에서 다시 지음 — 그사이 결과 그림이 생겼으면 상자가 보임 (결과 그림은 판에 안 듦)
+        using var dir = new TempDir();
+        var a = AsIsPage(dir, "a", null, r => r with { Regions = [Txt("T001", TextKind.Title, 100)] }, copy: false);
+        var draft = SfxReviewDraft.Build([a], sfxKinds: false);
+        Assert.False(draft.Pages[0].Ready);
+        File.Copy(a.Source, PipelineRunner.AsIsPathFor(a.OutPath, a.Source));
+
+        Assert.True(draft.RestoreDismissed().Ok);
+
+        Assert.True(draft.Pages[0].Ready);
+        Assert.Equal(["T001+"], Picks(draft.Pages[0]));
     }
 
     // ── 저장과 낡음 ──
@@ -1164,5 +1335,118 @@ public class SfxReviewDraftTextTests
         Assert.Equal(["T001", "T002", textBox], Ids(draft.Pages[1]));   // 효과음 후보·효과음 손 상자는 빠지고 글 손 상자는 남음
         Assert.Equal(TextKind.Art, draft.Pages[1].Boxes[1].Kind);       // 효과음으로 바꿔 둔 것도 못 둠
         Assert.DoesNotContain(draft.Pages[1].Boxes, x => x.RegionId == sfxBox);
+    }
+
+    // ── 창이 보이는 글 ──
+
+    [Fact]
+    public void TagText_NamesTheKindAndWhereTheBoxStands()
+    {
+        // 꼬리표 글 — 끝난 글은 다른 언어·자동 ✓·✓, 거절·되돌린 글은 안 골랐으면 '자동 안 보냄'·골랐으면 '다시 보냄', 그 밖은 뺀 것만 '제외'
+        using var dir = new TempDir();
+        var a = Page(dir, "a", r => r with { Regions = [Fx("FX001", 10)] }, r => r with
+        {
+            Regions = [Txt("T001", TextKind.Title, 100, auto: true), Txt("T002", TextKind.Title, 250), Txt("T003", TextKind.Art, 400), Txt("T004", TextKind.Title, 550),
+                Txt("T005", TextKind.Title, 700, auto: true)],
+            ResolvedRegions = [new("T001", "txt-T001", true, At, "ko"), new("T004", "txt-T004", false, At, "en"), new("T005", "txt-T005", true, At, "en")],
+            Refused = [new TextRefusal(Spot(250), "되돌림", At)],
+        });
+        var draft = SfxReviewDraft.Build([a], target: "en");
+        string Tag(string id) => SfxReviewDraft.TagText(BoxOf(draft, id));
+
+        Assert.Equal(("효과음", "제목 · 다른 언어", "제목 · 자동 안 보냄", "그림 속 글 · 제외", "제목 · ✓", "제목 · 자동 ✓"),
+            (Tag("FX001"), Tag("T001"), Tag("T002"), Tag("T003"), Tag("T004"), Tag("T005")));
+        draft.Toggle(0, "T002");
+        draft.Toggle(0, "T003");
+        Assert.Equal(("제목 · 다시 보냄", "그림 속 글"), (Tag("T002"), Tag("T003")));   // 골라 다시 넣는 거절된 글은 따로
+    }
+
+    [Fact]
+    public void TagTip_RefusedBoxSaysItIsNotSentAutomatically()
+    {
+        // 꼬리표 툴팁 — 누르는 법에, 거절·되돌린 안 끝난 글이면 자동으로는 다시 안 보낸다는 한 줄 (까닭 글은 안 보임)
+        using var dir = new TempDir();
+        var a = Page(dir, "a", null, r => r with
+        {
+            Regions = [Txt("T001", TextKind.Title, 100), Txt("T002", TextKind.Title, 300), Txt("T003", TextKind.Title, 500)],
+            ResolvedRegions = [new("T003", "txt-T003", false, At)],
+            Refused = [new TextRefusal(Spot(100), "안전 거름에 막힘", At), new TextRefusal(Spot(500), "되돌림", At)],
+        });
+        var draft = SfxReviewDraft.Build([a], sfxKinds: false);
+        const string Plain = "누르면 종류가 바뀐다냥", Refused = "누르면 종류가 바뀐다냥.\n· 자동으로는 다시 안 보낸다냥 — 고르면 다시 보낸다냥";
+
+        Assert.Equal((Refused, Plain, Plain), (SfxReviewDraft.TagTip(BoxOf(draft, "T001")), SfxReviewDraft.TagTip(BoxOf(draft, "T002")), SfxReviewDraft.TagTip(BoxOf(draft, "T003"))));
+        draft.Toggle(0, "T001");
+        Assert.Equal(Refused, SfxReviewDraft.TagTip(BoxOf(draft, "T001")));   // 골라도 같은 안내
+    }
+
+    [Fact]
+    public void CanAdd_FollowsWhatThePageCanHold()
+    {
+        // 그 쪽에 그 종류의 손 상자를 둘 수 있는지 (AddBox와 같은 판정) — 효과음은 효과음 창의 식자된 쪽, 글은 글을 둘 수 있는 쪽
+        using var dir = new TempDir();
+        var lettered = Page(dir, "a", r => r with { Regions = [Fx("FX001", 10)] }, null);
+        var asIs = AsIsPage(dir, "b", null, r => r with { Regions = [Txt("T001", TextKind.Title, 100)] }) with { PageIndex = 1 };
+        var none = AsIsPage(dir, "c", null, r => r with { Regions = [Txt("T001", TextKind.Title, 100)] }, copy: false) with { PageIndex = 2 };   // 결과가 아직 없는 쪽
+
+        var review = SfxReviewDraft.Build([lettered, asIs, none], codexReady: true);
+        var keep = SfxReviewDraft.Build([lettered, asIs, none], sfxKinds: false, codexReady: true);
+
+        Assert.Equal((true, true, true), (review.CanAdd(0, SfxKind.Sfx), review.CanAdd(0, TextKind.Title), review.CanAdd(0, TextKind.Art)));
+        Assert.Equal((false, true, true), (review.CanAdd(1, SfxKind.Sfx), review.CanAdd(1, TextKind.Title), review.CanAdd(1, TextKind.Art)));   // 식자 정보 없는 쪽은 글만
+        Assert.Equal((false, false, false), (review.CanAdd(2, SfxKind.Sfx), review.CanAdd(2, TextKind.Title), review.CanAdd(2, TextKind.Art)));
+        Assert.Equal((false, true), (keep.CanAdd(0, SfxKind.Sfx), keep.CanAdd(0, TextKind.Art)));   // 효과음을 안 보는 창
+        Assert.Equal((false, false, false), (review.CanAdd(0, "logo"), review.CanAdd(-1, TextKind.Art), review.CanAdd(3, TextKind.Art)));
+        review.AddKind = SfxKind.Sfx;
+        Assert.Null(review.AddBox(1, new SfxBox(500, 500, 40, 40)));   // 못 둔다고 한 쪽에는 AddBox도 안 그림
+    }
+
+    /// <summary>[번역] 전 물음의 쪽: 효과음 FX001 + 끝난 제목 T001(그림·지운 조각) · 끝난 제목 T002(글꼴 글, 지우기 없음) · 끝난 그림 속 글 T003(글꼴 글 + 지운 조각) · 대기 제목 T004</summary>
+    private static SfxPageRef SendPage(TempDir dir) => Page(dir, "a", r => r with { Regions = [Fx("FX001", 10)] }, r => r with
+    {
+        Regions = [Txt("T001", TextKind.Title, 100, auto: true), Txt("T002", TextKind.Title, 300), Txt("T003", TextKind.Art, 500), Txt("T004", TextKind.Title, 700)],
+        ResolvedRegions = [new("T001", "txt-T001", true, At), new("T002", "txt-T002", false, At), new("T003", "txt-T003", false, At)],
+        Blocks = [new SfxBlock("txt-T001", "T001", Spot(100), Layer: new SfxLayer()), new SfxBlock("txt-T002", "T002", Spot(300)), new SfxBlock("txt-T003", "T003", Spot(500))],
+        ErasePatches = [new SfxErasePatch("txt-T001", 100, 500, 80, 40, 1000, 1000), new SfxErasePatch("txt-T003", 500, 500, 80, 40, 1000, 1000)],
+    });
+
+    [Theory]
+    [InlineData("T001", false, false, "text")]    // 그림·지운 조각이 있던 끝난 제목을 원문 지우기 없는 글꼴 글로
+    [InlineData("T001", false, true, "text")]     // 글꼴 글이면 그림을 버림
+    [InlineData("T001", true, false, "image")]    // 그림이어도 원문 지우기를 끄면 지운 조각을 버림
+    [InlineData("T001", true, true, "-")]         // 그림·지우기를 다시 함 — 버리는 것 없음
+    [InlineData("T002", false, false, "-")]       // 그림도 지운 조각도 없던 끝난 글
+    [InlineData("T003", false, false, "text")]    // 지운 조각만 있던 끝난 글
+    [InlineData("T003", true, true, "-")]
+    [InlineData("T004", true, false, "-")]        // 처음 보내는 제목만이면 원문 지우기를 꺼도 따로 안 물음
+    [InlineData("T004", false, true, "-")]
+    [InlineData("T001 T004", false, false, "text+bare")]
+    [InlineData("T001 T004", true, false, "image+bare")]   // 원문이 비칠 수 있다는 줄은 버리는 물음에만 덧붙임
+    [InlineData("FX001", false, false, "-")]      // 효과음은 안 물음
+    [InlineData("", false, false, "-")]
+    public void SendQuestion_AsksBeforeDroppingAnEarlierResultOrSendingOverTheOriginal(string picks, bool image, bool erase, string ask)
+    {
+        // [번역] 전 물음 — 고른 끝난 글이 이번 선택으로 앞 그림(글꼴 글이면)·지운 조각(원문 지우기를 끄면)을 버리면 물음, 원문 지우기 없이 처음 보내는 글이 같이 있으면 그 물음에 원문이 비칠 수 있다고 덧붙임
+        using var dir = new TempDir();
+        var draft = SfxReviewDraft.Build([SendPage(dir)]);
+        draft.SetAll(false);
+        foreach (var id in picks.Split(' ', StringSplitOptions.RemoveEmptyEntries)) Assert.True(draft.Toggle(0, id));
+        const string Text = "앞의 그림·지운 조각을 버리고 글꼴 글로 바꿀까냥?", Image = "앞의 지운 조각을 버리고 원문 위에 새 그림을 얹을까냥?",
+            Bare = "원문 지우기가 꺼져 있어 처음 보내는 제목·글은 원문이 비칠 수 있다냥";
+        string? want = ask switch { "text" => Text, "image" => Image, "text+bare" => Text + "\n" + Bare, "image+bare" => Image + "\n" + Bare, _ => null };
+
+        Assert.Equal(want, draft.SendQuestion(image, erase));
+    }
+
+    [Fact]
+    public void SendQuestion_DeletedBox_NotAsked()
+    {
+        using var dir = new TempDir();
+        var draft = SfxReviewDraft.Build([SendPage(dir)]);
+        draft.SetAll(false);
+        draft.Toggle(0, "T004");
+        Assert.True(draft.Delete(0, "T004"));
+
+        Assert.Null(draft.SendQuestion(true, false));   // 지운 상자는 안 보냄
     }
 }

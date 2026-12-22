@@ -79,6 +79,44 @@ public class TextPendingTests
         Assert.Equal([false, true, true], TextPending.Of(r, []).Select(c => c.Auto));
     }
 
+    [Theory]
+    [InlineData("ko", "en", false, true)]    // 한국어로 넣고 영어 작업에서 봄
+    [InlineData("ko", "KO", false, false)]   // 같은 언어 (대소문자 무관)
+    [InlineData("", "en", false, false)]     // 언어 칸이 없던 옛 기록 — 같은 언어로 봄
+    [InlineData("ko", null, false, false)]   // 언어를 안 줌 — 안 봄
+    [InlineData("ko", "en", true, false)]    // 번역본 가져오기가 꺼 둔 기록 — 안 얹히니 표시 안 함
+    public void Of_FinishedInAnotherLanguage_Marked(string recorded, string? target, bool off, bool other)
+    {
+        // 지금 목표 언어와 다른 언어로 끝난 결과만 '다른 언어' — 끝난 것은 그대로 Done, 안 끝난 후보는 표시 안 함
+        var r = Record(Region("T001", TextKind.Title, Box(100), auto: true), Region("T002", TextKind.Title, Box(300))) with
+        {
+            ResolvedRegions = [new("T001", "txt-T001", true, At)],
+            Target = recorded,
+            Off = off,
+        };
+
+        var got = TextPending.Of(r, [], target);
+
+        Assert.Equal([(true, other), (false, false)], got.Select(c => (c.Done, c.OtherLanguage)));
+    }
+
+    [Theory]
+    [InlineData("ko", "en", "en", true)]    // 이 결과는 한국어 — 그 뒤 다른 결과를 영어로 넣어 기록의 언어가 바뀌어도 표시
+    [InlineData("en", "ko", "en", false)]   // 이 결과는 영어 — 기록의 언어가 한국어여도 안 표시
+    [InlineData("", "ko", "en", true)]      // 언어 칸이 없던 옛 결과 — 기록의 언어를 따름
+    [InlineData("", "", "en", false)]       // 둘 다 없는 옛 기록 — 같은 언어로 봄
+    public void Of_FinishedInAnotherLanguage_JudgedByEachResult(string result, string recorded, string target, bool other)
+    {
+        // 결과마다 넣은 언어로 봄 — 한 쪽의 다른 결과를 새 언어로 넣어도 남은 결과의 표시가 안 지워지게
+        var r = Record(Region("T001", TextKind.Title, Box(100), auto: true)) with
+        {
+            ResolvedRegions = [new("T001", "txt-T001", true, At, result)],
+            Target = recorded,
+        };
+
+        Assert.Equal([other], TextPending.Of(r, [], target).Select(c => c.OtherLanguage));
+    }
+
     [Fact]
     public void Of_ArtUnderDialogue_Hidden()
     {

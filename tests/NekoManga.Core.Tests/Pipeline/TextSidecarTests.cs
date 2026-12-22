@@ -43,13 +43,14 @@ public class TextSidecarTests
         RegionOverrides = [new("T002", new SfxBox(510, 510, 90, 40), At)],
         KindOverrides = [new("T002", TextKind.Title, At)],
         DismissedRegionIds = ["T009"],
-        ResolvedRegions = [new("T001", "txt-T001", true, At)],
+        ResolvedRegions = [new("T001", "txt-T001", true, At, "ko")],
         Blocks = [new SfxBlock("txt-T001", "T001", new SfxBox(10, 20, 300, 80), "ろーちゃん", "로짱", new SfxLayer(Enabled: false))],
         ErasePatches = [new SfxErasePatch("e1", 5, 6, 20, 25, 60, 60)],
         Refused = [new TextRefusal(new SfxBox(300, 300, 60, 40), "읽을 글이 없다냥", At)],
         HiddenDialogue = [new TextHiddenDialogue("b7", new SfxBox(20, 30, 100, 40), "こんにちは")],
         SfxMoves = [new TextSfxMove("T002", "manual-1a2b3c4d")],
         Off = true,
+        Target = "en",
     };
 
     // ───────── 읽기·쓰기 ─────────
@@ -77,13 +78,14 @@ public class TextSidecarTests
         Assert.Equal(new SfxBox(510, 510, 90, 40), got.RegionOverrides.Single().Box);
         Assert.Equal(TextKind.Title, got.KindOverrides.Single().Kind);
         Assert.Equal(["T009"], got.DismissedRegionIds);
-        Assert.Equal(("txt-T001", true), (got.ResolvedRegions.Single().BlockId, got.ResolvedRegions.Single().Auto));
+        Assert.Equal(("txt-T001", true, "ko"), (got.ResolvedRegions.Single().BlockId, got.ResolvedRegions.Single().Auto, got.ResolvedRegions.Single().Target));
         Assert.Equal("로짱", got.Blocks.Single().Translation);
         Assert.Equal("e1", got.ErasePatches.Single().Id);
         Assert.Equal("읽을 글이 없다냥", got.Refused.Single().Reason);
         Assert.Equal("こんにちは", got.HiddenDialogue.Single().SourceText);
         Assert.Equal(new TextSfxMove("T002", "manual-1a2b3c4d"), got.SfxMoves.Single());
         Assert.True(got.Off);
+        Assert.Equal("en", got.Target);
         var path = TextSidecar.JsonPathFor(outPath);
         Assert.Equal(Path.Combine(Path.GetDirectoryName(outPath)!, ".neko", "p.text.json"), path);
         Assert.DoesNotContain("HasLayers", File.ReadAllText(path));   // 파생 값은 안 적음
@@ -276,6 +278,28 @@ public class TextSidecarTests
 
         Assert.NotNull(got);
         Assert.Empty(got.SfxMoves);
+        Assert.Equal(Json(record), Json(got));
+    }
+
+    [Fact]
+    public void Load_RecordWithoutTarget_ReadsAsBefore()
+    {
+        // 목표 언어 칸(기록·결과마다)이 생기기 전의 기록 — 그 칸 없이 빈 값(지금 목표 언어와 같은 것으로 보는 옛 기록)으로 읽힘
+        using var dir = new TempDir();
+        var (src, outPath) = Page(dir);
+        var full = Full(src);
+        var record = full with { Target = "", ResolvedRegions = [.. full.ResolvedRegions.Select(d => d with { Target = "" })] };
+        var old = JsonNode.Parse(Json(record))!.AsObject();
+        Assert.True(old.Remove(nameof(TextSidecar.Target)));
+        foreach (var d in old[nameof(TextSidecar.ResolvedRegions)]!.AsArray()) Assert.True(d!.AsObject().Remove(nameof(TextResolved.Target)));
+        Directory.CreateDirectory(Path.GetDirectoryName(TextSidecar.JsonPathFor(outPath))!);
+        File.WriteAllText(TextSidecar.JsonPathFor(outPath), old.ToJsonString());
+
+        var got = TextSidecar.Load(outPath, src);
+
+        Assert.NotNull(got);
+        Assert.Equal("", got.Target);
+        Assert.Equal([""], got.ResolvedRegions.Select(d => d.Target));
         Assert.Equal(Json(record), Json(got));
     }
 
@@ -514,6 +538,88 @@ public class TextSidecarTests
         Assert.Equal(["T002", "T001"], got.Regions.Select(g => g.Id));
     }
 
+    [Theory]
+    [InlineData("dismissed")]
+    [InlineData("box")]
+    [InlineData("kind")]
+    [InlineData("sfx")]
+    public void WithFound_UserMarkedFoundAsOtherKind_KeepsIdAndMark(string mark)
+    {
+        // 사용자가 손댄 후보는 제목 쪽 판정이 바뀌어 다른 종류로 찾혀도 옛 id와 표시를 이어받음 (뺀 것이 다음 작업에서 자동으로 안 가게)
+        using var dir = new TempDir();
+        var (src, _) = Page(dir);
+        var old = TextSidecar.For(src) with
+        {
+            Regions = [Region("T001", TextKind.Art, 0)],
+            DismissedRegionIds = mark == "dismissed" ? ["T001"] : [],
+            RegionOverrides = mark == "box" ? [new("T001", Box(5), At)] : [],
+            KindOverrides = mark == "kind" ? [new("T001", TextKind.Title, At)] : [],
+            SfxMoves = mark == "sfx" ? [new("T001", "manual-00000001")] : [],
+        };
+
+        var got = TextSidecar.WithFound(old, src, [Found(TextKind.Title, 10, auto: true)]);
+
+        var region = Assert.Single(got.Regions);
+        Assert.Equal(("T001", TextKind.Title, true), (region.Id, region.Kind, region.Auto));   // 종류·Auto는 이번에 찾은 값
+        Assert.Equal(Json(old.DismissedRegionIds), Json(got.DismissedRegionIds));
+        Assert.Equal(Json(old.RegionOverrides), Json(got.RegionOverrides));
+        Assert.Equal(Json(old.KindOverrides), Json(got.KindOverrides));
+        Assert.Equal(Json(old.SfxMoves), Json(got.SfxMoves));
+    }
+
+    [Fact]
+    public void WithFound_UntouchedFoundAsOtherKind_GetsANewId()
+    {
+        // 손대지 않은 후보는 지금처럼 같은 종류끼리만 이어받음 — 다른 종류로 찾히면 새 id
+        using var dir = new TempDir();
+        var (src, _) = Page(dir);
+        var old = TextSidecar.For(src) with { Regions = [Region("T001", TextKind.Art, 0)] };
+
+        var got = TextSidecar.WithFound(old, src, [Found(TextKind.Title, 10)]);
+
+        Assert.Equal(["T002"], got.Regions.Select(g => g.Id));
+    }
+
+    [Fact]
+    public void WithFound_SameKindPairsFirst_ThenUserMarkedOfOtherKind()
+    {
+        // 같은 종류의 짝이 먼저 — 손댄 다른 종류 후보가 더 겹쳐도 같은 종류가 id를 가져가고, 남은 찾은 것만 다른 종류의 손댄 후보를 이어받음
+        using var dir = new TempDir();
+        var (src, _) = Page(dir);
+        var old = TextSidecar.For(src) with
+        {
+            Regions = [Region("T001", TextKind.Title, 0), Region("T002", TextKind.Art, 10), Region("T003", TextKind.Art, 600)],
+            DismissedRegionIds = ["T002", "T003"],
+        };
+
+        var got = TextSidecar.WithFound(old, src, [Found(TextKind.Title, 10), Found(TextKind.Title, 605)]);
+
+        Assert.Equal(["T001", "T003"], got.Regions.Select(g => g.Id));
+        Assert.Equal(["T003"], got.DismissedRegionIds);
+    }
+
+    [Fact]
+    public void WithFound_FinishedFoundAsOtherKind_StaysInItsPlace()
+    {
+        // 끝난 후보는 다른 종류로 찾혀도 이어받지 않고 옛 자리에 남음 — 새로 찾은 것은 새 id
+        using var dir = new TempDir();
+        var (src, _) = Page(dir);
+        var finished = Region("T001", TextKind.Art, 0);
+        var old = TextSidecar.For(src) with
+        {
+            Regions = [finished],
+            RegionOverrides = [new("T001", Box(5), At)],
+            ResolvedRegions = [new("T001", "txt-T001", false, At)],
+            Blocks = [new SfxBlock("txt-T001", "T001", Box(0))],
+        };
+
+        var got = TextSidecar.WithFound(old, src, [Found(TextKind.Title, 10)]);
+
+        Assert.Equal(["T001", "T002"], got.Regions.Select(g => g.Id));
+        Assert.Equal(Json(finished), Json(got.Regions[0]));
+        Assert.Equal(TextKind.Title, got.Regions[1].Kind);
+    }
+
     [Fact]
     public void WithFound_NewIdsContinue()
     {
@@ -710,6 +816,7 @@ public class TextSidecarTests
         Assert.Equal(Json(old.HiddenDialogue), Json(got.HiddenDialogue));
         Assert.Equal(Json(old.ManualRegions), Json(got.ManualRegions));
         Assert.True(got.Off);
+        Assert.Equal("en", got.Target);   // 결과를 넣은 언어도 그대로
         Assert.Equal(Json(old.Regions[0]), Json(Assert.Single(got.Regions)));
     }
 

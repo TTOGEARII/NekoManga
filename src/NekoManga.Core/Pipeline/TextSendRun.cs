@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using NekoManga.Core.Codex;
 using OpenCvSharp;
 
@@ -34,15 +36,17 @@ public sealed record TextRunOptions(bool Image, bool EraseSource, IReadOnlyDicti
 /// <param name="Warnings">경고 (앞 500줄)</param>
 public sealed record TextRunOutcome(int Done, int Refused, int Failed, bool Stopped, string? Error, IReadOnlyList<string> Warnings);
 
-/// <summary>제목·그림 속 글 보내기 — 번역(번역기 하나) → 그림·지우기(그림 도구 하나) → 대상마다 모든 걸음이 됐을 때만 기록·파일·결과물에 넣음 (작업 끝 자동 걸음·창이 같이 씀)</summary>
+/// <summary>제목·그림 속 글 보내기 — 번역(번역기 하나) → 지우기·그림(그림 도구 하나) → 대상마다 모든 걸음이 됐을 때만 기록·파일·결과물에 넣음 (작업 끝 자동 걸음·창이 같이 씀)</summary>
 /// <remarks>한 대상의 걸음이 하나라도 안 되면 그 대상은 원문 그대로 둠. 모델 쪽 거절·실패만 기록에 남기고(다음 작업이 자동으로 안 보냄) 로그인·한도·시간 초과·멈춤은 안 남김.
 /// Codex 문은 한 번에 서버 하나라 번역기를 놓은 뒤 그림 도구를 엶. 넣기·되돌리기는 <c>TextSendRun.Commit.cs</c></remarks>
 public sealed partial class TextSendRun
 {
     /// <summary>결과 블록 id의 머리 ("txt-" + 후보 id)</summary>
     internal const string BlockHead = "txt-";
-    /// <summary>답 없이 끝난 요청(시간 초과·전송 실패·빈 답)이 잇달아 이만큼이면 남은 것을 안 보냄 (멈춘 서버가 제목마다 12분씩 잡지 않게)</summary>
+    /// <summary>답 없이 끝난 요청(시간 초과·전송 실패·빈 답)이 잇달아 이만큼이면 남은 것을 안 보냄 (멈춘 서버가 제목마다 TurnTimeout씩 잡지 않게)</summary>
     internal const int PlainFailLimit = 2;
+    /// <summary>경고가 대상을 가리킬 때 보이는 글의 앞 글자 수</summary>
+    private const int LabelChars = 12;
     /// <summary>글자 자리가 있는 제목을 그 자리로 바짝 잘라 지울지 — 끄면(기본) 2:3·3:2 조각에 글자 자리 밖을 흰색으로 가려 보냄, 가림을 근거에서 빼는 것은 둘 다 같음 (사용자 결정)</summary>
     private const bool TightZone = false;
 
@@ -234,35 +238,45 @@ public sealed partial class TextSendRun
             if (PipelineRunner.LoadLetterRecordWaitingOutLock(page.OutPath) == null && File.Exists(LetterSidecar.AsidePathFor(page.OutPath)) && LetterSidecar.AsideCarries(page.OutPath))
                 return Skip(sends, Loc.F($"{name}: 제목·글을 보내지 못했다냥: {LetterSidecar.AsideRefusal}"), tally);
             var size = SizeOf(page);
-            List<SfxBox>? finished = null;
+            List<SfxBlock>? finished = null;
+            List<SfxBox>? edited = null;
             var list = new List<Target>();
             foreach (var send in sends)
             {
+                // 경고가 가리킬 글 — 옮긴 찾은 상자는 보낸 것에 읽은 글이 없어 기록의 후보 글로 (손 상자만 손으로 그린 상자)
+                string? found = record.Regions.Concat(record.ManualRegions).FirstOrDefault(g => g.Id == send.RegionId)?.RecognizedText;
                 // 끝난 것은 다시 보내기로만
                 if (!send.Redo && record.ResolvedRegions.Any(d => d.RegionId == send.RegionId))
                 {
-                    tally.Warnings.Add(Loc.F($"{name}: 제목·글 {send.RegionId}은 이미 끝나 다시 보내지 않았다냥."));
+                    tally.Warnings.Add(Loc.F($"{name}: {Label(send, found)} — 이미 끝나 다시 보내지 않았다냥."));
                     tally.Failed++;
                     continue;
                 }
-                // 창에서 보낸 것은 끝난 효과음 결과와 겹치면 안 보냄 (두 그림이 포개지지 않게)
-                if (!send.Auto && (finished ??= FinishedSfx(page)).Any(b => SfxPending.Hides(send.Box, b)))
+                // 자동은 번역 뒤에 고치거나 넣은 대사와 겹치면 안 보냄 — 거절로 안 남겨 창 후보로 둠 (번역 때 고르기와 같은 규칙)
+                if (send.Auto && (edited ??= EditedDialogue(page)).Any(b => SfxPending.Hides(send.Box, b)))
                 {
-                    tally.Warnings.Add(Loc.F($"{name}: 제목·글 {send.RegionId}은 끝난 효과음과 겹쳐 보내지 않았다냥."));
+                    tally.Warnings.Add(Loc.F($"{name}: {Label(send, found)} — 고치거나 넣은 대사와 겹쳐 자동으로 넣지 않았다냥 — 🔊 창에서 보낼 수 있다냥"));
+                    tally.Failed++;
+                    continue;
+                }
+                // 끝난 효과음 결과와 겹치면 안 보냄 (두 그림이 포개지지 않게) — 자동도 거절로 안 남겨 창 후보로 둠
+                if (Spots(finished ??= FinishedSfx(page), send.Auto, false).Any(b => SfxPending.Hides(send.Box, b)))
+                {
+                    tally.Warnings.Add(Loc.F($"{name}: {Label(send, found)} — 끝난 효과음과 겹쳐 보내지 않았다냥."));
                     tally.Failed++;
                     continue;
                 }
                 // 다른 후보의 끝난 글 결과와 겹쳐도 안 보냄
-                if (!send.Auto && FinishedText(record, send.RegionId).Any(b => SfxPending.Hides(send.Box, b)))
+                if (Spots(FinishedText(record, send.RegionId), send.Auto, true).Any(b => SfxPending.Hides(send.Box, b)))
                 {
-                    tally.Warnings.Add(Loc.F($"{name}: 제목·글 {send.RegionId}은 끝난 제목·글과 겹쳐 보내지 않았다냥."));
+                    tally.Warnings.Add(Loc.F($"{name}: {Label(send, found)} — 끝난 제목·글과 겹쳐 보내지 않았다냥."));
                     tally.Failed++;
                     continue;
                 }
                 // 같이 보낸 것 가운데 앞서 받은 것과 겹쳐도 안 보냄
                 if (!send.Auto && list.Any(x => SfxPending.Hides(send.Box, x.Send.Box)))
                 {
-                    tally.Warnings.Add(Loc.F($"{name}: 제목·글 {send.RegionId}은 같이 고른 다른 제목·글과 겹쳐 보내지 않았다냥."));
+                    tally.Warnings.Add(Loc.F($"{name}: {Label(send, found)} — 같이 고른 다른 제목·글과 겹쳐 보내지 않았다냥."));
                     tally.Failed++;
                     continue;
                 }
@@ -270,7 +284,7 @@ public sealed partial class TextSendRun
                 // 그림 + Codex 지우기에서 늘 못 지울 상자는 번역을 묻기 전에 거절로 남김
                 if (options.Image && options.EraseSource && EraseSkip(send, strokes, zoneHints, sends) is { } skip)
                 {
-                    Refuse(send, skip, tally);
+                    Refuse(send, skip.Message, tally, Why(skip, false), found);
                     continue;
                 }
                 list.Add(new Target(send, Hints(record, send.RegionId, size), zoneHints));
@@ -294,27 +308,37 @@ public sealed partial class TextSendRun
         return [];
     }
 
-    /// <summary>이 쪽에 얹히는 끝난 효과음 결과의 상자 (그릴 상자와 원문 상자) — 기록이 없거나 꺼졌거나 깨졌으면 빈 목록</summary>
+    /// <summary>이 쪽에 얹히는 끝난 효과음 결과 블록 — 기록이 없거나 꺼졌거나 깨졌으면 빈 목록</summary>
     /// <exception cref="IOException">기록이 끝내 쥐여 있음</exception>
-    private static List<SfxBox> FinishedSfx(SfxPageRef page)
+    private static List<SfxBlock> FinishedSfx(SfxPageRef page)
     {
         SfxSidecar? sfx;
         try { sfx = SfxSidecar.Load(page.OutPath, page.Source); }
         catch (InvalidDataException) { return []; }   // 깨진 기록은 그리는 길에서도 없는 셈
-        if (sfx == null || sfx.Off) return [];
-        return [.. sfx.Blocks.SelectMany(b => b.SourceBox is { } source ? new[] { b.Box, source } : [b.Box])];
+        return sfx == null || sfx.Off ? [] : [.. sfx.Blocks];
     }
 
-    /// <summary>입력: 글 기록·보낼 후보 id / 반환: 다른 후보의 끝난 글 결과 상자 (넓힌 캔버스면 원문 상자도)</summary>
-    private static IEnumerable<SfxBox> FinishedText(TextSidecar record, string regionId) =>
-        record.Blocks.Where(b => b.RegionId != regionId).SelectMany(b => b.SourceBox is { } source ? new[] { b.Box, source } : [b.Box]);
+    /// <summary>입력: 쪽 / 반환: 지금 식자 정보에서 고치거나 넣은 보이는 대사의 상자 (0~1000 — 효과음 블록·숨긴 것은 뺌, 고침은 번역 때 고르기와 같은 기준), 식자 정보가 없거나 못 읽으면 빈 목록</summary>
+    private static List<SfxBox> EditedDialogue(SfxPageRef page) =>
+        SfxPending.LetterOf(page.OutPath, page.Source) is { } letter
+            ? [.. letter.Blocks.Where(b => !b.Sfx && !b.Hidden && (b.IsEdited() || b.Added || b.ManualRect)).Select(b => DialogueBox(b, letter))]
+            : [];
+
+    /// <summary>입력: 글 기록·보낼 후보 id / 반환: 다른 후보의 끝난 글 결과 블록</summary>
+    private static IEnumerable<SfxBlock> FinishedText(TextSidecar record, string regionId) => record.Blocks.Where(b => b.RegionId != regionId);
+
+    /// <summary>끝난 결과 블록에서 겹침을 볼 상자 — 창은 그릴 상자와 넓힌 캔버스의 원문 상자, 자동은 번역 때 고르기(<see cref="TitleSend.Choose"/>)와 같은 상자 (효과음은 그릴 상자, 글은 원문 상자)</summary>
+    /// <param name="auto">자동 보내기인지</param>
+    /// <param name="text">글 결과인지 (아니면 효과음 결과)</param>
+    private static IEnumerable<SfxBox> Spots(IEnumerable<SfxBlock> blocks, bool auto, bool text) =>
+        blocks.SelectMany(b => auto ? new[] { text ? b.SourceBox ?? b.Box : b.Box } : b.SourceBox is { } source ? new[] { b.Box, source } : [b.Box]);
 
     /// <summary>그림 + Codex 지우기에서 보내기 전에 정해지는 못 지움 (길쭉함·지울 자리 없음) — 지우기 걸음과 같은 바탕·가림·곁 상자로 봄</summary>
     /// <param name="strokes">보낼 가림 획, 가리기를 안 쓰면 null</param>
     /// <param name="zoneHints">제목 지우기가 글자 자리를 지을 줄 상자 (0~1000), 안 쓰면 null</param>
     /// <param name="sends">같이 보내는 것 (지우기가 비켜 둘 곁 상자)</param>
-    /// <returns>못 지우는 까닭, 지울 만하거나 미리 못 보면 null</returns>
-    private static string? EraseSkip(TextSend send, IReadOnlyList<SfxMaskStroke>? strokes, IReadOnlyList<SfxBox>? zoneHints, IReadOnlyList<TextSend> sends)
+    /// <returns>못 지우는 까닭 (건너뜀 오류), 지울 만하거나 미리 못 보면 null</returns>
+    private static SfxDrawException? EraseSkip(TextSend send, IReadOnlyList<SfxMaskStroke>? strokes, IReadOnlyList<SfxBox>? zoneHints, IReadOnlyList<TextSend> sends)
     {
         try
         {
@@ -323,7 +347,7 @@ public sealed partial class TextSendRun
             using var mask = strokes is { Count: > 0 } ? SendMask(strokes, SourceSize(send.Page.Source), baseBgr.Size()) : null;
             using var zoned = ZoneMask(zoneHints, send.Box, mask, baseBgr.Size(), out var zone);
             return SfxCodexEraseStage.SkipBeforeSending(send.Box, censor, zoned ?? mask, KeepBoxes(send, sends), baseBgr.Width, baseBgr.Height, nativeShape: send.Kind == TextKind.Title,
-                zone: zone, tight: TightZone)?.Message;
+                zone: zone, tight: TightZone);
         }
         catch (Exception)
         {
@@ -359,7 +383,7 @@ public sealed partial class TextSendRun
         return (img.Width, img.Height);
     }
 
-    /// <summary>번역한 것마다 그리고 지운 뒤 다 됐으면 넣음 — 그림 도구(그림일 때)나 내장 지우개(글꼴 글을 지울 때)를 하나만 열고 다 쓰면 놓음</summary>
+    /// <summary>번역한 것마다 지우고 그린 뒤 다 됐으면 넣음 — 그림 도구(그림일 때)나 내장 지우개(글꼴 글을 지울 때)를 하나만 열고 다 쓰면 놓음</summary>
     /// <param name="sends">이번에 보낸 모든 것 (지우기가 건드리지 않을 곁 상자)</param>
     /// <exception cref="OperationCanceledException">멈춤 (넣은 것은 남음)</exception>
     private async Task FinishAsync(AppSettings s, IReadOnlyList<TextSend> sends, List<Translated> items, TextRunOptions options, Tally tally,
@@ -413,7 +437,7 @@ public sealed partial class TextSendRun
         }
     }
 
-    /// <summary>번역한 것 하나를 그리고 지운 뒤 다 됐으면 넣음 — 걸음이 하나라도 안 되면 원문 그대로 (모델 쪽 거절·실패만 기록에 남김)</summary>
+    /// <summary>번역한 것 하나를 지우고 그린 뒤 다 됐으면 넣음 — 걸음이 하나라도 안 되면 원문 그대로 (모델 쪽 거절·실패만 기록에 남김)</summary>
     /// <returns>계속해도 되는지 (로그인 만료·사용 한도면 false)</returns>
     /// <exception cref="OperationCanceledException">멈춤</exception>
     private async Task<bool> OneAsync(AppSettings s, IReadOnlyList<TextSend> sends, Translated it, TextRunOptions options, ISfxImageClient? client, ISfxEraser? eraser,
@@ -423,13 +447,29 @@ public sealed partial class TextSendRun
         SfxImageRun.Drawn? drawn = null;
         ErasedPiece? piece = null;
         Size baseSize = default;
+        bool drawing = false;   // 그림 걸음에 들어섰는지 (실패의 경고 글을 가름)
         try
         {
             bool excluded = false;
             // 그림·Codex 지우기는 가린 원고로
             using var sheet = client != null ? Masked(send.Page.Source, strokes, send.Box, out excluded) : null;
-            if (sheet != null) drawn = await DrawAsync(client!, sheet, send, item, excluded, tally, ct);
-            if (options.EraseSource) (piece, baseSize) = await EraseAsync(send, item, strokes, zoneHints, sheet, client, eraser, sends, options.PlaceUnfitted, tally, ct);
+            // 지우기를 먼저 함 — 못 지우면 나누기·그림 요청을 안 씀 (두 걸음은 서로의 결과를 안 씀)
+            if (options.EraseSource) (piece, baseSize) = await EraseAsync(send, item, strokes, zoneHints, sheet, client, eraser, sends, options.PlaceUnfitted, ct);
+            try
+            {
+                if (sheet != null)
+                {
+                    drawing = true;
+                    drawn = await DrawAsync(client!, sheet, send, item, excluded, tally, ct);
+                }
+            }
+            catch
+            {
+                // 그림이 안 되면 지운 조각은 버림 (어느 예외든)
+                piece?.Dispose();
+                piece = null;
+                throw;
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (CodexException ex) when (ex.AuthExpired || ex.UsageLimit)
@@ -439,22 +479,22 @@ public sealed partial class TextSendRun
         }
         catch (Exception ex) when (ex is SfxImageRefusedException or SfxDrawException)
         {
-            // 그림 도구의 거절·쓸 수 없는 그림·못 지움은 거절로 남김 (답은 온 것)
-            Refuse(send, ex.Message, tally);
+            // 그림 도구의 거절·쓸 수 없는 그림·못 지움은 거절로 남김 (답은 온 것) — 경고에는 글 길의 까닭과 다음 할 일
+            Refuse(send, ex.Message, tally, Why(ex, !options.PlaceUnfitted && zoneHints != null, drawing), item.Source);
             tally.PlainInRow = 0;
             return true;
         }
         catch (CodexException ex)
         {
             // 시간 초과·전송 실패는 안 남김
-            Unsent(send, ex.Message, tally);
+            Unsent(send, ex.Message, tally, item.Source);
             tally.PlainInRow++;
             return true;
         }
         catch (Exception ex)
         {
             // 원고·바탕을 못 읽음 등
-            Unsent(send, ex.Message, tally);
+            Unsent(send, ex.Message, tally, item.Source);
             return true;
         }
         using (piece)
@@ -462,11 +502,15 @@ public sealed partial class TextSendRun
             try { Commit(s, send, item, drawn, piece, baseSize, tally.Warnings); }
             catch (Exception ex)
             {
-                Unsent(send, ex.Message, tally);
+                Unsent(send, ex.Message, tally, item.Source);
                 return true;
             }
             // 원본과 안 맞은 채 넣은 지우기는 둘레 오차가 뚜렷할 때만 이음새가 보일 수 있다고 알림 (사용자 결정)
-            if (piece is { Forced: true, ContextError: > SfxCodexEraseStage.SeamWarnAbove }) tally.Warnings.Add(Loc.F($"{Path.GetFileName(send.Page.Source)}: 제목·글 {send.RegionId}은 원본과 잘 맞지 않지만 넣었다냥 — 글자 둘레에 이음새가 보일 수 있다냥."));
+            if (piece is { Forced: true, ContextError: > SfxCodexEraseStage.SeamWarnAbove })
+            {
+                string label = Label(send, item.Source);
+                tally.Warnings.Add(Loc.F($"{Path.GetFileName(send.Page.Source)}: {label} — 원본과 잘 맞지 않지만 넣었다냥 — 글자 둘레에 이음새가 보일 수 있다냥."));
+            }
         }
         tally.Done++;
         return true;
@@ -482,6 +526,7 @@ public sealed partial class TextSendRun
         using var crop = new Mat(sheet, SfxDrawPlan.PixelRect(send.Box, sheet.Width, sheet.Height));
         string? group = await PlanAsync(client, crop, send, item, tally, ct);
         var drawn = await SfxImageRun.DrawAsync(client, sheet, send.Box, send.RegionId, item.Source, item.Translation, item.Direction, null, ct, TitleMatte.Channel(crop), group, excluded);
+        // 잇단 실패는 그림이 끝나야 끊음 (먼저 끝나는 지우기·나누기로는 안 끊음)
         tally.PlainInRow = 0;
         return drawn;
     }
@@ -499,7 +544,6 @@ public sealed partial class TextSendRun
         {
             Cv2.ImEncode(".png", crop, out var png);
             var answer = await client.InspectAsync(SfxRegionPlan.Instructions, SfxRegionPlan.Prompt(crop.Width, crop.Height, send.RegionId, item.Source, item.Translation, whole), png, ct);
-            tally.PlainInRow = 0;
             return SfxRegionPlan.StyleOf(answer, send.RegionId, item.Translation);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -508,7 +552,8 @@ public sealed partial class TextSendRun
         {
             // 답 꼴이 틀림·시간 초과 등은 거절이 아님 — 설명 없이 그림
             if (ex is CodexException) tally.PlainInRow++;
-            tally.Warnings.Add(Loc.F($"{Path.GetFileName(send.Page.Source)}: 제목·글 {send.RegionId}의 모양 나누기를 못 해 묶음 설명 없이 그린다냥: {ex.Message}"));
+            string label = Label(send, item.Source);
+            tally.Warnings.Add(Loc.F($"{Path.GetFileName(send.Page.Source)}: {label} — 모양 나누기를 못 해 묶음 설명 없이 그린다냥: {ex.Message}"));
             return null;
         }
     }
@@ -520,7 +565,7 @@ public sealed partial class TextSendRun
     /// <returns>조각과 그것을 만든 식자 전 원고의 크기</returns>
     /// <exception cref="SfxDrawException">못 지움 (지울 자리 없음·안 지워짐·글자를 못 찾음 등)</exception>
     private static async Task<(ErasedPiece Piece, Size Base)> EraseAsync(TextSend send, TextCodexItem item, IReadOnlyList<SfxMaskStroke>? strokes, IReadOnlyList<SfxBox>? zoneHints,
-        Mat? sheet, ISfxImageClient? client, ISfxEraser? eraser, IReadOnlyList<TextSend> sends, bool placeUnfitted, Tally tally, CancellationToken ct)
+        Mat? sheet, ISfxImageClient? client, ISfxEraser? eraser, IReadOnlyList<TextSend> sends, bool placeUnfitted, CancellationToken ct)
     {
         using var baseBgr = ReadBase(send.Page);
         var keep = KeepBoxes(send, sends);
@@ -537,7 +582,6 @@ public sealed partial class TextSendRun
         // 제목은 그림 모델이 제 꼴로 내는 2:3·3:2 조각으로 지움 — 바짝 자르기를 켜면 글자 자리가 있는 제목은 그 자리로
         var piece = await SfxCodexEraseStage.EraseOneAsync(client, baseBgr, censor, zoned ?? mask, send.Box, item.Source, keep, ct, nativeShape: send.Kind == TextKind.Title,
             zone: zone, tight: TightZone, placeUnfitted: placeUnfitted);
-        tally.PlainInRow = 0;
         return (piece, baseBgr.Size());
     }
 
@@ -555,12 +599,16 @@ public sealed partial class TextSendRun
         throw new InvalidDataException(Loc.F($"결과 이미지를 읽지 못했다냥: {Path.GetFileName(path)}"));
     }
 
-    /// <summary>지우지 않을 곁 상자 — 그 쪽의 다른 효과음·글 결과와 이번에 같이 보낸 다른 글</summary>
+    /// <summary>지우지 않을 곁 상자 — 그 쪽의 다른 효과음·글 결과와 이번에 같이 보낸 다른 글 (서로 겹치는 것은 뺌 — 둘 다 자동이면 둠)</summary>
     /// <exception cref="Exception">글 기록을 못 읽음</exception>
     private static List<SfxBox> KeepBoxes(TextSend send, IReadOnlyList<TextSend> sends)
     {
         var page = send.Page;
-        var keep = sends.Where(o => o.Page == page && o.RegionId != send.RegionId).Select(o => o.Box).ToList();
+        // 같이 보내 서로 겹친 것은 곁 상자로 안 둠 — 둘 다 넣히면 겹친 자리를 둘 다 지우고, 한쪽이 거절되면 그 원문의 겹친 자리도 지워짐
+        // 둘 다 자동이면 곁 상자로 둠 (자동끼리는 같이 보내도 안 거르니 거절된 쪽 원문이 반쯤 지워지지 않게)
+        var keep = sends.Where(o => o.Page == page && o.RegionId != send.RegionId
+                && ((send.Auto && o.Auto) || (!SfxPending.Hides(send.Box, o.Box) && !SfxPending.Hides(o.Box, send.Box))))
+            .Select(o => o.Box).ToList();
         try
         {
             if (SfxSidecar.Load(page.OutPath, page.Source) is { } sfx) keep.AddRange(sfx.Blocks.Select(b => b.SourceBox ?? b.Box));
@@ -640,18 +688,22 @@ public sealed partial class TextSendRun
     }
 
     /// <summary>못 넣은 것 — 원문 그대로 두고 경고만 (기록에 안 남김)</summary>
-    private static void Unsent(TextSend send, string reason, Tally tally)
+    /// <param name="source">답의 원문 (경고가 대상을 가리킬 글), 아직 없으면 null</param>
+    private static void Unsent(TextSend send, string reason, Tally tally, string? source = null)
     {
-        tally.Warnings.Add(Kept(send, reason));
+        tally.Warnings.Add(Kept(send, reason, source));
         tally.Failed++;
     }
 
     /// <summary>모델 쪽 거절·실패 — 원문 그대로 두고 그 상자를 글 기록의 거절로 남김 (다음 작업이 자동으로 안 보냄), 못 남기면 경고만</summary>
-    private void Refuse(TextSend send, string reason, Tally tally)
+    /// <param name="reason">기록에 남길 까닭 (원래 글)</param>
+    /// <param name="shown">경고에 보일 까닭, 없으면 reason</param>
+    /// <param name="source">답의 원문 (경고가 대상을 가리킬 글), 아직 없으면 null</param>
+    private void Refuse(TextSend send, string reason, Tally tally, string? shown = null, string? source = null)
     {
         var page = send.Page;
         string name = Path.GetFileName(page.Source);
-        tally.Warnings.Add(Kept(send, reason));
+        tally.Warnings.Add(Kept(send, shown ?? reason, source));
         try
         {
             var record = TextSidecar.Load(page.OutPath, page.Source) ?? throw new InvalidDataException(Loc.F($"{name}: 제목·글 기록을 찾지 못했다냥."));
@@ -665,9 +717,49 @@ public sealed partial class TextSendRun
         }
     }
 
-    /// <summary>원문 그대로 둔 까닭의 경고 (까닭은 Codex·Carrot 글 그대로)</summary>
-    private static string Kept(TextSend send, string reason) =>
-        Loc.F($"{Path.GetFileName(send.Page.Source)}: 제목·글 {send.RegionId}은 원문 그대로 뒀다냥 — {reason}");
+    /// <summary>원문 그대로 둔 까닭의 경고 — 대상은 후보 id 대신 종류와 글로 가리킴</summary>
+    /// <param name="source">답의 원문 (경고가 대상을 가리킬 글), 아직 없으면 null</param>
+    private static string Kept(TextSend send, string reason, string? source = null)
+    {
+        string label = Label(send, source);
+        return Loc.F($"{Path.GetFileName(send.Page.Source)}: {label} — 원문 그대로 뒀다냥: {reason}");
+    }
+
+    /// <summary>입력: 보낸 것·답의 원문 (없으면 null) / 반환: 경고가 가리킬 대상 — 종류 이름과 글 앞 몇 자 (읽은 글 → 답의 원문 → 손으로 그린 상자)</summary>
+    internal static string Label(TextSend send, string? source = null)
+    {
+        string text = Short(send.RecognizedText) ?? Short(source) ?? Loc.T("손으로 그린 상자");
+        return Loc.F($"{TextKind.Shown(send.Kind)} 「{text}」");
+    }
+
+    /// <summary>입력: 글 / 반환: 빈칸을 한 칸으로 줄이고 앞 LabelChars자만 남긴 글 (넘치면 …), 비었으면 null</summary>
+    private static string? Short(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var info = new StringInfo(Regex.Replace(text.Trim(), @"\s+", " "));
+        return info.LengthInTextElements <= LabelChars ? info.String : info.SubstringByTextElements(0, LabelChars) + "…";
+    }
+
+    /// <summary>입력: 그림·지우기의 거절·못 지움, 설정을 켜면 넣을 대상인지 (글자 자리가 있는 제목인데 넣기를 끔), 그림 걸음의 실패인지 / 반환: 경고에 보일 까닭과 다음 할 일 (효과음 글·서버 로그 대신)</summary>
+    internal static string Why(Exception ex, bool offerPlacing, bool drawing = false)
+    {
+        string why = ex switch
+        {
+            SfxImageRefusedException { Sexual: true } => Loc.T("ChatGPT가 성인 내용이라 그림을 막았다냥"),
+            SfxImageRefusedException => Loc.T("ChatGPT가 그림을 내지 않았다냥"),
+            SfxDrawException { Skip: SfxEraseSkip.NoFit or SfxEraseSkip.Misaligned } => offerPlacing
+                ? Loc.T("지운 바탕이 원본과 안 맞아 넣지 않았다냥 — ⚙ 설정의 '지운 바탕이 원본과 어긋나도 제목 넣기'를 켜면 넣는다냥")
+                : Loc.T("지운 바탕이 원본과 안 맞아 넣지 않았다냥"),
+            SfxDrawException { Skip: SfxEraseSkip.Unchanged } => Loc.T("ChatGPT가 원문을 지우지 않았다냥"),
+            SfxDrawException { Skip: SfxEraseSkip.Uncovered or SfxEraseSkip.ShapeMismatch } => Loc.T("받은 그림을 쓸 수 없었다냥"),
+            SfxDrawException { Skip: SfxEraseSkip.TooLong } => Loc.T("상자가 너무 길쭉해 지울 수 없었다냥"),
+            SfxDrawException { Skip: SfxEraseSkip.NoRoom } => Loc.T("가림·다른 결과를 빼면 지울 자리가 없었다냥"),
+            // 그림 걸음의 까닭 없는 실패(빈 그림·바탕 못 찾음 등)는 효과음 글 대신
+            SfxDrawException { Skip: null } when drawing => Loc.T("받은 그림을 쓸 수 없었다냥"),
+            _ => ex.Message,
+        };
+        return Loc.F($"{why} — 🔊 창에서 다시 보낼 수 있다냥");
+    }
 
     /// <summary>답이 잇달아 안 와 남은 것을 안 보냄 — 경고와 멈춘 까닭으로</summary>
     private static void StopSending(Tally tally)
@@ -715,6 +807,31 @@ public sealed partial class TextSendRun
         }
         return sends;
     }
+
+    /// <summary>작업 끝 알림용 셈 — 쪽마다 글 기록을 한 번 읽어 원문으로 둔 제목 후보와 다른 언어로 넣은 끝난 결과를 같이 셈 (못 읽는 기록은 건너뜀, 자동으로 다시 보내지는 않음)</summary>
+    /// <param name="target">지금 목표 언어</param>
+    /// <param name="countTitles">제목 후보도 셀지 (로그인이 안 돼 묶음을 안 고른 작업만)</param>
+    /// <returns>자동 걸음이 고를 수 있던 제목 후보 수 (제목 쪽에서 찾은 안 끝나고 안 거절되고 안 뺀 제목, 한 작업의 자동 상한까지 — 꺼진 기록은 안 셈)와 지금 목표 언어와 다른 언어로 넣은 끝난 결과 수</returns>
+    public static (int TitleCandidates, int OtherLanguage) JobNotes(IReadOnlyList<SfxPageRef> pages, string target, bool countTitles)
+    {
+        int titles = 0, other = 0;
+        foreach (var page in pages)
+        {
+            TextSidecar? record;
+            try { record = TextSidecar.Load(page.OutPath, page.Source); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { continue; }
+            if (record == null) continue;
+            // 끝난 후보·제목은 대사에 안 가려지니 대사를 안 읽음 (꺼진 기록은 다른 언어 표시가 없음)
+            var candidates = TextPending.Of(record, [], target);
+            other += candidates.Count(c => c.OtherLanguage);
+            if (countTitles && !record.Off) titles += candidates.Count(c => c.Kind == TextKind.Title && !c.Done && !c.Refused && FoundOnTitlePage(record, c.RegionId));
+        }
+        return (Math.Min(titles, TitleBudget.PerJob), other);
+    }
+
+    /// <summary>입력: 글 기록·후보 id / 반환: 제목 쪽에서 찾은 후보인지 (자동 걸음이 고르는 묶음 — 손 상자·종류를 제목으로 고친 그림 속 글은 아님)</summary>
+    private static bool FoundOnTitlePage(TextSidecar record, string regionId) =>
+        record.Regions.Any(g => g.Id == regionId && g.TitlePage);
 
     /// <summary>보이는 대사 블록의 상자 (0~1000) — 숨김·효과음 블록은 뺌, 식자 정보가 없으면 빈 목록</summary>
     private static IReadOnlyList<SfxBox> VisibleDialogue(SfxPageRef page) =>
