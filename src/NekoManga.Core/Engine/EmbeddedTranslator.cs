@@ -178,7 +178,28 @@ public static class ReviewMark
 /// <param name="Width">읽은 그림의 폭 (px, 블록 좌표의 기준). 러너가 식자 때 원본을 다시 디코드하지 않게 넘김. 0 = 모름</param>
 /// <param name="Height">읽은 그림의 높이 (px)</param>
 /// <param name="Unmatched">글만 다시 지울 때 넘긴 식자 블록 중 원문을 못 찾은 수 (원문이 안 지워졌을 수 있어 러너가 장의 경고로 남김). 번역한 부름은 0</param>
-public record PageTranslation(string InpaintedPath, IReadOnlyList<TextBlockInfo> Blocks, string? RegenMaskPath = null, int RegenBlocks = 0, int Width = 0, int Height = 0, int Unmatched = 0);
+/// <param name="Texts">제목·그림 속 글 후보. 부른 쪽이 비켜 둘 제목을 고르는 함수를 넘겼을 때만 (글만 다시 지우는 부름은 null)</param>
+public record PageTranslation(string InpaintedPath, IReadOnlyList<TextBlockInfo> Blocks, string? RegenMaskPath = null, int RegenBlocks = 0, int Width = 0, int Height = 0, int Unmatched = 0, PageTexts? Texts = null);
+
+/// <summary>번역도 지우기도 안 한 글 하나 (그림 속 글 후보)</summary>
+/// <param name="Box">상자 (쪽 픽셀)</param>
+/// <param name="Text">읽은 글</param>
+/// <param name="Reason">남은 까닭 (<see cref="Drop"/>·<see cref="TitleKept"/>·<see cref="NotSource"/>)</param>
+public sealed record ArtBlock(Rect Box, string Text, string Reason)
+{
+    /// <summary>풍선 밖 효과음 꼴로 빠짐</summary>
+    public const string Drop = "drop";
+    /// <summary>제목 로고 규칙(KeepAsDrawn)이 그대로 둠</summary>
+    public const string TitleKept = "title-kept";
+    /// <summary>원문 언어 글이 아니라 빠짐</summary>
+    public const string NotSource = "not-source";
+}
+
+/// <summary>한 쪽의 제목·그림 속 글 후보 (부른 쪽이 비켜 둘 제목을 고를 때만 돌려줌)</summary>
+/// <param name="Titles">찾은 제목 묶음</param>
+/// <param name="Kept">원문 그대로 둔 묶음 번호 (고른 것 중 쪽에 있는 것)</param>
+/// <param name="Art">그림 속 글 후보 (어느 묶음에도 안 든 것)</param>
+public sealed record PageTexts(PageTitles Titles, IReadOnlyList<int> Kept, IReadOnlyList<ArtBlock> Art);
 
 /// <summary>글 블록의 역할: 대사 | 풍선 밖 효과음 (지우고 번역으로 덮음, 시험 중) | 뺌 (풍선 밖 효과음을 그대로 둠)</summary>
 public enum BlockRole { Dialogue, Sfx, Drop }
@@ -214,6 +235,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         public List<DetectedBlock> DetBlocks = [];
         /// <summary>읽힌 블록과 그 글</summary>
         public List<(DetectedBlock Box, string Text)> Blocks = [];
+        /// <summary>원문 언어 글이 아니라 뺀 블록과 그 글 (빈 글은 없음). 제목 묶음·그림 속 글 후보만 봄</summary>
+        public List<(DetectedBlock Box, string Text)> Rejected = [];
         /// <summary>단계별로 걸린 시간 (NEKO_TIMING, 미리 읽었으면 그때 잰 값)</summary>
         public readonly List<string> Laps = [];
         /// <summary>쪽 그림과 글자 마스크를 해제</summary>
@@ -268,6 +291,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 // ── OCR ──
                 // 한 쪽의 블록을 한 묶음으로 읽음 (따로 읽으면 디코더 실행이 블록 수만큼 곱해짐)
                 var blocks = new List<(DetectedBlock Box, string Text)>();
+                var rejected = new List<(DetectedBlock Box, string Text)>();
                 var readable = new List<DetectedBlock>();
                 var crops = new List<Mat>();
                 try
@@ -289,8 +313,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                         for (int i = 0; i < texts.Length; i++)
                         {
                             if (string.IsNullOrWhiteSpace(texts[i])) continue;
-                            // 원문 언어 글자가 하나도 없으면 (기호·숫자·알파벳 잡음) 번역할 것이 없음
-                            if (!LooksLikeSource(texts[i], settings.TranslateSource)) continue;
+                            // 원문 언어 글자가 하나도 없으면 (기호·숫자·알파벳 잡음) 번역할 것이 없음 — 제목 묶음·그림 속 글 후보로만 남김
+                            if (!LooksLikeSource(texts[i], settings.TranslateSource)) { rejected.Add((readable[i], texts[i])); continue; }
                             blocks.Add((readable[i], texts[i]));
                         }
                     }
@@ -301,7 +325,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 }
                 Lap($"글자 읽기({detBlocks.Count}블록)");   // loc:none
 
-                var page = new PageReading(img, textMask) { Detected = det.Blocks, DetBlocks = detBlocks, Blocks = blocks };
+                var page = new PageReading(img, textMask) { Detected = det.Blocks, DetBlocks = detBlocks, Blocks = blocks, Rejected = rejected };
                 page.Laps.AddRange(laps);
                 return page;
             }
@@ -324,6 +348,18 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         return false;
     }
 
+    /// <summary>입력: 쪽 그림 / 반환: 그 쪽의 제목 묶음 (진단용 — 번역할 때와 같은 읽기 + 묶음 찾기만, 번역·지우기 안 함)</summary>
+    internal async Task<PageTitles> ScanTitlesAsync(string imagePath, CancellationToken ct)
+    {
+        if (!_detector.IsReady || !_ocr.IsReady)
+            throw new FileNotFoundException(Loc.T("내장 엔진 모델이 없다냥. 설정 → 구성요소에서 설치해 줘냥."));
+        using var page = await _ahead.TakeOrReadAsync(Path.GetFullPath(imagePath), () => ReadPageAsync(imagePath, null, ct));
+        var img = page.Img;
+        var textMask = page.TextMask;
+        return await Task.Run(() => TitleGroups.Find(page.Blocks, page.Rejected, img.Width, img.Height,
+            d => BubbleSolver.IsInBubble(img, textMask, new Rect(d.X1, d.Y1, d.X2 - d.X1, d.Y2 - d.Y1))), ct);
+    }
+
     /// <summary>한 쪽을 처리함. 글자 지운 그림을 workDir에 저장하고 블록·번역을 돌려줌</summary>
     /// <param name="workDir">작업 폴더 (글자 지운 그림·다시 그릴 자리 마스크를 저장)</param>
     /// <param name="stem">작업 폴더에 남길 중간 파일 이름 (확장자 없이). 비우면 원고 이름, 러너는 결과물 이름을 넘겨 01.jpg·01.png가 안 덮이게 함</param>
@@ -333,11 +369,12 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="order">이 쪽의 차례 (0부터). 번역이 쪽 차례대로 돌지 않아 앞 쪽 문맥을 차례가 앞인 쪽에서 고르려고 받음</param>
     /// <param name="sfxRegions">효과음 자리 (쪽을 0~1000으로 잰 값, Carrot 방식) — 겹친 블록은 원문 그대로 둠. null이면 거르지 않음</param>
     /// <param name="only">번역할 자리 (쪽 좌표). 있으면 이 자리와 겹치는 블록만 다루고 나머지 글은 그대로 둠 (번역본에서 못 가져온 글만 번역할 때). null이면 전부</param>
+    /// <param name="titleKeep">찾은 제목 묶음을 받아 원문 그대로 둘 것을 고르는 함수 (러너). 있으면 묶음을 찾고, 고른 묶음·끝난 제목 자리의 글은 번역도 지우기도 안 하고, 후보를 돌려줌 (<see cref="PageTranslation.Texts"/>). null이면 찾지도 않음. 글만 다시 지울 때는 안 씀</param>
     /// <returns>글자 지운 그림 경로·블록·다시 그릴 자리 마스크 (<see cref="PageTranslation"/>)</returns>
     public async Task<PageTranslation> TranslatePageAsync(
         string imagePath, string workDir, IProgress<string>? status, CancellationToken ct, string? stem = null,
         string? nextImagePath = null, IReadOnlyList<TextBlockInfo>? previous = null, IReadOnlyList<TextBlockInfo>? eraseFor = null, int? order = null, IReadOnlyList<Rect2d>? sfxRegions = null,
-        IReadOnlyList<Rect>? only = null)
+        IReadOnlyList<Rect>? only = null, Func<PageTitles, TitleKeep>? titleKeep = null)
     {
         bool eraseOnly = eraseFor != null;
         int at = order ?? _calls;   // 이 쪽의 차례 (안 주면 부른 순서)
@@ -371,6 +408,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         var roles = new List<BlockRole>(blocks.Count);
         int outsideBubble = 0, sfxCount = 0, titleKept = 0;
         int sfxKept = 0;   // 효과음 자리와 겹쳐 원문으로 둔 블록 (Carrot 방식)
+        PageTexts? texts = null;   // 부른 쪽에 돌려줄 제목·그림 속 글 후보 (titleKeep이 있을 때만)
+        var titleAreas = new List<Rect>();   // 늦은 단계에 알릴 비켜 둔 제목 자리
         // 그대로 둘 블록의 자리 (획이 옆 블록의 지우기 창에 걸려 지워지지 않게 마스크에서 뺌, ProtectStrokes)
         // 읽히지 않아 여기까지 못 온 갈라낸 손글씨 획도 그대로 둠
         var keptAsIs = detBlocks.Where(d => d.HandLettered && !blocks.Any(k => ReferenceEquals(k.Box, d)))
@@ -418,17 +457,38 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             bool asksSfx = MarksSfx(settings, TranslatorOverride != null || TranslatorFactory.IsLlm(settings));
             // 제목 로고 조각·지어낸 글은 번역도 지우기도 안 함
             var read = blocks;
+            // 풍선 판정은 블록 자리마다 한 번 (제목 로고 규칙과 제목 묶음 찾기가 같이 씀)
+            var bubbleAt = new Dictionary<Rect, bool>();
+            bool InBubbleOnce(Rect r) => bubbleAt.TryGetValue(r, out bool inside) ? inside : bubbleAt[r] = BubbleSolver.IsInBubble(img, textMask, r);
             var asDrawn = await Task.Run(() => KeepAsDrawn(read, img.Width, img.Height, settings.TranslateBubbleOnly,
-                k => BubbleSolver.IsInBubble(img, textMask, new Rect(read[k].Box.X1, read[k].Box.Y1, read[k].Box.X2 - read[k].Box.X1, read[k].Box.Y2 - read[k].Box.Y1))), ct);
+                k => InBubbleOnce(new Rect(read[k].Box.X1, read[k].Box.Y1, read[k].Box.X2 - read[k].Box.X1, read[k].Box.Y2 - read[k].Box.Y1))), ct);
             var sfxPx = sfxRegions == null ? null : SfxRegionsPx(sfxRegions, img.Width, img.Height);
+            // 부른 쪽이 고른 제목 묶음·끝난 제목 자리의 글은 원문 그대로 둠 (제목 걸음이 맡음). 고르는 함수가 없으면 찾지도 않음
+            var keepMask = new bool[read.Count];
+            IReadOnlyList<Rect2d>? keepPx = null;
+            PageTitles? titles = null;
+            var keep = TitleKeep.None;
+            if (titleKeep != null)
+            {
+                titles = await Task.Run(() => TitleGroups.Find(read, page.Rejected, img.Width, img.Height, d => InBubbleOnce(new Rect(d.X1, d.Y1, d.X2 - d.X1, d.Y2 - d.Y1))), ct);
+                keep = titleKeep(titles);
+                keepMask = TitleKeepMask(titles, keep, read.Count);
+                keepPx = KeepRegionsPx(keep, img.Width, img.Height);
+                titleAreas.AddRange(KeptTitleAreas(titles, keep));
+                // 고른 묶음·끝난 제목 자리의 빠진 블록(원문 언어가 아닌 글)도 옆 블록 지우기에 안 걸리게 자리만 남김
+                keptAsIs.AddRange(KeptRejected(titles, keep, page.Rejected));
+            }
+            var artReasons = new string?[read.Count];   // 그림 속 글 후보가 된 까닭 (블록마다, null = 후보 아님)
             for (int k = 0; k < blocks.Count; k++)
             {
                 var (b, text) = blocks[k];
                 var rect = new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1);
                 // 정해 준 자리 밖의 글은 그대로 둠 (번역본에서 이미 가져온 글 등)
                 if (only != null && !InAny(rect, only)) { keptAsIs.Add(rect); continue; }
+                // 보낼 제목 묶음·끝난 제목 자리의 글은 원문 그대로 (번역·지우기 안 함)
+                if (keepMask[k] || UnderFinished(rect, text, keepPx, keep)) { keptAsIs.Add(rect); continue; }
                 // 그대로 둘 글이면 옆 블록 지우기에 안 걸리게 자리만 남김
-                if (asDrawn[k]) { titleKept++; keptAsIs.Add(rect); continue; }
+                if (asDrawn[k]) { titleKept++; artReasons[k] = ArtBlock.TitleKept; keptAsIs.Add(rect); continue; }
                 // 효과음 자리와 겹친 블록은 원문 그대로 (번역·지우기·식자 안 함, 사용자 결정)
                 if (sfxPx != null && UnderSfx(rect, sfxPx)) { sfxKept++; keptAsIs.Add(rect); continue; }
                 // 효과음 꼴 = 글이 그렇게 생겼거나 갈라낸 손글씨 획 (OCR이 뭘로 읽었든)
@@ -440,7 +500,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 var role = Decide(looks, inBubble, settings, asks);
                 if (role == BlockRole.Drop)
                 {
-                    outsideBubble++; keptAsIs.Add(rect);
+                    outsideBubble++; keptAsIs.Add(rect); artReasons[k] = ArtBlock.Drop;
                     // 목소리 꼴이면 본 단계 뒤에 따로 번역함
                     if (lateOn && !b.HandLettered && LateBlocks.IsVoice(text, rect, img.Width, img.Height)) lateVoice.Add((b, text));
                     continue;
@@ -451,11 +511,16 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 if (role == BlockRole.Sfx) sfxCount++;
             }
             blocks = kept;
+            // 부른 쪽에 돌려줄 제목·그림 속 글 후보
+            if (titles != null) texts = TextsOf(titles, keep, read, artReasons, page.Rejected);
             // 거른 수를 진행 줄에 남김 (대사가 빠졌을 때 OCR 실패와 이 거르기를 가리려고)
             if (outsideBubble > 0) status?.Report(Loc.F($"풍선 밖 효과음 {outsideBubble}개는 번역하지 않는다냥"));
             if (sfxCount > 0) status?.Report(Loc.F($"효과음 {sfxCount}개는 지우고 번역으로 덮는다냥 (시험 중)"));
             if (titleKept > 0) status?.Report(Loc.F($"제목 글씨처럼 큰 글자·잘못 읽힌 글 {titleKept}개는 번역하지 않고 그대로 둔다냥"));
             if (sfxKept > 0) status?.Report(Loc.F($"효과음 자리와 겹친 글 {sfxKept}개는 번역하지 않고 그대로 둔다냥"));
+            // 보낼 제목은 이 쪽에 있는 고른 묶음 수로 셈 (끝난 제목 자리 아래라 둔 블록은 안 셈)
+            int sending = texts?.Kept.Count ?? 0;
+            if (sending > 0) status?.Report(Loc.F($"보낼 제목 {sending}개는 번역하지 않고 둔다냥"));
         }
         Lap($"풍선 밖 글 거르기({outsideBubble}블록 제외, 효과음 {sfxCount}, 그대로 {titleKept})");   // loc:none
 
@@ -600,7 +665,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         {
             try
             {
-                var (missed, mask2) = await FindMissedAsync(img, [.. pageRects, .. detected], ct);
+                // 비켜 둔 제목 자리도 아는 자리로 넘김 (늦은 단계가 제목을 번역하지 않게)
+                var (missed, mask2) = await FindMissedAsync(img, [.. pageRects, .. detected, .. titleAreas], ct);
                 late.Mask2 = mask2;
                 // 획이 남의 블록 상자에 걸친 블록은 뺌 (글이 반쯤 남음)
                 var seen = lateVoice.Select(v => (v.Box, v.Text, Kind: LateBlocks.Voice, Mask: textMask)).Concat(missed.Select(m => (m.Box, m.Text, Kind: LateBlocks.Found, Mask: mask2!)))
@@ -865,7 +931,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         Lap("저장");   // loc:none
         if (Environment.GetEnvironmentVariable("NEKO_TIMING") is { Length: > 0 } timing)
             try { File.AppendAllText(timing, Path.GetFileName(imagePath) + ": " + string.Join(", ", laps) + Environment.NewLine); } catch { }
-        return new PageTranslation(outPath, result, regenPath, regenPath != null ? regenBlocks : 0, img.Cols, img.Rows, unmatched);
+        return new PageTranslation(outPath, result, regenPath, regenPath != null ? regenBlocks : 0, img.Cols, img.Rows, unmatched, texts);
     }
 
     /// <summary>늦은 단계가 쥐는 그림 (쪽 처리가 끝나면 해제)</summary>
@@ -1596,13 +1662,13 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
 
 
     /// <summary>큰 글자의 바닥 (px). 작은 그림에서 보통 글이 큰 글자가 안 되게</summary>
-    private const double DisplayMinPx = 40;
+    internal const double DisplayMinPx = 40;
     /// <summary>큰 글자 = 쪽 짧은 변의 이 비율 이상</summary>
-    private const double DisplayShare = 0.04;
+    internal const double DisplayShare = 0.04;
     /// <summary>아주 큰 글자 = 쪽 짧은 변의 이 비율 이상</summary>
-    private const double GiantShare = 0.10;
+    internal const double GiantShare = 0.10;
     /// <summary>글자 크기가 이보다 작으면 읽기 엔진이 지어낸 글</summary>
-    private const double MisreadMaxPx = 12;
+    internal const double MisreadMaxPx = 12;
 
     /// <summary>번역도 지우기도 안 할 블록을 고름 (제목 로고 조각·지어낸 글)</summary>
     /// <remarks>로고는 조각마다 옮겨져 반쪽 번역이 됨 (사용자 결정).
@@ -1615,53 +1681,84 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <returns>블록마다 그대로 둘지</returns>
     internal static bool[] KeepAsDrawn(IReadOnlyList<(DetectedBlock Box, string Text)> blocks, int width, int height, bool titles, Func<int, bool>? inBubble = null)
     {
-        int n = blocks.Count;
-        var keep = new bool[n];
-        var glyph = new double[n];
-        var kanji = new int[n];
-        var cand = new bool[n];   // 한자만인 큰 글자 (제목 조각 후보)
-        int shortSide = Math.Min(width, height);
-        double display = Math.Max(DisplayMinPx, shortSide * DisplayShare), giant = Math.Max(DisplayMinPx, shortSide * GiantShare);
-        for (int i = 0; i < n; i++)
-        {
-            var (b, text) = blocks[i];
-            glyph[i] = Math.Sqrt((double)(b.X2 - b.X1) * (b.Y2 - b.Y1) / Math.Max(1, text.Count(c => !char.IsWhiteSpace(c))));
-            kanji[i] = text.Count(IsKanji);
-            // 상자에 견줘 글이 너무 많으면 지어낸 글
-            keep[i] = glyph[i] < MisreadMaxPx;
-            cand[i] = kanji[i] > 0 && !text.Any(IsKana) && glyph[i] >= display;
-        }
+        var lines = new TitleGroups.KanjiLines(blocks, width, height);
+        // 상자에 견줘 글이 너무 많으면 지어낸 글
+        var keep = lines.Glyph.Select(g => g < MisreadMaxPx).ToArray();
         if (!titles) return keep;
-        // 조각끼리 한 줄로 붙은 묶음
-        var group = Enumerable.Range(0, n).ToArray();
-        int Root(int i) { while (group[i] != i) i = group[i] = group[group[i]]; return i; }
-        for (int i = 0; i < n; i++)
-            for (int j = i + 1; j < n; j++)
-                if (cand[i] && cand[j] && InOneLine(blocks[i].Box, blocks[j].Box, glyph[i], glyph[j]))
-                    group[Root(i)] = Root(j);
-        var pieces = new int[n];
-        for (int i = 0; i < n; i++) if (cand[i]) pieces[Root(i)]++;
-        // 제목 줄 = 풍선 밖 씨앗이 있는 줄
-        var titleLines = new HashSet<int>();
-        for (int i = 0; i < n; i++)
-            if (cand[i] && (glyph[i] >= giant || (kanji[i] == 1 && pieces[Root(i)] >= 2))
-                && !titleLines.Contains(Root(i)) && !(inBubble?.Invoke(i) ?? false))
-                titleLines.Add(Root(i));
-        for (int i = 0; i < n; i++)
-            if (cand[i] && titleLines.Contains(Root(i))) keep[i] = true;
+        // 제목 줄 = 풍선 밖 씨앗이 있는 줄, 그 조각은 다 그대로
+        var seeded = lines.Seeded(inBubble);
+        for (int i = 0; i < keep.Length; i++) keep[i] |= seeded[i];
         return keep;
     }
 
-    /// <summary>두 큰 글자 조각이 한 줄로 붙었는지 봄</summary>
-    private static bool InOneLine(DetectedBlock a, DetectedBlock b, double ga, double gb)
+    /// <summary>입력: 제목 묶음·부른 쪽이 고른 것·읽은 블록 수 / 반환: 읽은 블록마다 고른 묶음의 구성원인지</summary>
+    internal static bool[] TitleKeepMask(PageTitles titles, TitleKeep keep, int readCount)
     {
-        double big = Math.Max(ga, gb);
-        if (big > 2.5 * Math.Min(ga, gb)) return false;
-        int xo = Math.Min(a.X2, b.X2) - Math.Max(a.X1, b.X1), yo = Math.Min(a.Y2, b.Y2) - Math.Max(a.Y1, b.Y1);
-        // 놓인 방향의 사이를 잼
-        if (xo >= 0.5 * Math.Min(a.X2 - a.X1, b.X2 - b.X1)) return Math.Max(0, Math.Max(b.Y1 - a.Y2, a.Y1 - b.Y2)) <= big;
-        if (yo >= 0.5 * Math.Min(a.Y2 - a.Y1, b.Y2 - b.Y1)) return Math.Max(0, Math.Max(b.X1 - a.X2, a.X1 - b.X2)) <= big;
-        return false;
+        var mask = new bool[readCount];
+        foreach (var g in titles.Groups)
+            if (keep.GroupIds.Contains(g.Id))
+                foreach (int k in g.Members) mask[k] = true;
+        return mask;
+    }
+
+    /// <summary>입력: 부른 쪽이 고른 것·쪽 크기 / 반환: 끝난 제목 자리 (쪽 px — 효과음 자리와 같은 셈), 없으면 null</summary>
+    internal static IReadOnlyList<Rect2d>? KeepRegionsPx(TitleKeep keep, int w, int h) => keep.Regions.Count == 0 ? null : SfxRegionsPx(keep.Regions, w, h);
+
+    /// <summary>입력: 블록 자리·원문·끝난 제목 자리(쪽 px, 없으면 null)·부른 쪽이 고른 것 / 반환: 끝난 자리에 덮여 원문 그대로 둘 블록인지 (창에서 보낸 결과가 숨긴 대사는 아님 — 번역해 다시 숨김)</summary>
+    internal static bool UnderFinished(Rect rect, string text, IReadOnlyList<Rect2d>? keepPx, TitleKeep keep) =>
+        keepPx != null && UnderSfx(rect, keepPx) && keep.Hidden?.Invoke(rect, text) != true;
+
+    /// <summary>입력: 제목 묶음·부른 쪽이 고른 것 / 반환: 늦은 단계에 알릴 비켜 둔 자리 — 고른 묶음 상자 + 끝난 제목 자리를 바깥쪽으로 덮는 px 상자</summary>
+    internal static List<Rect> KeptTitleAreas(PageTitles titles, TitleKeep keep)
+    {
+        var areas = titles.Groups.Where(g => keep.GroupIds.Contains(g.Id)).Select(g => g.Box).ToList();
+        if (KeepRegionsPx(keep, titles.Width, titles.Height) is { } px)
+            foreach (var r in px)
+            {
+                int x1 = (int)Math.Floor(r.X), y1 = (int)Math.Floor(r.Y);
+                areas.Add(new Rect(x1, y1, (int)Math.Ceiling(r.X + r.Width) - x1, (int)Math.Ceiling(r.Y + r.Height) - y1));
+            }
+        return areas;
+    }
+
+    /// <summary>입력: 제목 묶음·부른 쪽이 고른 것·빠진 블록 / 반환: 그대로 둘 빠진 블록의 자리 — 고른 묶음의 Extras와 끝난 제목 자리에 덮인 것 (구성원과 같은 덮임 규칙)</summary>
+    internal static List<Rect> KeptRejected(PageTitles titles, TitleKeep keep, IReadOnlyList<(DetectedBlock Box, string Text)> rejected)
+    {
+        var extras = titles.Groups.Where(g => keep.GroupIds.Contains(g.Id)).SelectMany(g => g.Extras).ToHashSet();
+        var px = KeepRegionsPx(keep, titles.Width, titles.Height);
+        var kept = new List<Rect>();
+        for (int j = 0; j < rejected.Count; j++)
+        {
+            var b = rejected[j].Box;
+            var rect = new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1);
+            if (extras.Contains(j) || (px != null && UnderSfx(rect, px))) kept.Add(rect);
+        }
+        return kept;
+    }
+
+    /// <summary>입력: 제목 묶음·고른 것·읽은 블록과 고리가 정한 까닭 (블록마다, null = 후보 아님)·빠진 블록 / 반환: 러너에 돌려줄 제목·그림 속 글 후보</summary>
+    /// <remarks>그림 속 글은 어느 묶음에도 안 든 블록만, 빈 글·지어낸 글은 뺌</remarks>
+    internal static PageTexts TextsOf(PageTitles titles, TitleKeep keep, IReadOnlyList<(DetectedBlock Box, string Text)> read, IReadOnlyList<string?> why,
+        IReadOnlyList<(DetectedBlock Box, string Text)> rejected)
+    {
+        var members = titles.Groups.SelectMany(g => g.Members).ToHashSet();
+        var extras = titles.Groups.SelectMany(g => g.Extras).ToHashSet();
+        var finished = KeepRegionsPx(keep, titles.Width, titles.Height);
+        // 글이 있고 지어낸 글이 아닌지
+        static bool Readable((DetectedBlock Box, string Text) b) => !string.IsNullOrWhiteSpace(b.Text) && TitleGroups.GlyphPx(b.Box, b.Text) >= MisreadMaxPx;
+        static Rect RectOf(DetectedBlock b) => new(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1);
+        static ArtBlock Art((DetectedBlock Box, string Text) b, string reason) => new(RectOf(b.Box), b.Text, reason);
+        var art = new List<ArtBlock>();
+        // 읽은 블록 — 효과음 꼴로 빠진 손글씨 획은 뺌
+        for (int k = 0; k < read.Count; k++)
+            if (why[k] is { } reason && !members.Contains(k) && Readable(read[k]) && !(reason == ArtBlock.Drop && read[k].Box.HandLettered))
+                art.Add(Art(read[k], reason));
+        // 원문 언어가 아니라 빠진 블록 — 손글씨 획·글자 없는 잡음·끝난 자리에 덮인 것은 뺌
+        for (int j = 0; j < rejected.Count; j++)
+            if (!extras.Contains(j) && !rejected[j].Box.HandLettered && rejected[j].Text.Any(char.IsLetter) && Readable(rejected[j])
+                && !(finished != null && UnderSfx(RectOf(rejected[j].Box), finished)))
+                art.Add(Art(rejected[j], ArtBlock.NotSource));
+        return new PageTexts(titles, [.. titles.Groups.Where(g => keep.GroupIds.Contains(g.Id)).Select(g => g.Id)], art);
     }
 
 

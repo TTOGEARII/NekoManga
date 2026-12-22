@@ -5,7 +5,11 @@ using NekoManga.Core.Pipeline;
 namespace NekoManga.Core.Codex;
 
 /// <summary>효과음 그림 하나를 못 만든 까닭 (그 블록만 실패)</summary>
-public sealed class SfxDrawException(string message) : Exception(message);
+public sealed class SfxDrawException(string message) : Exception(message)
+{
+    /// <summary>상자 하나의 원문 지우기를 건너뛴 까닭 (그림 도구가 낸 오류는 null)</summary>
+    internal SfxEraseSkip? Skip { get; init; }
+}
 
 /// <summary>한글 한 글자의 낱자</summary>
 /// <param name="Final">받침, 없으면 null</param>
@@ -22,8 +26,9 @@ internal sealed record SfxCanvas(int W, int H, int Left, int Top, SfxBox Render,
 /// <param name="Crop">원고에서 자른 자리 (픽셀)</param>
 /// <param name="MatteChannel">단색 바탕의 채널 (0=R 1=G 2=B)</param>
 /// <param name="Excluded">조각에 흰색으로 지운 자리가 있는지</param>
+/// <param name="Group">나누기 단계가 본 모양 묶음 설명 (없으면 null — 지시문의 묶음 줄이 빔)</param>
 internal sealed record SfxDrawRequest(string Id, string SourceText, string Translation, string Direction, OpenCvSharp.Rect Crop, int PageW, int PageH,
-    SfxCanvas Canvas, int MatteChannel, bool Excluded = false);
+    SfxCanvas Canvas, int MatteChannel, bool Excluded = false, string? Group = null);
 
 /// <summary>효과음 그림 요청의 자리·크기·지시문 (Carrot codexImageSize·codexLetteringCanvas·letteringPrompt 그대로)</summary>
 internal static class SfxDrawPlan
@@ -131,7 +136,7 @@ internal static class SfxDrawPlan
 
     private static string Js(bool v) => v ? "true" : "false";
 
-    /// <summary>그림 도구에 보내는 지시문 (Carrot 원문 + 크기 꼬리)</summary>
+    /// <summary>그림 도구에 보내는 지시문 (Carrot 원문 + 크기 꼬리, 묶음 설명이 있으면 묶음 줄)</summary>
     /// <exception cref="SfxDrawException">캔버스에 맞는 크기가 없음</exception>
     internal static string Prompt(SfxDrawRequest r)
     {
@@ -153,7 +158,8 @@ internal static class SfxDrawPlan
             hangulLine,
             $"ORIGINAL source lettering crop: {Label(r)}. Inspect the lettering itself, separate from surrounding artwork. Its visual treatment is authoritative, not its source-script skeleton. Match the interior tone and ink coverage, spatial texture and grain, speckles and worn patches, the shape and continuity of outlines, the relation of edge color to interior color, pen pressure, terminal finish, slant, spacing and character-size hierarchy. Preserve the source's variations within strokes and across letters at a comparable relative scale. Apply these attributes to correct target-script anatomy. Do not normalize the reference into a standard brush-lettering treatment or substitute default text styling.",   // loc:none
             "LAYOUT: The reference is the exact source bounding box, and its full canvas maps edge-to-edge to the destination canvas. Preserve the original lettering's relative positions, reading path, separate groups, changing character sizes, slants and empty gaps at the word/group level. Place complete target glyphs along the same path and within the corresponding occupied areas, adapting different character counts proportionally rather than mapping individual source strokes or character slots. Keep intervening artwork areas empty. Do not recenter, straighten, evenly distribute, or collapse scattered lettering into a single column. Do not reproduce surrounding artwork.",   // loc:none
-            "",
+            // 묶음 설명이 있을 때만 묶음 줄 (빈 설명은 Carrot처럼 줄 없음)
+            string.IsNullOrEmpty(r.Group) ? "" : $"Additional observed family characteristics: {JsText.Stringify(r.Group)}. Use only where consistent with the source crop.",   // loc:none
             "",
             "Generate only the complete lettering. If the source passes behind a balloon or foreground object, keep the word complete without baking the occluder or crop edge into it; the app applies a separate occlusion mask. Do not copy Japanese glyphs, neighboring drawings, paper or panels. Do not add decorative effects absent from the source.",   // loc:none
             "",

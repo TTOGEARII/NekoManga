@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Text.Json;
 using NekoManga.Core.Codex;
 using NekoManga.Core.Pipeline;
 
@@ -126,5 +127,55 @@ public class SfxDrawPlanTests
 
         Assert.Contains("Render exactly \"BANG!\"", lines[0]);
         Assert.Equal("", lines[2]);
+    }
+
+    private static readonly Lazy<JsonElement> DrawCases = new(() =>
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "TestData", "text-codex", "draw.cases.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        return doc.RootElement.Clone();
+    });
+
+    /// <summary>입력: draw.cases.json의 사례 id / 반환: 그 입력으로 지은 그림 요청(캔버스·조각 설명이 기준값과 같은지 먼저 봄)과 기준값 줄</summary>
+    private static (SfxDrawRequest Request, JsonElement Case) DrawCase(string id)
+    {
+        var c = DrawCases.Value.EnumerateArray().Single(x => x.GetProperty("id").GetString() == id);
+        var i = c.GetProperty("input");
+        JsonElement crop = i.GetProperty("crop"), page = i.GetProperty("page"), size = i.GetProperty("canvas"), group = i.GetProperty("group");
+        var rect = new OpenCvSharp.Rect(crop[0].GetInt32(), crop[1].GetInt32(), crop[2].GetInt32(), crop[3].GetInt32());
+        int pw = page[0].GetInt32(), ph = page[1].GetInt32();
+        var canvas = SfxDrawPlan.Canvas(rect.Width, rect.Height, SfxBox.FromPixels(rect.X, rect.Y, rect.Right, rect.Bottom, pw, ph), pw, ph);
+        Assert.Equal((size[0].GetInt32(), size[1].GetInt32()), (canvas.W, canvas.H));
+        var r = new SfxDrawRequest(i.GetProperty("id").GetString()!, i.GetProperty("sourceText").GetString()!, i.GetProperty("translation").GetString()!,
+            i.GetProperty("direction").GetString()!, rect, pw, ph, canvas, i.GetProperty("matteChannel").GetInt32(),
+            Group: group.ValueKind == JsonValueKind.Null ? null : group.GetString());
+        Assert.Equal(i.GetProperty("label").GetString(), SfxDrawPlan.Label(r));
+        return (r, c);
+    }
+
+    // 기준값은 Carrot이 처음 그릴 때 보내는 지시문 전체 (letteringPrompt + 크기 꼬리, 묶음 설명은 나누기 사례의 결과)
+    [Theory]
+    [InlineData("draw-group")]
+    [InlineData("draw-space-group")]   // 빈칸 설명도 Carrot은 줄을 씀
+    public void DrawPrompt_WithGroup_MatchesCarrot(string id)
+    {
+        var (r, c) = DrawCase(id);
+        var prompt = SfxDrawPlan.Prompt(r);
+
+        Assert.Equal(c.GetProperty("prompt").GetString(), prompt);
+        Assert.StartsWith("Additional observed family characteristics: ", prompt.Split('\n')[5]);
+    }
+
+    [Theory]
+    [InlineData("draw-no-group")]      // 묶음이 갈림 → 설명 없음(null)
+    [InlineData("draw-empty-group")]   // 빈 설명
+    public void DrawPrompt_NoGroup_Unchanged(string id)
+    {
+        var (r, c) = DrawCase(id);
+        var want = c.GetProperty("prompt").GetString();
+
+        Assert.Equal(want, SfxDrawPlan.Prompt(r));
+        // 묶음 칸 없이 지은 요청(지금까지의 꼴)도 바이트까지 같음
+        Assert.Equal(want, SfxDrawPlan.Prompt(r with { Group = null }));
     }
 }

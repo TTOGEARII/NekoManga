@@ -104,6 +104,8 @@ public partial class SettingsWindow
         SelectComboByTag(CmbTarget, s.TranslateTarget);
         SelectComboByTag(CmbSfxMode, s.TranslateBubbleOnly ? s.SfxMode : "Dialogue");   // Dialogue = TranslateBubbleOnly 끔 (풍선 밖 글도 전부 대사로)
         ChkSfxSendMask.IsChecked = s.SfxSendMask;
+        ChkTitleAuto.IsChecked = s.TitleAutoTranslate;
+        ChkTitlePlaceUnfitted.IsChecked = s.TitlePlaceUnfitted;
         TxtGlossary.Text = s.TranslateGlossary.Replace("\n", Environment.NewLine);
         ChkCarryContext.IsChecked = s.TranslateCarryContext;
         ChkKeepEdited.IsChecked = s.TranslateKeepEdited;
@@ -263,6 +265,8 @@ public partial class SettingsWindow
         s.TranslateBubbleOnly = sfx != "Dialogue";
         if (sfx != "Dialogue") s.SfxMode = sfx;   // '대사처럼'이면 SfxMode는 이전 값 유지 (구분을 안 하니 뜻이 없음)
         s.SfxSendMask = ChkSfxSendMask.IsChecked == true;
+        s.TitleAutoTranslate = ChkTitleAuto.IsChecked == true;
+        s.TitlePlaceUnfitted = ChkTitlePlaceUnfitted.IsChecked == true;
         // Codex 모델·강도는 칸이 보일 때만 (로그인 전엔 저장값 그대로)
         if (PnlCodexModels.Visibility == Visibility.Visible)
         {

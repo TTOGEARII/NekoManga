@@ -184,7 +184,7 @@ public partial class PipelineRunner
     /// <summary>식자 json을 읽되 '있는데 못 읽음'을 '없음'과 가른다 — <see cref="LetterSidecar.LoadRecord"/>는 잠김·깨짐도 null로 삼킨다.
     /// 결과 창은 [지우기]·묶음 직전에 식자 json을 새로 쓴다. 그 파일을 백신·동기화가 잠깐 쥐었을 때 '식자 없는 장'으로 치면 번역 글도 색도 없는 그림으로 결과물을 덮는다(2026-11-14 검수).
     /// 잠겨 있으면 마스크 사이드카처럼 두 번까지 기다렸다 다시 읽고, 그래도 잠겨 있거나 깨졌으면 던진다. json이 정말 없으면 null.</summary>
-    private static LetterSidecar? LoadLetterRecordWaitingOutLock(string outPath)
+    internal static LetterSidecar? LoadLetterRecordWaitingOutLock(string outPath)
     {
         var json = LetterSidecar.JsonPathFor(outPath);
         for (int attempt = 0; ; attempt++)

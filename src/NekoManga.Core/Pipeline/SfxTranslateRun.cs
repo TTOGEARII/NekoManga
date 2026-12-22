@@ -377,7 +377,7 @@ public sealed class SfxTranslateRun
 
     /// <summary>그 원고의 대사 번역들 (앞 쪽 문맥용)</summary>
     /// <returns>보이는 블록의 번역, 식자 정보가 없으면 null</returns>
-    private static IReadOnlyList<string>? DialogueOf(IReadOnlyList<SfxPageRef> chapter, string source)
+    internal static IReadOnlyList<string>? DialogueOf(IReadOnlyList<SfxPageRef> chapter, string source)
     {
         var page = chapter.FirstOrDefault(p => string.Equals(p.Source, source, StringComparison.OrdinalIgnoreCase));
         if (page == null || SfxPending.LetterOf(page.OutPath, source) is not { } sc) return null;

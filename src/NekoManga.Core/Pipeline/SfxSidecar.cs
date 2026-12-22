@@ -186,7 +186,7 @@ public sealed record SfxSidecar
         && r.ErasePatches != null && r.ErasePatches.All(p => p != null && FileId(p.Id) && p.W > 0 && p.H > 0 && p.BaseW > 0 && p.BaseH > 0);
 
     /// <summary>파일 이름에 넣어도 되는 id인지 (영문·숫자·-·_, 1~64자 — 경로 문자 막기)</summary>
-    private static bool FileId(string? id) =>
+    internal static bool FileId(string? id) =>
         id is { Length: > 0 and <= 64 } && id.All(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-' or '_');
 
     /// <summary>깨진 기록의 예외</summary>
@@ -194,33 +194,36 @@ public sealed record SfxSidecar
         new(Loc.F($"효과음 기록(.neko 폴더의 {Path.GetFileName(json)})이 깨졌다냥 — 지우면 다음 번역 때 새로 짓는다냥."), inner);
 }
 
-/// <summary>한 쪽의 효과음 파일 자리 (.neko 폴더 + 결과 이름) — 그림 파일은 id로 지음</summary>
+/// <summary>한 쪽의 효과음·글 파일 자리 (.neko 폴더 + 결과 이름 + 종류) — 그림 파일은 id로 지음</summary>
 /// <param name="Dir">.neko 폴더</param>
 /// <param name="Stem">결과 이름 (확장자 없음)</param>
-internal readonly record struct SfxFiles(string Dir, string Stem)
+/// <param name="Kind">파일 이름에 끼는 종류 — 효과음 sfx, 제목·그림 속 글 text</param>
+internal readonly record struct SfxFiles(string Dir, string Stem, string Kind = "sfx")
 {
     private const string BaseTail = ".base.png";
 
-    /// <summary>효과음 기록</summary>
-    internal string Json => Path.Combine(Dir, Stem + ".sfx.json");
+    /// <summary>기록</summary>
+    internal string Json => Path.Combine(Dir, $"{Stem}.{Kind}.json");
 
     /// <summary>지운 조각 (BGRA)</summary>
-    internal string Erase(string id) => Path.Combine(Dir, $"{Stem}.sfx-erase-{id}.png");
+    internal string Erase(string id) => Path.Combine(Dir, $"{Stem}.{Kind}-erase-{id}.png");
 
     /// <summary>결과 블록의 생성 그림 (BGRA)</summary>
-    internal string Layer(string blockId) => Path.Combine(Dir, $"{Stem}.sfx-layer-{blockId}.png");
+    internal string Layer(string blockId) => Path.Combine(Dir, $"{Stem}.{Kind}-layer-{blockId}.png");
 
-    /// <summary>결과 파일의 효과음 파일 자리</summary>
-    internal static SfxFiles ForOut(string outPath) =>
-        new(Path.Combine(Path.GetDirectoryName(outPath)!, ".neko"), Path.GetFileNameWithoutExtension(outPath));
+    /// <summary>결과 파일의 효과음·글 파일 자리</summary>
+    /// <param name="kind">종류 (기본은 효과음)</param>
+    internal static SfxFiles ForOut(string outPath, string kind = "sfx") =>
+        new(Path.Combine(Path.GetDirectoryName(outPath)!, ".neko"), Path.GetFileNameWithoutExtension(outPath), kind);
 
-    /// <summary>식자 전 원고(<c>&lt;이름&gt;.base.png</c>) 옆의 효과음 파일 자리</summary>
+    /// <summary>식자 전 원고(<c>&lt;이름&gt;.base.png</c>) 옆의 효과음·글 파일 자리</summary>
+    /// <param name="kind">종류 (기본은 효과음)</param>
     /// <returns>자리, 이름이 .base.png로 안 끝나면 null</returns>
-    internal static SfxFiles? Beside(string basePath)
+    internal static SfxFiles? Beside(string basePath, string kind = "sfx")
     {
         var name = Path.GetFileName(basePath);
         var dir = Path.GetDirectoryName(basePath);
         if (string.IsNullOrEmpty(dir) || !name.EndsWith(BaseTail, StringComparison.OrdinalIgnoreCase)) return null;
-        return new SfxFiles(dir, name[..^BaseTail.Length]);
+        return new SfxFiles(dir, name[..^BaseTail.Length], kind);
     }
 }

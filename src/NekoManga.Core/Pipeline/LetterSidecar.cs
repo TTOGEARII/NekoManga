@@ -1,5 +1,6 @@
 using System.Text.Json;
 using NekoManga.Core.Engine;
+using OpenCvSharp;
 
 namespace NekoManga.Core.Pipeline;
 
@@ -108,6 +109,89 @@ public record LetterSidecar(
         }
         finally { try { File.Delete(tmp); } catch { } }
     }
+
+    /// <summary>쪽 공통 글자 크기를 붙든 식자 정보 — 이미 붙들었으면 그대로, 아니면 지금 블록으로 식자할 때의 값을 구해 붙듦</summary>
+    /// <remarks>풍선을 숨기거나 되살리기 전에 부름 (안 붙들면 그 풍선이 가운뎃값에서 빠지거나 들어 손대지 않은 풍선의 크기가 바뀜).
+    /// 재는 그림·비율은 <see cref="SaveAndRender"/>의 식자와 같게 (식자 전 원고 + 손질, 박제한 원본 크기)</remarks>
+    /// <returns>붙든 식자 정보, 못 구했으면(0) 그대로</returns>
+    /// <exception cref="InvalidDataException">식자 전 원고를 못 읽음</exception>
+    /// <exception cref="IOException">손질·효과음·글 그림이 끝내 쥐여 있음</exception>
+    internal LetterSidecar PinCommon(AppSettings settings)
+    {
+        if (CommonSize > 0) return this;
+        using var measure = ImgIo.Read(BasePath, ImreadModes.Color);
+        if (measure.Empty()) throw new InvalidDataException(Loc.F($"이미지를 읽지 못했다냥: {Path.GetFileName(BasePath)}"));
+        // 식자가 재는 그림처럼 손질을 얹음 (얹을 효과음·글은 안 씀)
+        LetterLayers.ApplyBeside(BasePath, Source, measure, settings.LetterFontFamily).Dispose();
+        var scale = LetterScale.Resolve(measure.Cols, measure.Rows, SrcW, SrcH, Source);
+        double common = TextRenderer.CommonSize(measure, Blocks, scale.X, scale.Y, settings);
+        return common > 0 ? this with { CommonSize = common } : this;
+    }
+
+    /// <summary>효과음·글 그림을 얹을 식자 정보를 마련함 — 있으면 그대로, 없으면 지금 결과 그림을 식자 전 원고로 블록 없는 식자 정보를 씀 (제목만 끝난 쪽)</summary>
+    /// <remarks>결과 그림은 png가 있으면 png, 없으면 '원본 그대로' 복사본 (출력 폴더가 원고 폴더면 원고 자신), 크기는 그 그림의 것.
+    /// 있는데 못 읽거나(잠김·깨짐) 식자 전 원고가 없거나 남의 원고 것이면 덮지 않고 던짐 (고친 번역·남의 결과를 지킴).
+    /// 식자 정보를 치워 둔 쪽(.json.prev만 있음 — 번역 실패)은 다음 번역이 되살릴 블록(손으로 넣음·고친 번역·손 상자·직접 나눈 줄)이 있거나 못 읽으면 아무것도 안 쓰고 던짐 (블록 없는 것으로 가리면 고친 번역이 다음 번역에 안 돌아감), 되살릴 것이 없으면 .prev를 지우고 감</remarks>
+    /// <param name="outPath">결과 파일 경로</param>
+    /// <param name="source">원고 경로</param>
+    /// <param name="target">번역 목표 언어 (새로 쓸 때 적음)</param>
+    /// <returns>식자 정보와 base로 쓴 '원본 그대로' 복사본 (png를 쓴 뒤 <see cref="FinishLayers"/>에 넘김), 있던 식자 정보나 png면 복사본은 null</returns>
+    /// <exception cref="IOException">식자 정보가 끝내 쥐여 있음, base를 못 씀</exception>
+    /// <exception cref="InvalidDataException">식자 정보가 깨짐, 결과 그림이 없거나 못 읽음</exception>
+    /// <exception cref="FileNotFoundException">식자 정보는 있는데 식자 전 원고가 없음</exception>
+    /// <exception cref="InvalidOperationException">식자 정보가 다른 원고의 것, 되살릴 블록이 든 식자 정보를 치워 둔 쪽</exception>
+    internal static (LetterSidecar Record, string? AsIsCopy) EnsureForLayers(string outPath, string source, string target)
+    {
+        // 식자 정보가 있으면 그대로 씀 (잠기거나 깨졌으면 던짐)
+        if (PipelineRunner.LoadLetterRecordWaitingOutLock(outPath) != null)
+        {
+            var own = Load(outPath) ?? throw new FileNotFoundException(Loc.T("식자 정보나 식자 전 원고가 없다냥."));
+            // 남의 원고 것이면 덮지 않음
+            if (!own.BelongsTo(source)) throw new InvalidOperationException(Loc.T("이 결과 자리의 식자 정보는 다른 원고의 것이다냥 — 덮지 않았다냥."));
+            return (own, null);
+        }
+        // 식자 정보를 치워 둔 쪽은 다음 번역이 되살릴 블록이 있거나 못 읽으면 새로 안 씀 — 고친 번역이 다음 번역에 돌아가게
+        if (File.Exists(AsidePathFor(outPath)))
+        {
+            if (AsideCarries(outPath)) throw new InvalidOperationException(AsideRefusal);
+            // 되살릴 것이 없는 낡은 .prev는 지우고 감 (대사 없는 제목 쪽이 늘 막히지 않게)
+            DropAside(outPath);
+        }
+        // 지금 결과 그림: png가 있으면 png, 없으면 '원본 그대로' 복사본
+        string? asIs = File.Exists(outPath) ? null : PipelineRunner.AsIsPathFor(outPath, source);
+        var picture = asIs ?? outPath;
+        using var img = File.Exists(picture) ? ImgIo.Read(picture) : new Mat();
+        if (img.Empty()) throw new InvalidDataException(Loc.F($"결과 이미지를 읽지 못했다냥: {Path.GetFileName(picture)}"));
+        var basePath = BasePathFor(outPath);
+        // png는 그대로 복사, 복사본은 png로 다시 씀
+        if (asIs == null) ImgIo.CopyAtomic(outPath, basePath);
+        else if (!ImgIo.Write(basePath, img)) throw new IOException(Loc.F($"결과 저장에 실패했다냥: {basePath}"));
+        var record = new LetterSidecar(source, img.Width, img.Height, basePath, [], SrcLen: MaskSidecar.LengthOf(source), Target: target);
+        record.Save(outPath);
+        return (record, asIs);
+    }
+
+    /// <summary>효과음·글 그림을 얹은 결과 png를 쓴 뒤의 마무리 — '원본 그대로' 복사본을 치우고 결과물의 주인을 적음</summary>
+    /// <remarks>복사본이 원고 자신(출력 폴더 = 원고 폴더)이거나 결과물이거나 png 결과가 없으면 안 지움. 주인 기록은 러너와 같은 저장 함수 (못 써도 안 던짐)</remarks>
+    /// <param name="outPath">결과 파일 경로</param>
+    /// <param name="source">원고 경로</param>
+    /// <param name="asIsCopy"><see cref="EnsureForLayers"/>가 돌려준 복사본, 없으면 null</param>
+    /// <returns>주인 기록을 못 남겼을 때의 경고 글 (부르는 쪽이 알림), 됐으면 null</returns>
+    internal static string? FinishLayers(string outPath, string source, string? asIsCopy)
+    {
+        // png 결과가 생겼을 때만 복사본을 치움 (png가 없으면 복사본이 유일한 결과)
+        if (asIsCopy != null && File.Exists(outPath)) PipelineRunner.DeleteOther(asIsCopy, outPath, source);
+        return PipelineRunner.RecordResultOwner(outPath, source);
+    }
+
+    /// <summary>입력: 치워 둔 식자 정보의 블록 / 반환: 다음 번역이 되살리는 블록인지 (손으로 넣음·고친 번역·손 상자·직접 나눈 줄)</summary>
+    private static bool Carried(TextBlockInfo b) => b.Added || b.IsEdited() || b.ManualRect || b.ManualLines;
+
+    /// <summary>식자 정보를 치워 둔 쪽에 결과를 못 넣을 때의 글</summary>
+    internal static string AsideRefusal => Loc.T("식자 정보가 치워져 있다냥 — 번역을 켜고 다시 돌린 뒤 보내 줘냥");
+
+    /// <summary>입력: 결과 파일 경로 / 반환: 치워 둔 식자 정보에 다음 번역이 되살릴 블록이 있는지 (못 읽어도 있는 셈)</summary>
+    internal static bool AsideCarries(string outPath) => LoadAside(outPath) is not { Blocks: { } aside } || aside.Any(Carried);
 
     /// <summary>옛 이름의 사이드카를 새 이름으로 옮김 (결과 이름 규칙이 바뀐 뒤 한 번만 씀)</summary>
     /// <remarks>새 이름 자리에 이미 사이드카가 있으면 안 건드림</remarks>

@@ -535,6 +535,8 @@ public partial class MainWindow
 
         try
         {
+            // 제목 자동 번역은 시작 때 한 번 로그인을 봄 (번역기가 보낼 제목을 원문 그대로 두는 것이 이 값에 달림), 바쁘거나 실패하면 이번 작업은 안 보냄
+            s.TitleAutoOn = await TitleAutoAllowedAsync(s, _cts.Token);
             await Task.Run(() => runner.RunAsync(files, progress, _cts.Token));
             RefreshResultViews();         // 목록 썸네일·미리보기를 결과물로
             var failed = _rows.Count(r => r.Failed);
@@ -559,7 +561,20 @@ public partial class MainWindow
                 NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 검수가 다시 식자하며 쓴 메모리 (위에서 이미 놓아 끝의 using은 안 모음)
                 RefreshThumbsAfterReletter();
                 ShowPreview(FileList.SelectedItem as FileRow);
-                TxtStatus.Text = done + " · " + note;
+                done += " · " + note;
+                TxtStatus.Text = done;
+            }
+            // 제목 자동 번역 (시작 때 로그인돼 있었을 때만): 끝난 쪽의 자동 후보를 그림으로 넣음, [멈추기]로 그만두면 알리기만 함 (작업 멈춤이 아님)
+            if (s.TitleAutoOn)
+            {
+                // 답을 몇 분 기다리니 먼저 러너를 놓음 (화 전체 검수가 이미 놓았으면 그대로, 끝의 using이 또 놓아도 됨)
+                if (_runner != null)
+                {
+                    runner.Dispose();
+                    _runner = null;
+                    work.Dispose();
+                }
+                if (await RunTitleAutoAsync(s, JobPages(), _cts.Token) is { } titleNote) TxtStatus.Text = done + " · " + titleNote;
             }
         }
         catch (OperationCanceledException)
@@ -591,6 +606,8 @@ public partial class MainWindow
             RefreshSfxLauncher();   // 번역이 새로 찾은 효과음 후보 수
             jobDone.TrySetResult();
         }
+        // 제목 걸음의 경고는 작업을 다 끝낸 뒤에 보임 (멈췄거나 닫는 중이면 안 보임)
+        ShowTitleWarnings();
     }
 
     /// <summary>멈춤·오류의 끝 줄 글에 붙일 꼬리: 끝나기 전에 멈춰 검열 제거만 저장한 장 수 (실패한 장은 빼고, 없으면 빈 글)</summary>
@@ -835,6 +852,8 @@ public partial class MainWindow
         if (_updating) { TxtStatus.Text = Loc.T("업데이트를 받는 중이다냥 — 곧 앱이 다시 시작된다냥"); return; }
         // 화 전체 검수 중엔 열지 않음 (목록 더블클릭은 단추를 꺼도 여기로 옴, 창에서 고친 것과 검수의 고침이 서로 덮음)
         if (_chapterReviewing) { TxtStatus.Text = Loc.T("화 전체 검수 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
+        // 제목 자동 번역 중에도 열지 않음 (창의 저장과 제목 결과가 쓰는 결과물·기록이 서로 덮음)
+        if (_titleRunning) { TxtStatus.Text = Loc.T("제목 자동 번역 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
         // 효과음 번역 중에도 열지 않음 (창의 저장과 번역이 쓰는 결과물·기록이 서로 덮음)
         if (_sfxRunning || _sfxOpening) { TxtStatus.Text = Loc.T("효과음 번역 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
 

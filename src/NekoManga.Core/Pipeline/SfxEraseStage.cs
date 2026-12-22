@@ -42,6 +42,40 @@ public sealed class SfxOnnxEraser : ISfxEraser
     public void Dispose() => _env.Dispose();
 }
 
+/// <summary>상자 하나의 원문을 지운 조각 (파일·기록에 쓰기 전)</summary>
+/// <param name="Bgra">지운 그림 + 바꾼 자리만 불투명 (BGRA, <paramref name="At"/> 크기)</param>
+/// <param name="At">조각이 놓일 식자 전 원고의 픽셀 자리</param>
+internal sealed record ErasedPiece(Mat Bgra, Rect At) : IDisposable
+{
+    /// <summary>원본과 맞지 않은 채 가장 덜 틀린 틀로 붙인 조각인지 (글자 자리 제목을 맞지 않아도 넣기로 했을 때)</summary>
+    internal bool Forced { get; init; }
+
+    /// <summary>맞지 않은 채 붙인 조각이 고른 틀의 맞춘 뒤 둘레 오차 — 맞게 붙인 조각은 안 채움 (이음새 경고를 낼지의 근거)</summary>
+    internal double ContextError { get; init; }
+
+    public void Dispose() => Bgra.Dispose();
+
+    /// <summary>BGR 그림과 불투명도를 합쳐 조각을 지음</summary>
+    /// <param name="bgr">조각의 그림 (BGR)</param>
+    /// <param name="alpha">붙일 세기 (8UC1, bgr과 같은 크기)</param>
+    /// <param name="at">조각이 놓일 쪽의 자리</param>
+    /// <param name="forced">원본과 맞지 않은 채 붙인 조각인지</param>
+    /// <param name="contextError">맞지 않은 채 붙인 조각이 고른 틀의 맞춘 뒤 둘레 오차</param>
+    internal static ErasedPiece Of(Mat bgr, Mat alpha, Rect at, bool forced = false, double contextError = 0)
+    {
+        var piece = new Mat();
+        var channels = bgr.Split();
+        try { Cv2.Merge([channels[0], channels[1], channels[2], alpha], piece); }
+        catch
+        {
+            piece.Dispose();
+            throw;
+        }
+        finally { foreach (var c in channels) c.Dispose(); }
+        return new ErasedPiece(piece, at) { Forced = forced, ContextError = contextError };
+    }
+}
+
 /// <summary>효과음 원문 지우기 — 번역한 블록 자리의 글자만 메워 지운 조각으로 남김 (Carrot maybeInpaintTranslatedSoundEffectBlocks의 기본 지우기)</summary>
 /// <remarks>식자 전 원고는 안 고침 (조각은 식자 때 얹음). 실패는 경고만 — 번역 블록은 그대로</remarks>
 internal static class SfxEraseStage
@@ -65,24 +99,18 @@ internal static class SfxEraseStage
             int w = page.Width, h = page.Height;
             using var text = eraser.FindText(page);
             ct.ThrowIfCancellationRequested();
-            if (text.Size() != page.Size() || text.Type() != MatType.CV_8UC1) throw new InvalidDataException(Loc.T("글자 마스크의 꼴이 쪽과 다르다냥."));
+            CheckTextShape(text, page);
             using var mask = new Mat(h, w, MatType.CV_8UC1, Scalar.All(0));
-            using var grow = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(3, 3));
             var found = new List<(SfxBlock Block, Rect At)>();
             foreach (var b in blocks)
             {
                 // 상자를 조금 넓혀 그 안의 글자만 (가장자리에 걸친 획까지)
                 if (Around(b.Box, w, h) is not { } at) continue;
-                using var view = new Mat(text, at);
-                using var part = view.Clone();
-                Cv2.Dilate(part, part, grow, iterations: 2);
-                if (Cv2.CountNonZero(part) < MinTextPixels)
+                if (!AddText(text, at, [], mask))
                 {
                     warnings.Add(Loc.F($"{name}: 효과음 {b.Id}의 원문 글자를 못 찾아 그대로 뒀다냥 — 번역 블록은 그대로다냥."));
                     continue;
                 }
-                using var slot = new Mat(mask, at);
-                Cv2.BitwiseOr(slot, part, slot);
                 found.Add((b, at));
             }
             if (found.Count == 0) return false;
@@ -94,14 +122,8 @@ internal static class SfxEraseStage
             var patches = new List<SfxErasePatch>();
             foreach (var (b, at) in found)
             {
-                // 조각 = 메운 그림의 그 자리, 글자 자리만 불투명
-                using var bgr = new Mat(erased, at);
-                using var alpha = new Mat(mask, at);
-                using var piece = new Mat();
-                var channels = bgr.Split();
-                try { Cv2.Merge([channels[0], channels[1], channels[2], alpha], piece); }
-                finally { foreach (var c in channels) c.Dispose(); }
-                if (!ImgIo.Write(files.Erase(b.Id), piece)) throw new IOException(Loc.F($"지운 조각을 저장하지 못했다냥: {Path.GetFileName(files.Erase(b.Id))}"));
+                using var piece = PieceOf(erased, mask, at);
+                if (!ImgIo.Write(files.Erase(b.Id), piece.Bgra)) throw new IOException(Loc.F($"지운 조각을 저장하지 못했다냥: {Path.GetFileName(files.Erase(b.Id))}"));
                 patches.Add(new SfxErasePatch(b.Id, at.X, at.Y, at.Width, at.Height, w, h));
             }
             var record = SfxSidecar.Load(outPath, source) ?? throw new InvalidDataException(Loc.F($"{name}: 효과음 기록을 찾지 못했다냥."));
@@ -115,6 +137,62 @@ internal static class SfxEraseStage
             warnings.Add(Loc.F($"{name}: 효과음 원문을 지우지 못했다냥 — 번역 블록은 그대로다냥: {ex.Message}"));
             return false;
         }
+    }
+
+    /// <summary>상자 하나의 원문 글자를 지운 조각을 만듦 (파일·기록은 안 건드림)</summary>
+    /// <param name="baseBgr">식자 전 원고 (BGR, 안 고침)</param>
+    /// <param name="box">지울 원문의 상자</param>
+    /// <param name="keep">건드리지 않을 다른 상자 (다른 효과음·글) — 2px 넓혀 지울 자리에서 뺌</param>
+    /// <returns>조각 (호출자가 해제), 상자가 쪽 밖이거나 지울 글자가 모자라면 null</returns>
+    /// <exception cref="InvalidDataException">글자 마스크의 꼴이 쪽과 다름</exception>
+    internal static ErasedPiece? EraseOne(ISfxEraser eraser, Mat baseBgr, SfxBox box, IReadOnlyList<SfxBox> keep)
+    {
+        if (Around(box, baseBgr.Width, baseBgr.Height) is not { } at) return null;
+        using var text = eraser.FindText(baseBgr);
+        CheckTextShape(text, baseBgr);
+        using var mask = new Mat(baseBgr.Rows, baseBgr.Cols, MatType.CV_8UC1, Scalar.All(0));
+        if (!AddText(text, at, keep, mask)) return null;
+        using var erased = baseBgr.Clone();
+        eraser.Fill(erased, mask);
+        return PieceOf(erased, mask, at);
+    }
+
+    /// <summary>글자 마스크가 쪽과 같은 꼴(크기·8UC1)인지 봄</summary>
+    /// <exception cref="InvalidDataException">꼴이 다름</exception>
+    private static void CheckTextShape(Mat text, Mat page)
+    {
+        if (text.Size() != page.Size() || text.Type() != MatType.CV_8UC1) throw new InvalidDataException(Loc.T("글자 마스크의 꼴이 쪽과 다르다냥."));
+    }
+
+    /// <summary>상자 둘레의 글자 픽셀을 불려 마스크에 더함 (곁 상자 자리는 뺌)</summary>
+    /// <param name="text">쪽의 글자 마스크</param>
+    /// <param name="at">상자 둘레 (쪽 자리)</param>
+    /// <param name="keep">건드리지 않을 곁 상자</param>
+    /// <param name="mask">더할 마스크 (쪽 크기)</param>
+    /// <returns>글자가 모자라 못 더했으면 false (마스크는 안 고침)</returns>
+    private static bool AddText(Mat text, Rect at, IReadOnlyList<SfxBox> keep, Mat mask)
+    {
+        using var grow = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(3, 3));
+        using var view = new Mat(text, at);
+        using var part = view.Clone();
+        Cv2.Dilate(part, part, grow, iterations: 2);
+        foreach (var other in keep)
+        {
+            var kept = SfxCodexEraseStage.KeepRect(other, text.Width, text.Height) & at;
+            if (kept.Width > 0 && kept.Height > 0) part.Rectangle(new Rect(kept.X - at.X, kept.Y - at.Y, kept.Width, kept.Height), Scalar.All(0), -1);
+        }
+        if (Cv2.CountNonZero(part) < MinTextPixels) return false;
+        using var slot = new Mat(mask, at);
+        Cv2.BitwiseOr(slot, part, slot);
+        return true;
+    }
+
+    /// <summary>조각 = 메운 그림의 그 자리, 마스크 자리만 불투명</summary>
+    private static ErasedPiece PieceOf(Mat erased, Mat mask, Rect at)
+    {
+        using var bgr = new Mat(erased, at);
+        using var alpha = new Mat(mask, at);
+        return ErasedPiece.Of(bgr, alpha, at);
     }
 
     /// <summary>블록 상자를 조금 넓힌 쪽 안의 자리 (여백 = 짧은 변의 8%, 6px 이상)</summary>

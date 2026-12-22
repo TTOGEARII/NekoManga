@@ -165,7 +165,7 @@ public static class SfxCodexImages
     private static int Clamp(int v, int min, int max) => Math.Min(max, Math.Max(min, v));
     private static byte Blend(byte b, byte o) => (byte)JsText.Round(b * (1 - TintAlpha) + o * TintAlpha);
 
-    private static Mat ToBgr(Mat page)
+    internal static Mat ToBgr(Mat page)
     {
         var bgr = new Mat();
         // 회색·투명도 있는 그림도 색 3채널로 (보내는 PNG는 불투명)

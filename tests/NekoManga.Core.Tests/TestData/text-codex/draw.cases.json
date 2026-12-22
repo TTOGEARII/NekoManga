@@ -1,0 +1,114 @@
+[
+ {
+  "id": "draw-group",
+  "input": {
+   "id": "FX003",
+   "sourceText": "ドクンッ",
+   "translation": "쿵!",
+   "direction": "vertical",
+   "crop": [
+    0,
+    200,
+    300,
+    100
+   ],
+   "page": [
+    2000,
+    2000
+   ],
+   "canvas": [
+    300,
+    100
+   ],
+   "label": "FX003; original source crop 300x100; vertical; sourceText=\"ドクンッ\"; native page=2000x2000; page-pixel crop={\"x\":0,\"y\":200,\"w\":300,\"h\":100}; input-image boundaries (not necessarily physical page edges)={\"left\":true,\"top\":false,\"right\":false,\"bottom\":false}",
+   "from": "valid-one-group",
+   "group": "Rough \"dry-brush\" black strokes with a white outline\nand speckled grain — 거친 붓 \\ 흰 테",
+   "matteChannel": 1
+  },
+  "prompt": "Create a foreground lettering asset that transfers the visual treatment of the attached ORIGINAL source glyphs to the approved target text. Render exactly \"쿵!\". Every character must be correct. Do not translate, extend or paraphrase that text.\nSCRIPT: The approved text is the sole authority for character identity and internal glyph structure. Construct complete, readable target-script glyphs first, then apply the reference treatment. Never trace or morph source-script letter skeletons into hybrid lookalikes. Correct target-script anatomy takes priority over resemblance to individual source glyphs. Source-only letters, diacritics and elongation marks must not survive as detached decorative strokes when absent from the approved text.\nKOREAN HANGUL: Required syllable blocks in reading order: [\"쿵\"]. Exact Unicode-derived components: [{\"syllable\":\"쿵\",\"initial\":\"ㅋ\",\"vowel\":\"ㅜ\",\"final\":\"ㅇ\"}]. These component identities are authoritative; never replace them with a different consonant or vowel. Keep each syllable's initial consonant, vowel and any final consonant (받침) together in one correctly assembled block. Preserve every vowel stem and final consonant. Even a one-syllable sound effect needs its complete Korean structure; do not spread its jamo into separate source-character slots or replace them with kana-like strokes. Slant, stretch and texture complete syllable blocks without changing their internal letter identities. This spelling guide is not extra text to render.\nORIGINAL source lettering crop: FX003; original source crop 300x100; vertical; sourceText=\"ドクンッ\"; native page=2000x2000; page-pixel crop={\"x\":0,\"y\":200,\"w\":300,\"h\":100}; input-image boundaries (not necessarily physical page edges)={\"left\":true,\"top\":false,\"right\":false,\"bottom\":false}. Inspect the lettering itself, separate from surrounding artwork. Its visual treatment is authoritative, not its source-script skeleton. Match the interior tone and ink coverage, spatial texture and grain, speckles and worn patches, the shape and continuity of outlines, the relation of edge color to interior color, pen pressure, terminal finish, slant, spacing and character-size hierarchy. Preserve the source's variations within strokes and across letters at a comparable relative scale. Apply these attributes to correct target-script anatomy. Do not normalize the reference into a standard brush-lettering treatment or substitute default text styling.\nLAYOUT: The reference is the exact source bounding box, and its full canvas maps edge-to-edge to the destination canvas. Preserve the original lettering's relative positions, reading path, separate groups, changing character sizes, slants and empty gaps at the word/group level. Place complete target glyphs along the same path and within the corresponding occupied areas, adapting different character counts proportionally rather than mapping individual source strokes or character slots. Keep intervening artwork areas empty. Do not recenter, straighten, evenly distribute, or collapse scattered lettering into a single column. Do not reproduce surrounding artwork.\nAdditional observed family characteristics: \"Rough \\\"dry-brush\\\" black strokes with a white outline\\nand speckled grain — 거친 붓 \\\\ 흰 테\". Use only where consistent with the source crop.\n\nGenerate only the complete lettering. If the source passes behind a balloon or foreground object, keep the word complete without baking the occluder or crop edge into it; the app applies a separate occlusion mask. Do not copy Japanese glyphs, neighboring drawings, paper or panels. Do not add decorative effects absent from the source.\n\nPlace the asset on a perfectly uniform flat #00ff00 chroma-key background, also in every empty gap and enclosed counter. This background must have no texture, gradient, shadow or checkerboard. Preserve texture and tonal variation INSIDE the lettering. Never use the matte color as part of the lettering. The app removes the matte locally to produce real alpha. Retain the reference's existing margins rather than adding padding that shifts or shrinks the lettering.\nDestination is 300 by 100 ORIGINAL PAGE pixels. Match its aspect ratio and retain the source treatment when reduced to this size. The app applies 0 degrees of rotation separately; do not duplicate it.\n\nOutput budget: native destination 300x100px; desired detail 330x110px (1.1x each edge). Generate on a 1440x480px canvas, the supported size closest to that budget. Use the declared foreground canvas and retain its relative lettering placement. Do not add further padding or change the composition. Do not select high resolution or upscale beyond that minimum. Generate once only."
+ },
+ {
+  "id": "draw-no-group",
+  "input": {
+   "id": "FX003",
+   "sourceText": "ドクンッ",
+   "translation": "쿵!",
+   "direction": "vertical",
+   "crop": [
+    0,
+    200,
+    300,
+    100
+   ],
+   "page": [
+    2000,
+    2000
+   ],
+   "canvas": [
+    300,
+    100
+   ],
+   "label": "FX003; original source crop 300x100; vertical; sourceText=\"ドクンッ\"; native page=2000x2000; page-pixel crop={\"x\":0,\"y\":200,\"w\":300,\"h\":100}; input-image boundaries (not necessarily physical page edges)={\"left\":true,\"top\":false,\"right\":false,\"bottom\":false}",
+   "from": "valid-two-groups",
+   "group": null,
+   "matteChannel": 1
+  },
+  "prompt": "Create a foreground lettering asset that transfers the visual treatment of the attached ORIGINAL source glyphs to the approved target text. Render exactly \"쿵!\". Every character must be correct. Do not translate, extend or paraphrase that text.\nSCRIPT: The approved text is the sole authority for character identity and internal glyph structure. Construct complete, readable target-script glyphs first, then apply the reference treatment. Never trace or morph source-script letter skeletons into hybrid lookalikes. Correct target-script anatomy takes priority over resemblance to individual source glyphs. Source-only letters, diacritics and elongation marks must not survive as detached decorative strokes when absent from the approved text.\nKOREAN HANGUL: Required syllable blocks in reading order: [\"쿵\"]. Exact Unicode-derived components: [{\"syllable\":\"쿵\",\"initial\":\"ㅋ\",\"vowel\":\"ㅜ\",\"final\":\"ㅇ\"}]. These component identities are authoritative; never replace them with a different consonant or vowel. Keep each syllable's initial consonant, vowel and any final consonant (받침) together in one correctly assembled block. Preserve every vowel stem and final consonant. Even a one-syllable sound effect needs its complete Korean structure; do not spread its jamo into separate source-character slots or replace them with kana-like strokes. Slant, stretch and texture complete syllable blocks without changing their internal letter identities. This spelling guide is not extra text to render.\nORIGINAL source lettering crop: FX003; original source crop 300x100; vertical; sourceText=\"ドクンッ\"; native page=2000x2000; page-pixel crop={\"x\":0,\"y\":200,\"w\":300,\"h\":100}; input-image boundaries (not necessarily physical page edges)={\"left\":true,\"top\":false,\"right\":false,\"bottom\":false}. Inspect the lettering itself, separate from surrounding artwork. Its visual treatment is authoritative, not its source-script skeleton. Match the interior tone and ink coverage, spatial texture and grain, speckles and worn patches, the shape and continuity of outlines, the relation of edge color to interior color, pen pressure, terminal finish, slant, spacing and character-size hierarchy. Preserve the source's variations within strokes and across letters at a comparable relative scale. Apply these attributes to correct target-script anatomy. Do not normalize the reference into a standard brush-lettering treatment or substitute default text styling.\nLAYOUT: The reference is the exact source bounding box, and its full canvas maps edge-to-edge to the destination canvas. Preserve the original lettering's relative positions, reading path, separate groups, changing character sizes, slants and empty gaps at the word/group level. Place complete target glyphs along the same path and within the corresponding occupied areas, adapting different character counts proportionally rather than mapping individual source strokes or character slots. Keep intervening artwork areas empty. Do not recenter, straighten, evenly distribute, or collapse scattered lettering into a single column. Do not reproduce surrounding artwork.\n\n\nGenerate only the complete lettering. If the source passes behind a balloon or foreground object, keep the word complete without baking the occluder or crop edge into it; the app applies a separate occlusion mask. Do not copy Japanese glyphs, neighboring drawings, paper or panels. Do not add decorative effects absent from the source.\n\nPlace the asset on a perfectly uniform flat #00ff00 chroma-key background, also in every empty gap and enclosed counter. This background must have no texture, gradient, shadow or checkerboard. Preserve texture and tonal variation INSIDE the lettering. Never use the matte color as part of the lettering. The app removes the matte locally to produce real alpha. Retain the reference's existing margins rather than adding padding that shifts or shrinks the lettering.\nDestination is 300 by 100 ORIGINAL PAGE pixels. Match its aspect ratio and retain the source treatment when reduced to this size. The app applies 0 degrees of rotation separately; do not duplicate it.\n\nOutput budget: native destination 300x100px; desired detail 330x110px (1.1x each edge). Generate on a 1440x480px canvas, the supported size closest to that budget. Use the declared foreground canvas and retain its relative lettering placement. Do not add further padding or change the composition. Do not select high resolution or upscale beyond that minimum. Generate once only."
+ },
+ {
+  "id": "draw-empty-group",
+  "input": {
+   "id": "FX003",
+   "sourceText": "ドクンッ",
+   "translation": "쿵!",
+   "direction": "vertical",
+   "crop": [
+    0,
+    200,
+    300,
+    100
+   ],
+   "page": [
+    2000,
+    2000
+   ],
+   "canvas": [
+    300,
+    100
+   ],
+   "label": "FX003; original source crop 300x100; vertical; sourceText=\"ドクンッ\"; native page=2000x2000; page-pixel crop={\"x\":0,\"y\":200,\"w\":300,\"h\":100}; input-image boundaries (not necessarily physical page edges)={\"left\":true,\"top\":false,\"right\":false,\"bottom\":false}",
+   "from": "description-empty",
+   "group": "",
+   "matteChannel": 1
+  },
+  "prompt": "Create a foreground lettering asset that transfers the visual treatment of the attached ORIGINAL source glyphs to the approved target text. Render exactly \"쿵!\". Every character must be correct. Do not translate, extend or paraphrase that text.\nSCRIPT: The approved text is the sole authority for character identity and internal glyph structure. Construct complete, readable target-script glyphs first, then apply the reference treatment. Never trace or morph source-script letter skeletons into hybrid lookalikes. Correct target-script anatomy takes priority over resemblance to individual source glyphs. Source-only letters, diacritics and elongation marks must not survive as detached decorative strokes when absent from the approved text.\nKOREAN HANGUL: Required syllable blocks in reading order: [\"쿵\"]. Exact Unicode-derived components: [{\"syllable\":\"쿵\",\"initial\":\"ㅋ\",\"vowel\":\"ㅜ\",\"final\":\"ㅇ\"}]. These component identities are authoritative; never replace them with a different consonant or vowel. Keep each syllable's initial consonant, vowel and any final consonant (받침) together in one correctly assembled block. Preserve every vowel stem and final consonant. Even a one-syllable sound effect needs its complete Korean structure; do not spread its jamo into separate source-character slots or replace them with kana-like strokes. Slant, stretch and texture complete syllable blocks without changing their internal letter identities. This spelling guide is not extra text to render.\nORIGINAL source lettering crop: FX003; original source crop 300x100; vertical; sourceText=\"ドクンッ\"; native page=2000x2000; page-pixel crop={\"x\":0,\"y\":200,\"w\":300,\"h\":100}; input-image boundaries (not necessarily physical page edges)={\"left\":true,\"top\":false,\"right\":false,\"bottom\":false}. Inspect the lettering itself, separate from surrounding artwork. Its visual treatment is authoritative, not its source-script skeleton. Match the interior tone and ink coverage, spatial texture and grain, speckles and worn patches, the shape and continuity of outlines, the relation of edge color to interior color, pen pressure, terminal finish, slant, spacing and character-size hierarchy. Preserve the source's variations within strokes and across letters at a comparable relative scale. Apply these attributes to correct target-script anatomy. Do not normalize the reference into a standard brush-lettering treatment or substitute default text styling.\nLAYOUT: The reference is the exact source bounding box, and its full canvas maps edge-to-edge to the destination canvas. Preserve the original lettering's relative positions, reading path, separate groups, changing character sizes, slants and empty gaps at the word/group level. Place complete target glyphs along the same path and within the corresponding occupied areas, adapting different character counts proportionally rather than mapping individual source strokes or character slots. Keep intervening artwork areas empty. Do not recenter, straighten, evenly distribute, or collapse scattered lettering into a single column. Do not reproduce surrounding artwork.\n\n\nGenerate only the complete lettering. If the source passes behind a balloon or foreground object, keep the word complete without baking the occluder or crop edge into it; the app applies a separate occlusion mask. Do not copy Japanese glyphs, neighboring drawings, paper or panels. Do not add decorative effects absent from the source.\n\nPlace the asset on a perfectly uniform flat #00ff00 chroma-key background, also in every empty gap and enclosed counter. This background must have no texture, gradient, shadow or checkerboard. Preserve texture and tonal variation INSIDE the lettering. Never use the matte color as part of the lettering. The app removes the matte locally to produce real alpha. Retain the reference's existing margins rather than adding padding that shifts or shrinks the lettering.\nDestination is 300 by 100 ORIGINAL PAGE pixels. Match its aspect ratio and retain the source treatment when reduced to this size. The app applies 0 degrees of rotation separately; do not duplicate it.\n\nOutput budget: native destination 300x100px; desired detail 330x110px (1.1x each edge). Generate on a 1440x480px canvas, the supported size closest to that budget. Use the declared foreground canvas and retain its relative lettering placement. Do not add further padding or change the composition. Do not select high resolution or upscale beyond that minimum. Generate once only."
+ },
+ {
+  "id": "draw-space-group",
+  "input": {
+   "id": "FX003",
+   "sourceText": "ドクンッ",
+   "translation": "쿵!",
+   "direction": "vertical",
+   "crop": [
+    0,
+    200,
+    300,
+    100
+   ],
+   "page": [
+    2000,
+    2000
+   ],
+   "canvas": [
+    300,
+    100
+   ],
+   "label": "FX003; original source crop 300x100; vertical; sourceText=\"ドクンッ\"; native page=2000x2000; page-pixel crop={\"x\":0,\"y\":200,\"w\":300,\"h\":100}; input-image boundaries (not necessarily physical page edges)={\"left\":true,\"top\":false,\"right\":false,\"bottom\":false}",
+   "from": "description-space",
+   "group": " ",
+   "matteChannel": 1
+  },
+  "prompt": "Create a foreground lettering asset that transfers the visual treatment of the attached ORIGINAL source glyphs to the approved target text. Render exactly \"쿵!\". Every character must be correct. Do not translate, extend or paraphrase that text.\nSCRIPT: The approved text is the sole authority for character identity and internal glyph structure. Construct complete, readable target-script glyphs first, then apply the reference treatment. Never trace or morph source-script letter skeletons into hybrid lookalikes. Correct target-script anatomy takes priority over resemblance to individual source glyphs. Source-only letters, diacritics and elongation marks must not survive as detached decorative strokes when absent from the approved text.\nKOREAN HANGUL: Required syllable blocks in reading order: [\"쿵\"]. Exact Unicode-derived components: [{\"syllable\":\"쿵\",\"initial\":\"ㅋ\",\"vowel\":\"ㅜ\",\"final\":\"ㅇ\"}]. These component identities are authoritative; never replace them with a different consonant or vowel. Keep each syllable's initial consonant, vowel and any final consonant (받침) together in one correctly assembled block. Preserve every vowel stem and final consonant. Even a one-syllable sound effect needs its complete Korean structure; do not spread its jamo into separate source-character slots or replace them with kana-like strokes. Slant, stretch and texture complete syllable blocks without changing their internal letter identities. This spelling guide is not extra text to render.\nORIGINAL source lettering crop: FX003; original source crop 300x100; vertical; sourceText=\"ドクンッ\"; native page=2000x2000; page-pixel crop={\"x\":0,\"y\":200,\"w\":300,\"h\":100}; input-image boundaries (not necessarily physical page edges)={\"left\":true,\"top\":false,\"right\":false,\"bottom\":false}. Inspect the lettering itself, separate from surrounding artwork. Its visual treatment is authoritative, not its source-script skeleton. Match the interior tone and ink coverage, spatial texture and grain, speckles and worn patches, the shape and continuity of outlines, the relation of edge color to interior color, pen pressure, terminal finish, slant, spacing and character-size hierarchy. Preserve the source's variations within strokes and across letters at a comparable relative scale. Apply these attributes to correct target-script anatomy. Do not normalize the reference into a standard brush-lettering treatment or substitute default text styling.\nLAYOUT: The reference is the exact source bounding box, and its full canvas maps edge-to-edge to the destination canvas. Preserve the original lettering's relative positions, reading path, separate groups, changing character sizes, slants and empty gaps at the word/group level. Place complete target glyphs along the same path and within the corresponding occupied areas, adapting different character counts proportionally rather than mapping individual source strokes or character slots. Keep intervening artwork areas empty. Do not recenter, straighten, evenly distribute, or collapse scattered lettering into a single column. Do not reproduce surrounding artwork.\nAdditional observed family characteristics: \" \". Use only where consistent with the source crop.\n\nGenerate only the complete lettering. If the source passes behind a balloon or foreground object, keep the word complete without baking the occluder or crop edge into it; the app applies a separate occlusion mask. Do not copy Japanese glyphs, neighboring drawings, paper or panels. Do not add decorative effects absent from the source.\n\nPlace the asset on a perfectly uniform flat #00ff00 chroma-key background, also in every empty gap and enclosed counter. This background must have no texture, gradient, shadow or checkerboard. Preserve texture and tonal variation INSIDE the lettering. Never use the matte color as part of the lettering. The app removes the matte locally to produce real alpha. Retain the reference's existing margins rather than adding padding that shifts or shrinks the lettering.\nDestination is 300 by 100 ORIGINAL PAGE pixels. Match its aspect ratio and retain the source treatment when reduced to this size. The app applies 0 degrees of rotation separately; do not duplicate it.\n\nOutput budget: native destination 300x100px; desired detail 330x110px (1.1x each edge). Generate on a 1440x480px canvas, the supported size closest to that budget. Use the declared foreground canvas and retain its relative lettering placement. Do not add further padding or change the composition. Do not select high resolution or upscale beyond that minimum. Generate once only."
+ }
+]

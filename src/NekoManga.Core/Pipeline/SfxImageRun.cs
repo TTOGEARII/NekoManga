@@ -29,15 +29,20 @@ public static class SfxImageRun
     internal sealed record Drawn(byte[] Png, SfxBox Render);
 
     /// <summary>원문 조각을 잘라 그림을 청하고 단색 바탕을 걷음</summary>
+    /// <param name="matteChannel">단색 바탕 채널 (0=R 1=G 2=B) — null이면 효과음 기준, 주면 바탕을 걷은 뒤 섞인 가장자리도 다시 풂 (제목·그림 속 글)</param>
+    /// <param name="group">같은 꼴로 그릴 묶음의 설명 — null이면 묶음 줄 없음</param>
+    /// <param name="excluded">보내는 조각에 흰색으로 가린 자리가 있는지 — 있으면 지시문에 그 문장을 넣음</param>
     /// <exception cref="SfxDrawException">조각·받은 그림이 쓸 수 없음</exception>
     internal static async Task<Drawn> DrawAsync(ISfxImageClient client, Mat page, SfxBox box, string id, string source, string translation, string direction,
-        Action<string, byte[]>? dump, CancellationToken ct)
+        Action<string, byte[]>? dump, CancellationToken ct, int? matteChannel = null, string? group = null, bool excluded = false)
     {
         var rect = SfxDrawPlan.PixelRect(box, page.Width, page.Height);
         var canvas = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, page.Width, page.Height);
-        int matte = SfxDrawPlan.MatteChannel(Ink, Color.White);
-        var request = new SfxDrawRequest(id, source, translation, direction, rect, page.Width, page.Height, canvas, matte);
+        // 안 정하면 효과음 기준 — 검은 글·흰 테가 덜 쓰는 채널
+        int matte = matteChannel ?? SfxDrawPlan.MatteChannel(Ink, Color.White);
+        var request = new SfxDrawRequest(id, source, translation, direction, rect, page.Width, page.Height, canvas, matte, Excluded: excluded, Group: group);
         string prompt = SfxDrawPlan.Prompt(request);
+        var requested = SfxDrawPlan.ImageSize(canvas.W, canvas.H);
         byte[] reference;
         using (var crop = new Mat(page, rect))
         using (var sent = Reference(crop, canvas, matte))
@@ -46,8 +51,21 @@ public static class SfxImageRun
         var raw = await client.GenerateAsync(prompt, [reference], ct);
         dump?.Invoke("raw", raw);
         using var image = Cv2.ImDecode(raw, ImreadModes.Unchanged);
-        using var keyed = SfxLayerKey.Key(image, matte);
-        return new Drawn(SfxLayerKey.Encode(keyed), canvas.Render);
+        string outcome = "error";   // loc:none
+        try
+        {
+            // 바탕 채널을 받은 제목·그림 속 글 레이어는 섞인 가장자리도 풂 (효과음은 그대로)
+            using var keyed = SfxLayerKey.Key(image, matte, unmixEdges: matteChannel != null);
+            var drawn = new Drawn(SfxLayerKey.Encode(keyed), canvas.Render);
+            outcome = "ok";   // loc:none
+            return drawn;
+        }
+        catch (SfxDrawException ex)
+        {
+            outcome = ex.Message;
+            throw;
+        }
+        finally { CodexDump.Draw(raw, requested, (canvas.W, canvas.H), image.Empty() ? null : image.Size(), outcome); }
     }
 
     /// <summary>보낼 참고 그림 — 넓힌 캔버스면 단색 바탕 가운데에 조각을 놓음</summary>

@@ -1,0 +1,828 @@
+[
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "plain",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 24,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "null",
+   "answer": "{\"item\":null}"
+  },
+  "noText": true
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "fenced",
+   "answer": "Here is the result:\n```json\n{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑\\\\n함께!\"}}\n```\nThe {item} key holds the title."
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑\n함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑\n함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 24,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "prose-around",
+   "answer": "The title reads as follows.\n{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"}}\nLet me know if you need anything else."
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 24,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "trailing-comma",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃん TYPE: R\",\"ko\":\"로짱이랑 함께!\",},}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃん TYPE: R",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃん TYPE: R",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 24,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "broken-repair",
+   "answer": "{item: {type: 'nonsolid', TextRole: 'SFX', x1: 12, y1: 30, x2: 300, y2: 140, Direction: 'horizontal', angle: -5, FontSize: 30, confidence: 0.8, SourceText: 'ろーちゃん', TranslatedText: '로짱'}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "sound",
+   "bbox": {
+    "x": 20,
+    "y": 100,
+    "w": 480,
+    "h": 366.66666666666663
+   },
+   "jp": "ろーちゃん",
+   "ko": "로짱",
+   "sourceText": "ろーちゃん",
+   "translatedText": "로짱",
+   "direction": "horizontal",
+   "angle": -5,
+   "fontSize": 30,
+   "confidence": 0.8
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "alt-keys",
+   "answer": "{\"item\":{\"text_role\":\"Logo\",\"x1\":40,\"y1\":10,\"x2\":560,\"y2\":90,\"sourceDirection\":\"Vertical\",\"rotation\":12.6,\"font_size\":\"28\",\"score\":\"0.7\",\"ko\":\"  \",\"target\":123,\"translation\":\"유료 소녀\",\"sourceText\":\"有料少女\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "bbox": {
+    "x": 66.66666666666667,
+    "y": 33.333333333333336,
+    "w": 866.6666666666667,
+    "h": 266.6666666666667
+   },
+   "jp": "有料少女",
+   "ko": "유료 소녀",
+   "sourceText": "有料少女",
+   "translatedText": "유료 소녀",
+   "direction": "vertical",
+   "angle": 13,
+   "fontSize": 28,
+   "confidence": 0.7,
+   "textRole": "ordinary"
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "placeholder-both",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"[?]\",\"ko\":\" ？ \"}}"
+  },
+  "error": "Region response contract violation: item object is incomplete."
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "placeholder-ko-only",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"   \",\"ko\":\"?\"}}"
+  },
+  "error": "Region response contract violation: item object is incomplete."
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "no-bbox",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"}}"
+  },
+  "error": "Region response contract violation: item object is incomplete."
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "conf-percent",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":85,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 24,
+   "confidence": 0.85
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "angle-clamp",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":75,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 30,
+   "fontSize": 24,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    1500,
+    300
+   ],
+   "crop": [
+    3000,
+    600
+   ],
+   "target": "ko",
+   "id": "font-clamp",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":400,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 6.666666666666667,
+    "y": 66.66666666666667,
+    "w": 66.66666666666667,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 320,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "role-alias",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"Sound - Effect\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":-0.5,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "sound",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 24,
+   "confidence": 0
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "extra-top-key",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"},\"note\":\"title logo\"}"
+  },
+  "error": "Region response contract violation: expected { \"item\": {...} } or { \"item\": null }.",
+  "cause": "Region response contract violation: exactly one item key required."
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "dup-item-last",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"},\"item\":null}"
+  },
+  "noText": true
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "string-numbers",
+   "answer": "{\"item\":{\"textRole\":\"title\",\"x1\":\" 300 \",\"y1\":null,\"x2\":\"12\",\"y2\":\"0xA0\",\"direction\":\"VERTICAL \",\"fontSize\":null,\"font_size\":\"24.5\",\"confidence\":\"\",\"score\":0.5,\"jp\":\"呂500\",\"ko\":\"로500\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 20,
+    "y": 0,
+    "w": 480,
+    "h": 533.3333333333334
+   },
+   "jp": "呂500",
+   "ko": "로500",
+   "sourceText": "呂500",
+   "translatedText": "로500",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 25,
+   "confidence": null
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "empty-ko",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"\\\\n\"}}"
+  },
+  "error": "Region response contract violation: item object is incomplete."
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "item-not-object",
+   "answer": "{\"item\":\"로짱이랑 함께!\"}"
+  },
+  "error": "Region response contract violation: expected { \"item\": {...} } or { \"item\": null }.",
+  "cause": "Region response contract violation: item must be an object or null."
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "no-json",
+   "answer": "글자를 찾지 못했다."
+  },
+  "error": "Region response contract violation: JSON object missing.",
+  "cause": "Could not find a JSON object in the model output."
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "role-fallback",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\",\"text_role\":\"Decoration\",\"role\":\"sfx\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "nontext",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 24,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "broken-unquoted",
+   "answer": "{\"item\": {\"id\": first, \"type\": nonsolid, \"textRole\": \"ordinary\", \"x1: 15, \"y1: 25, x2: 205, y2: 95, \"direction\": \"vertical\", \"fontSize\": 26, \"confidence\": 0.75, \"jp\": 有料少女\", \"ko\": 유료 소녀,}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 25,
+    "y": 83.33333333333333,
+    "w": 316.66666666666663,
+    "h": 233.33333333333334
+   },
+   "jp": "有料少女",
+   "ko": "유료 소녀",
+   "sourceText": "有料少女",
+   "translatedText": "유료 소녀",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 26,
+   "confidence": 0.75
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "stray-fence",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"}}\n```json"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 24,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "array-only",
+   "answer": "Here: [1, 2]"
+  },
+  "error": "Region response contract violation: expected { \"item\": {...} } or { \"item\": null }.",
+  "cause": "Region response contract violation: top-level object required."
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "clamps",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":0,\"x1\":\"1e2\",\"y1\":[-20],\"x2\":\"0b1100100\",\"y2\":\" \",\"direction\":\"vertical\",\"angle\":0,\"fontSize\":\"0o17\",\"confidence\":150,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\",\"text_role\":\"sound_effect\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "sound",
+   "bbox": {
+    "x": 166.66666666666666,
+    "y": 0,
+    "w": 1.6666666666666667,
+    "h": 66.66666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 15,
+   "confidence": 1
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "special-tokens",
+   "answer": "<start_of_turn>model\n{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱<pad>이랑 함께!\"}}<end_of_turn>"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 24,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    6000,
+    800
+   ],
+   "crop": [
+    7000,
+    1000
+   ],
+   "target": "ko",
+   "id": "shrink-ratio",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24.4,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 1.6666666666666667,
+    "y": 25,
+    "w": 16.666666666666668,
+    "h": 175
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 30,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "ws-feff-comma",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\",﻿}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 24,
+   "confidence": 0.92
+  }
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "ws-nel-comma",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":\"vertical\",\"angle\":0,\"fontSize\":24,\"confidence\":0.92,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\",}}"
+  },
+  "error": "Region response contract violation: expected { \"item\": {...} } or { \"item\": null }."
+ },
+ {
+  "input": {
+   "sent": [
+    600,
+    300
+   ],
+   "crop": [
+    600,
+    300
+   ],
+   "target": "ko",
+   "id": "nullish-chain",
+   "answer": "{\"item\":{\"type\":\"nonsolid\",\"textRole\":\"ordinary\",\"x1\":10,\"y1\":20,\"x2\":110,\"y2\":160,\"direction\":null,\"angle\":0,\"fontSize\":null,\"confidence\":null,\"jp\":\"ろーちゃんといっしょ!\",\"ko\":\"로짱이랑 함께!\",\"font\":null,\"score\":null,\"sourceDirection\":\"vertical\"}}"
+  },
+  "item": {
+   "id": 1,
+   "type": "nonsolid",
+   "textRole": "ordinary",
+   "bbox": {
+    "x": 16.666666666666668,
+    "y": 66.66666666666667,
+    "w": 166.66666666666666,
+    "h": 466.6666666666667
+   },
+   "jp": "ろーちゃんといっしょ!",
+   "ko": "로짱이랑 함께!",
+   "sourceText": "ろーちゃんといっしょ!",
+   "translatedText": "로짱이랑 함께!",
+   "direction": "vertical",
+   "angle": 0,
+   "fontSize": 6,
+   "confidence": null
+  }
+ }
+]

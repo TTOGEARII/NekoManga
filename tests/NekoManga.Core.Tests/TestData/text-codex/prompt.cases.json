@@ -1,0 +1,1664 @@
+[
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "ja-ko-min"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n"
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "원문의 호칭과 경칭을 유지한다.\n효과음은 번역 언어의 자연스러운 효과음으로 옮긴다.\n번역 언어에 맞는 자연스러운 대사로 번역한다.",
+   "id": "ja-ko-instr"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\nWork translation instructions (take precedence over default wording and style guidance; preserve the required response format and block identities):\n- workInstructions=\"원문의 호칭과 경칭을 유지한다.\\n효과음은 번역 언어의 자연스러운 효과음으로 옮긴다.\\n번역 언어에 맞는 자연스러운 대사로 번역한다.\""
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [],
+   "glossary": [
+    [
+     "有料少女",
+     "유료 소녀"
+    ],
+    [
+     "ろーちゃん",
+     "로짱"
+    ],
+    [
+     "呂500",
+     "로500"
+    ]
+   ],
+   "characters": [
+    [
+     "로짱",
+     "반말, 밝음"
+    ],
+    [
+     "제독",
+     "존댓말"
+    ]
+   ],
+   "story": [
+    [
+     3,
+     "004.jpg",
+     "어서 와! / 오늘도 잘 부탁해"
+    ],
+    [
+     4,
+     "005.jpg",
+     "출격이다!"
+    ]
+   ],
+   "instructions": "원문의 호칭과 경칭을 유지한다.\n효과음은 번역 언어의 자연스러운 효과음으로 옮긴다.\n번역 언어에 맞는 자연스러운 대사로 번역한다.",
+   "id": "ja-ko-ctx"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\nUse these glossary entries for consistency. If the source text matches an entry or alias, prefer the target Korean exactly unless Image 1 clearly proves a different meaning.\nWhen a glossary term is written as kanji with furigana/ruby, the kanji and ruby are one term. Translate that term once using the glossary target, and do not treat ruby as an extra name after particles like の.\n- [term] 有料少女 => 유료 소녀\n- [term] ろーちゃん => 로짱\n- [term] 呂500 => 로500\nCharacter/name memory. Keep names and speech style consistent when translating dialogue.\n- 로짱: sourceNames= targetName=로짱 speechStyle=\"반말, 밝음\"\n- 제독: sourceNames= targetName=제독 speechStyle=\"존댓말\"\nRecent story context from previous pages. Use it only to resolve pronouns, omitted subjects, relationships, tone, and continuity for Image 1.\n- p4 004.jpg: 어서 와! / 오늘도 잘 부탁해\n- p5 005.jpg: 출격이다!\nWork translation instructions (take precedence over default wording and style guidance; preserve the required response format and block identities):\n- workInstructions=\"원문의 호칭과 경칭을 유지한다.\\n효과음은 번역 언어의 자연스러운 효과음으로 옮긴다.\\n번역 언어에 맞는 자연스러운 대사로 번역한다.\""
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [
+    [
+     175,
+     158,
+     300,
+     120,
+     "ろーちゃんといっしょ!"
+    ]
+   ],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "ja-ko-hints1"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n\n\n# OCR reading hints\nUse these crop-local OCR readings only as reference while reading Image 1.\nImage 1 is the authority for the actual Japanese text, bbox, and Korean translation.\nThe box numbers below already use the Image 1 coordinate frame.\n\nhint 1: box:[40,30,340,150] text:\"ろーちゃんといっしょ!\""
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [
+    [
+     145,
+     138,
+     200,
+     60,
+     "有料少女"
+    ],
+    [
+     355,
+     148,
+     400,
+     100,
+     "ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ いいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいい"
+    ],
+    [
+     155,
+     328,
+     150,
+     50,
+     "  付了錢\t\n就能\u0001\u001f讓我  "
+    ]
+   ],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "ja-ko-hints3-trunc"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n\n\n# OCR reading hints\nUse these crop-local OCR readings only as reference while reading Image 1.\nImage 1 is the authority for the actual Japanese text, bbox, and Korean translation.\nThe box numbers below already use the Image 1 coordinate frame.\n\nhint 1: box:[10,10,210,70] text:\"有料少女\"\nhint 2: box:[220,20,620,120] text:\"ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ いいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいいい... [truncated 41 chars]\"\nhint 3: box:[20,200,170,250] text:\"付了錢 就能 讓我\""
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [
+    [
+     59,
+     138,
+     100,
+     40,
+     "ひだり"
+    ],
+    [
+     60,
+     188,
+     100,
+     40,
+     "ちょうど"
+    ],
+    [
+     61,
+     238,
+     100,
+     40,
+     "みぎ"
+    ],
+    [
+     185,
+     288,
+     1,
+     30,
+     "ほそい"
+    ],
+    [
+     195,
+     288,
+     2,
+     30,
+     "にぴくせる"
+    ],
+    [
+     795,
+     328,
+     50,
+     20,
+     "はみだし"
+    ],
+    [
+     235,
+     422,
+     40,
+     30,
+     "した"
+    ]
+   ],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "ja-ko-hint-edge"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n\n\n# OCR reading hints\nUse these crop-local OCR readings only as reference while reading Image 1.\nImage 1 is the authority for the actual Japanese text, bbox, and Korean translation.\nThe box numbers below already use the Image 1 coordinate frame.\n\nhint 1: box:[0,60,25,100] text:\"ちょうど\"\nhint 2: box:[0,110,26,150] text:\"みぎ\"\nhint 3: box:[60,160,62,190] text:\"にぴくせる\"\nhint 4: box:[660,200,690,220] text:\"はみだし\"\nhint 5: box:[100,294,140,304] text:\"した\""
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 400,
+    "y": 450,
+    "w": 200,
+    "h": 100
+   },
+   "hints": [
+    [
+     165,
+     400,
+     800,
+     800,
+     "おおきい"
+    ],
+    [
+     379,
+     580,
+     600,
+     600,
+     "かど"
+    ]
+   ],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "ja-ko-hint-big"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 227x160 px. Original page size is 227x160 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=452, y=720, w=227, h=160 original-page pixels.",
+  "crop": {
+   "x": 452,
+   "y": 720,
+   "w": 227,
+   "h": 160
+  },
+  "sent": [
+   227,
+   160
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 227x160 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 227x160 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 227x160 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 227, bottom edge 160.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n\n\n# OCR reading hints\nUse these crop-local OCR readings only as reference while reading Image 1.\nImage 1 is the authority for the actual Japanese text, bbox, and Korean translation.\nThe box numbers below already use the Image 1 coordinate frame.\n\nhint 1: box:[0,0,227,160] text:\"おおきい\"\nhint 2: box:[0,0,227,160] text:\"かど\""
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [
+    [
+     145,
+     138,
+     300,
+     40,
+     "presented by どじろー"
+    ],
+    [
+     145,
+     188,
+     300,
+     40,
+     "With RO-Chan! ろーちゃん"
+    ],
+    [
+     145,
+     238,
+     300,
+     40,
+     "Kan-Colle FUN BOOK 呂500"
+    ],
+    [
+     145,
+     288,
+     300,
+     40,
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa あい"
+    ],
+    [
+     145,
+     338,
+     300,
+     40,
+     " \t "
+    ],
+    [
+     455,
+     138,
+     300,
+     40,
+     "本BOOKですね"
+    ],
+    [
+     455,
+     188,
+     300,
+     40,
+     "bbbbbbbbbbbbbbbbbbbbbbbb かき"
+    ]
+   ],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "ja-ko-hint-text"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n\n\n# OCR reading hints\nUse these crop-local OCR readings only as reference while reading Image 1.\nImage 1 is the authority for the actual Japanese text, bbox, and Korean translation.\nThe box numbers below already use the Image 1 coordinate frame.\n\nhint 1: box:[10,10,310,50] text:\"どじろー\"\nhint 2: box:[10,60,310,100] text:\"! ろーちゃん\"\nhint 3: box:[10,110,310,150] text:\"Kan-Colle FUN BOOK 呂500\"\nhint 4: box:[10,160,310,200] text:\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa あい\"\nhint 5: box:[10,210,310,250]\nhint 6: box:[320,10,620,50] text:\"本 ですね\"\nhint 7: box:[320,60,620,100] text:\"かき\""
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [
+    [
+     -165,
+     128,
+     50,
+     50,
+     "そと"
+    ],
+    [
+     135,
+     128,
+     30,
+     40,
+     "ひ0"
+    ],
+    [
+     175,
+     128,
+     30,
+     40,
+     "ひ1"
+    ],
+    [
+     215,
+     128,
+     30,
+     40,
+     "ひ2"
+    ],
+    [
+     255,
+     128,
+     30,
+     40,
+     "ひ3"
+    ],
+    [
+     295,
+     128,
+     30,
+     40,
+     "ひ4"
+    ],
+    [
+     335,
+     128,
+     30,
+     40,
+     "ひ5"
+    ],
+    [
+     375,
+     128,
+     30,
+     40,
+     "ひ6"
+    ],
+    [
+     415,
+     128,
+     30,
+     40,
+     "ひ7"
+    ],
+    [
+     455,
+     128,
+     30,
+     40,
+     "ひ8"
+    ],
+    [
+     495,
+     128,
+     30,
+     40,
+     "ひ9"
+    ],
+    [
+     535,
+     128,
+     30,
+     40,
+     "ひ10"
+    ],
+    [
+     575,
+     128,
+     30,
+     40,
+     "ひ11"
+    ],
+    [
+     615,
+     128,
+     30,
+     40,
+     "ひ12"
+    ],
+    [
+     655,
+     128,
+     30,
+     40,
+     "ひ13"
+    ],
+    [
+     695,
+     128,
+     30,
+     40,
+     "ひ14"
+    ],
+    [
+     735,
+     128,
+     30,
+     40,
+     "ひ15"
+    ],
+    [
+     775,
+     128,
+     30,
+     40,
+     "ひ16"
+    ],
+    [
+     135,
+     178,
+     30,
+     40,
+     "ひ17"
+    ],
+    [
+     175,
+     178,
+     30,
+     40,
+     "ひ18"
+    ],
+    [
+     215,
+     178,
+     30,
+     40,
+     "ひ19"
+    ],
+    [
+     255,
+     178,
+     30,
+     40,
+     "ひ20"
+    ],
+    [
+     295,
+     178,
+     30,
+     40,
+     "ひ21"
+    ],
+    [
+     335,
+     178,
+     30,
+     40,
+     "ひ22"
+    ],
+    [
+     375,
+     178,
+     30,
+     40,
+     "ひ23"
+    ],
+    [
+     415,
+     178,
+     30,
+     40,
+     "ひ24"
+    ],
+    [
+     455,
+     178,
+     30,
+     40,
+     "ひ25"
+    ],
+    [
+     495,
+     178,
+     30,
+     40,
+     "ひ26"
+    ],
+    [
+     535,
+     178,
+     30,
+     40,
+     "ひ27"
+    ],
+    [
+     575,
+     178,
+     30,
+     40,
+     "ひ28"
+    ],
+    [
+     615,
+     178,
+     30,
+     40,
+     "ひ29"
+    ],
+    [
+     655,
+     178,
+     30,
+     40,
+     "ひ30"
+    ],
+    [
+     695,
+     178,
+     30,
+     40,
+     "ひ31"
+    ],
+    [
+     735,
+     178,
+     30,
+     40,
+     "ひ32"
+    ],
+    [
+     775,
+     178,
+     30,
+     40,
+     "ひ33"
+    ],
+    [
+     135,
+     228,
+     30,
+     40,
+     "ひ34"
+    ],
+    [
+     175,
+     228,
+     30,
+     40,
+     "ひ35"
+    ],
+    [
+     215,
+     228,
+     30,
+     40,
+     "ひ36"
+    ],
+    [
+     255,
+     228,
+     30,
+     40,
+     "ひ37"
+    ],
+    [
+     295,
+     228,
+     30,
+     40,
+     "ひ38"
+    ],
+    [
+     335,
+     228,
+     30,
+     40,
+     "ひ39"
+    ],
+    [
+     375,
+     228,
+     30,
+     40,
+     "ひ40"
+    ],
+    [
+     415,
+     228,
+     30,
+     40,
+     "ひ41"
+    ],
+    [
+     455,
+     228,
+     30,
+     40,
+     "ひ42"
+    ],
+    [
+     495,
+     228,
+     30,
+     40,
+     "ひ43"
+    ],
+    [
+     535,
+     228,
+     30,
+     40,
+     "ひ44"
+    ],
+    [
+     575,
+     228,
+     30,
+     40,
+     "ひ45"
+    ],
+    [
+     615,
+     228,
+     30,
+     40,
+     "ひ46"
+    ],
+    [
+     655,
+     228,
+     30,
+     40,
+     "ひ47"
+    ],
+    [
+     695,
+     228,
+     30,
+     40,
+     "ひ48"
+    ],
+    [
+     735,
+     228,
+     30,
+     40,
+     "ひ49"
+    ],
+    [
+     775,
+     228,
+     30,
+     40,
+     "ひ50"
+    ],
+    [
+     135,
+     278,
+     30,
+     40,
+     "ひ51"
+    ],
+    [
+     175,
+     278,
+     30,
+     40,
+     "ひ52"
+    ],
+    [
+     215,
+     278,
+     30,
+     40,
+     "ひ53"
+    ],
+    [
+     255,
+     278,
+     30,
+     40,
+     "ひ54"
+    ],
+    [
+     295,
+     278,
+     30,
+     40,
+     "ひ55"
+    ],
+    [
+     335,
+     278,
+     30,
+     40,
+     "ひ56"
+    ],
+    [
+     375,
+     278,
+     30,
+     40,
+     "ひ57"
+    ],
+    [
+     415,
+     278,
+     30,
+     40,
+     "ひ58"
+    ],
+    [
+     455,
+     278,
+     30,
+     40,
+     "ひ59"
+    ],
+    [
+     495,
+     278,
+     30,
+     40,
+     "ひ60"
+    ],
+    [
+     535,
+     278,
+     30,
+     40,
+     "ひ61"
+    ],
+    [
+     575,
+     278,
+     30,
+     40,
+     "ひ62"
+    ],
+    [
+     615,
+     278,
+     30,
+     40,
+     "ひ63"
+    ],
+    [
+     655,
+     278,
+     30,
+     40,
+     "ひ64"
+    ],
+    [
+     695,
+     278,
+     30,
+     40,
+     "ひ65"
+    ],
+    [
+     735,
+     278,
+     30,
+     40,
+     "ひ66"
+    ],
+    [
+     775,
+     278,
+     30,
+     40,
+     "ひ67"
+    ],
+    [
+     135,
+     328,
+     30,
+     40,
+     "ひ68"
+    ],
+    [
+     175,
+     328,
+     30,
+     40,
+     "ひ69"
+    ],
+    [
+     215,
+     328,
+     30,
+     40,
+     "ひ70"
+    ],
+    [
+     255,
+     328,
+     30,
+     40,
+     "ひ71"
+    ],
+    [
+     295,
+     328,
+     30,
+     40,
+     "ひ72"
+    ],
+    [
+     335,
+     328,
+     30,
+     40,
+     "ひ73"
+    ],
+    [
+     375,
+     328,
+     30,
+     40,
+     "ひ74"
+    ],
+    [
+     415,
+     328,
+     30,
+     40,
+     "ひ75"
+    ],
+    [
+     455,
+     328,
+     30,
+     40,
+     "ひ76"
+    ],
+    [
+     495,
+     328,
+     30,
+     40,
+     "ひ77"
+    ],
+    [
+     535,
+     328,
+     30,
+     40,
+     "ひ78"
+    ],
+    [
+     575,
+     328,
+     30,
+     40,
+     "ひ79"
+    ],
+    [
+     615,
+     328,
+     30,
+     40,
+     "ひ80"
+    ],
+    [
+     655,
+     328,
+     30,
+     40,
+     "ひ81"
+    ],
+    [
+     695,
+     328,
+     30,
+     40,
+     "ひ82"
+    ],
+    [
+     735,
+     328,
+     30,
+     40,
+     "ひ83"
+    ],
+    [
+     775,
+     328,
+     30,
+     40,
+     "ひ84"
+    ]
+   ],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "ja-ko-hints-many"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n\n\n# OCR reading hints\nUse these crop-local OCR readings only as reference while reading Image 1.\nImage 1 is the authority for the actual Japanese text, bbox, and Korean translation.\nThe box numbers below already use the Image 1 coordinate frame.\n\nhint 1: box:[0,0,30,40] text:\"ひ0\"\nhint 2: box:[40,0,70,40] text:\"ひ1\"\nhint 3: box:[80,0,110,40] text:\"ひ2\"\nhint 4: box:[120,0,150,40] text:\"ひ3\"\nhint 5: box:[160,0,190,40] text:\"ひ4\"\nhint 6: box:[200,0,230,40] text:\"ひ5\"\nhint 7: box:[240,0,270,40] text:\"ひ6\"\nhint 8: box:[280,0,310,40] text:\"ひ7\"\nhint 9: box:[320,0,350,40] text:\"ひ8\"\nhint 10: box:[360,0,390,40] text:\"ひ9\"\nhint 11: box:[400,0,430,40] text:\"ひ10\"\nhint 12: box:[440,0,470,40] text:\"ひ11\"\nhint 13: box:[480,0,510,40] text:\"ひ12\"\nhint 14: box:[520,0,550,40] text:\"ひ13\"\nhint 15: box:[560,0,590,40] text:\"ひ14\"\nhint 16: box:[600,0,630,40] text:\"ひ15\"\nhint 17: box:[640,0,670,40] text:\"ひ16\"\nhint 18: box:[0,50,30,90] text:\"ひ17\"\nhint 19: box:[40,50,70,90] text:\"ひ18\"\nhint 20: box:[80,50,110,90] text:\"ひ19\"\nhint 21: box:[120,50,150,90] text:\"ひ20\"\nhint 22: box:[160,50,190,90] text:\"ひ21\"\nhint 23: box:[200,50,230,90] text:\"ひ22\"\nhint 24: box:[240,50,270,90] text:\"ひ23\"\nhint 25: box:[280,50,310,90] text:\"ひ24\"\nhint 26: box:[320,50,350,90] text:\"ひ25\"\nhint 27: box:[360,50,390,90] text:\"ひ26\"\nhint 28: box:[400,50,430,90] text:\"ひ27\"\nhint 29: box:[440,50,470,90] text:\"ひ28\"\nhint 30: box:[480,50,510,90] text:\"ひ29\"\nhint 31: box:[520,50,550,90] text:\"ひ30\"\nhint 32: box:[560,50,590,90] text:\"ひ31\"\nhint 33: box:[600,50,630,90] text:\"ひ32\"\nhint 34: box:[640,50,670,90] text:\"ひ33\"\nhint 35: box:[0,100,30,140] text:\"ひ34\"\nhint 36: box:[40,100,70,140] text:\"ひ35\"\nhint 37: box:[80,100,110,140] text:\"ひ36\"\nhint 38: box:[120,100,150,140] text:\"ひ37\"\nhint 39: box:[160,100,190,140] text:\"ひ38\"\nhint 40: box:[200,100,230,140] text:\"ひ39\"\nhint 41: box:[240,100,270,140] text:\"ひ40\"\nhint 42: box:[280,100,310,140] text:\"ひ41\"\nhint 43: box:[320,100,350,140] text:\"ひ42\"\nhint 44: box:[360,100,390,140] text:\"ひ43\"\nhint 45: box:[400,100,430,140] text:\"ひ44\"\nhint 46: box:[440,100,470,140] text:\"ひ45\"\nhint 47: box:[480,100,510,140] text:\"ひ46\"\nhint 48: box:[520,100,550,140] text:\"ひ47\"\nhint 49: box:[560,100,590,140] text:\"ひ48\"\nhint 50: box:[600,100,630,140] text:\"ひ49\"\nhint 51: box:[640,100,670,140] text:\"ひ50\"\nhint 52: box:[0,150,30,190] text:\"ひ51\"\nhint 53: box:[40,150,70,190] text:\"ひ52\"\nhint 54: box:[80,150,110,190] text:\"ひ53\"\nhint 55: box:[120,150,150,190] text:\"ひ54\"\nhint 56: box:[160,150,190,190] text:\"ひ55\"\nhint 57: box:[200,150,230,190] text:\"ひ56\"\nhint 58: box:[240,150,270,190] text:\"ひ57\"\nhint 59: box:[280,150,310,190] text:\"ひ58\"\nhint 60: box:[320,150,350,190] text:\"ひ59\"\nhint 61: box:[360,150,390,190] text:\"ひ60\"\nhint 62: box:[400,150,430,190] text:\"ひ61\"\nhint 63: box:[440,150,470,190] text:\"ひ62\"\nhint 64: box:[480,150,510,190] text:\"ひ63\"\nhint 65: box:[520,150,550,190] text:\"ひ64\"\nhint 66: box:[560,150,590,190] text:\"ひ65\"\nhint 67: box:[600,150,630,190] text:\"ひ66\"\nhint 68: box:[640,150,670,190] text:\"ひ67\"\nhint 69: box:[0,200,30,240] text:\"ひ68\"\nhint 70: box:[40,200,70,240] text:\"ひ69\"\nhint 71: box:[80,200,110,240] text:\"ひ70\"\nhint 72: box:[120,200,150,240] text:\"ひ71\"\nhint 73: box:[160,200,190,240] text:\"ひ72\"\nhint 74: box:[200,200,230,240] text:\"ひ73\"\nhint 75: box:[240,200,270,240] text:\"ひ74\"\nhint 76: box:[280,200,310,240] text:\"ひ75\"\nhint 77: box:[320,200,350,240] text:\"ひ76\"\nhint 78: box:[360,200,390,240] text:\"ひ77\"\nhint 79: box:[400,200,430,240] text:\"ひ78\"\nhint 80: box:[440,200,470,240] text:\"ひ79\""
+ },
+ {
+  "input": {
+   "source": "zh",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "zh-ko-min"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Simplified Chinese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Simplified Chinese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Simplified Chinese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Simplified Chinese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Simplified Chinese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Simplified Chinese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"source\": \"visible Simplified Chinese text\",\n    \"target\": \"natural Korean translation\"\n  }\n}\nWhen no readable Simplified Chinese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Simplified Chinese glyph ink and outline inside Image 1.\nsource contains the visible Simplified Chinese source from Image 1 in natural reading order. target contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Simplified Chinese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n"
+ },
+ {
+  "input": {
+   "source": "zh",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [
+    [
+     145,
+     138,
+     400,
+     60,
+     "#有料少女 ~付了錢就能讓我〇〇的女孩子~ [完全版]"
+    ],
+    [
+     145,
+     208,
+     300,
+     40,
+     "presented by どじろー"
+    ],
+    [
+     145,
+     258,
+     300,
+     40,
+     "你要課金嗎？ ¥♥♥♥♥"
+    ],
+    [
+     145,
+     308,
+     300,
+     40,
+     "Japanese ruby jp ko"
+    ]
+   ],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "zh-ko-hints"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Simplified Chinese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Simplified Chinese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Simplified Chinese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Simplified Chinese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Simplified Chinese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Simplified Chinese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"source\": \"visible Simplified Chinese text\",\n    \"target\": \"natural Korean translation\"\n  }\n}\nWhen no readable Simplified Chinese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Simplified Chinese glyph ink and outline inside Image 1.\nsource contains the visible Simplified Chinese source from Image 1 in natural reading order. target contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Simplified Chinese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n\n# OCR reading hints\nUse these crop-local OCR readings only as reference while reading Image 1.\nImage 1 is the authority for the actual Simplified Chinese text, bbox, and Korean translation.\nThe box numbers below already use the Image 1 coordinate frame.\n\nhint 1: box:[10,10,410,70] text:\"#有料少女 ~付了錢就能讓我〇〇的女孩子~ [完全版]\"\nhint 2: box:[10,80,310,120] text:\"presented by どじろー\"\nhint 3: box:[10,130,310,170] text:\"你要課金嗎？ ¥♥♥♥♥\"\nhint 4: box:[10,180,310,220] text:\"Japanese ruby jp ko\""
+ },
+ {
+  "input": {
+   "source": "zh",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [],
+   "glossary": [
+    [
+     "有料少女",
+     "유료 소녀"
+    ],
+    [
+     "課金",
+     "과금"
+    ]
+   ],
+   "characters": [
+    [
+     "유이",
+     "반말, 밝음"
+    ]
+   ],
+   "story": [
+    [
+     1,
+     "002.jpg",
+     "어서 와! / 반가워"
+    ]
+   ],
+   "instructions": "원문의 호칭과 경칭을 유지한다.\n효과음은 번역 언어의 자연스러운 효과음으로 옮긴다.\n번역 언어에 맞는 자연스러운 대사로 번역한다.",
+   "id": "zh-ko-ctx"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Simplified Chinese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Simplified Chinese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Simplified Chinese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Simplified Chinese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Simplified Chinese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Simplified Chinese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"source\": \"visible Simplified Chinese text\",\n    \"target\": \"natural Korean translation\"\n  }\n}\nWhen no readable Simplified Chinese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Simplified Chinese glyph ink and outline inside Image 1.\nsource contains the visible Simplified Chinese source from Image 1 in natural reading order. target contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Simplified Chinese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\nUse these glossary entries for consistency. If the source text matches an entry or alias, prefer the target Korean exactly unless Image 1 clearly proves a different meaning.\n- [term] 有料少女 => 유료 소녀\n- [term] 課金 => 과금\nCharacter/name memory. Keep names and speech style consistent when translating dialogue.\n- 유이: sourceNames= targetName=유이 speechStyle=\"반말, 밝음\"\nRecent story context from previous pages. Use it only to resolve pronouns, omitted subjects, relationships, tone, and continuity for Image 1.\n- p2 002.jpg: 어서 와! / 반가워\nWork translation instructions (take precedence over default wording and style guidance; preserve the required response format and block identities):\n- workInstructions=\"원문의 호칭과 경칭을 유지한다.\\n효과음은 번역 언어의 자연스러운 효과음으로 옮긴다.\\n번역 언어에 맞는 자연스러운 대사로 번역한다.\""
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "en",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "ja-en-min"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before English text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal English by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural English.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"source\": \"visible Japanese text\",\n    \"target\": \"natural English translation\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\nsource contains the visible Japanese source from Image 1 in natural reading order. target contains one coherent English translation.\nUse horizontal English for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n"
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "en",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [
+    [
+     145,
+     138,
+     200,
+     50,
+     "魔王さま"
+    ]
+   ],
+   "glossary": [
+    [
+     "魔王",
+     "Demon Lord"
+    ],
+    [
+     "空",
+     "하늘"
+    ]
+   ],
+   "characters": [
+    [
+     "Ari",
+     "polite"
+    ]
+   ],
+   "story": [
+    [
+     0,
+     "001.jpg",
+     "Korean food / jp class"
+    ]
+   ],
+   "instructions": "원문의 호칭과 경칭을 유지한다.\n효과음은 번역 언어의 자연스러운 효과음으로 옮긴다.\n번역 언어에 맞는 자연스러운 대사로 번역한다.",
+   "id": "ja-en-ctx"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before English text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal English by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural English.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"source\": \"visible Japanese text\",\n    \"target\": \"natural English translation\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\nsource contains the visible Japanese source from Image 1 in natural reading order. target contains one coherent English translation.\nUse horizontal English for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\nUse glossary source terms and aliases for identity and meaning. Stored target values may come from an earlier target language: reuse one exactly only when it is already written in the requested target language; otherwise translate or localize it into the requested target language.\nWhen a glossary term is written as kanji with furigana/ruby, the kanji and ruby are one term. Translate that term once using the glossary target, and do not treat ruby as an extra name after particles like の.\n- [term] 魔王 => Demon Lord\n- [term] 空 => 하늘\nCharacter/name memory. Stored display and target names may come from an earlier target language; use them as identity hints and render names and dialogue in the requested target language.\n- Ari: sourceNames= targetName=Ari speechStyle=\"polite\"\nRecent story context from previous pages. Use it only to resolve pronouns, omitted subjects, relationships, tone, and continuity for Image 1.\n- p1 001.jpg: Korean food / jp class\nWork translation instructions (take precedence over default wording and style guidance; preserve the required response format and block identities):\n- workInstructions=\"원문의 호칭과 경칭을 유지한다.\\n효과음은 번역 언어의 자연스러운 효과음으로 옮긴다.\\n번역 언어에 맞는 자연스러운 대사로 번역한다.\"\n\n# OCR reading hints\nUse these crop-local OCR readings only as reference while reading Image 1.\nImage 1 is the authority for the actual Japanese text, bbox, and English translation.\nThe box numbers below already use the Image 1 coordinate frame.\n\nhint 1: box:[10,10,210,60] text:\"魔王さま\""
+ },
+ {
+  "input": {
+   "source": "zh",
+   "target": "ja",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "zh-ja-min"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Japanese text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Simplified Chinese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Japanese by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Simplified Chinese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Simplified Chinese visible inside Image 1 into concise natural Japanese.\nRead the whole selected crop before deciding the final Simplified Chinese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Simplified Chinese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Simplified Chinese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"source\": \"visible Simplified Chinese text\",\n    \"target\": \"natural Japanese translation\"\n  }\n}\nWhen no readable Simplified Chinese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Simplified Chinese glyph ink and outline inside Image 1.\nsource contains the visible Simplified Chinese source from Image 1 in natural reading order. target contains one coherent Japanese translation.\nUse horizontal Japanese for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Simplified Chinese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n"
+ },
+ {
+  "input": {
+   "source": "auto",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "auto-ko-min"
+  },
+  "system": "Automatically identify the source language from the supplied visible text or source strings, separately for mixed-language passages. Do not assume Japanese or any other fixed language. Preserve the original wording when transcribing; translate into the requested target language. Infer reading order from the actual writing and layout.\nYou are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible automatically detected source-language inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [],
+  "user": "Automatically identify the source language from the supplied visible text or source strings, separately for mixed-language passages. Do not assume Japanese or any other fixed language. Preserve the original wording when transcribing; translate into the requested target language. Infer reading order from the actual writing and layout.\n# Task\nYou are given Image 1, a user-selected crop from a automatically detected source-language manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable automatically detected source-language visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final automatically detected source-language source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural automatically detected source-language reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 690x304 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 690x304 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 690x304 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 690, bottom edge 304.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable automatically detected source-language exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"source\": \"visible automatically detected source-language text\",\n    \"target\": \"natural Korean translation\"\n  }\n}\nWhen no readable automatically detected source-language exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible automatically detected source-language glyph ink and outline inside Image 1.\nsource contains the visible automatically detected source-language source from Image 1 in natural reading order. target contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible automatically detected source-language inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n"
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    300,
+    400
+   ],
+   "box": {
+    "x": 500,
+    "y": 500,
+    "w": 8,
+    "h": 8
+   },
+   "hints": [],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "crop-min8"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 8x8 px. Original page size is 8x8 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 300x400 px. The selected Image 1 crop comes from this full page at x=150, y=200, w=8, h=8 original-page pixels.",
+  "crop": {
+   "x": 150,
+   "y": 200,
+   "w": 8,
+   "h": 8
+  },
+  "sent": [
+   8,
+   8
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 8x8 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 8x8 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 8x8 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 8, bottom edge 8.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n"
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 985.5,
+    "y": 990.2,
+    "w": 40,
+    "h": 30
+   },
+   "hints": [],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "crop-edge"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 17x16 px. Original page size is 17x16 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=1114, y=1584, w=17, h=16 original-page pixels.",
+  "crop": {
+   "x": 1114,
+   "y": 1584,
+   "w": 17,
+   "h": 16
+  },
+  "sent": [
+   17,
+   16
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 17x16 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 17x16 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 17x16 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 17, bottom edge 16.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n"
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    7000,
+    1000
+   ],
+   "box": {
+    "x": 0,
+    "y": 100,
+    "w": 1000,
+    "h": 800
+   },
+   "hints": [
+    [
+     100,
+     200,
+     2000,
+     300,
+     "大きな題字"
+    ],
+    [
+     4000,
+     600,
+     1501,
+     299,
+     "副題"
+    ]
+   ],
+   "glossary": [],
+   "characters": [],
+   "story": [],
+   "instructions": "",
+   "id": "big-crop-shrink"
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 6000x685 px. Original page size is 7000x800 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 7000x1000 px. The selected Image 1 crop comes from this full page at x=0, y=100, w=7000, h=800 original-page pixels.",
+  "crop": {
+   "x": 0,
+   "y": 100,
+   "w": 7000,
+   "h": 800
+  },
+  "sent": [
+   6000,
+   685
+  ],
+  "omitted": [],
+  "user": "# Task\nYou are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.\nImage 1 is the coordinate-authority selected crop.\nUse Image 2 only to understand the speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon.\nTranslate the readable Japanese visible inside Image 1 into concise natural Korean.\nRead the whole selected crop before deciding the final Japanese source string.\nFor one speech bubble, caption plate, note, sign, label, or continuous SFX shape, gather its visible columns and lines in natural Japanese reading order.\nThe bbox coordinates belong to Image 1.\n\n# Coordinate calibration\nThe original page is 7000x800 px.\nImage 1 was prepared before the API call to match the OpenAI detail: original vision frame, so the model sees Image 1 as 6000x685 px.\nReturn x1, y1, x2, y2 as integer pixel coordinates in that 6000x685 Image 1 frame.\nDo not return width/height, original-page pixels, normalized 0..1000 coordinates, viewport coordinates, crop coordinates, tile coordinates, or model-internal coordinates.\nUse the full visible Image 1 frame as the coordinate frame: left edge 0, top edge 0, right edge 6000, bottom edge 685.\nThe app will map these sent-image pixels back to the original page after the model response.\n\n# Output\nReturn exactly one JSON object with one key named item.\nWhen readable Japanese exists, use this shape:\n{\n  \"item\": {\n    \"type\": \"nonsolid\",\n    \"textRole\": \"ordinary\",\n    \"x1\": 10,\n    \"y1\": 20,\n    \"x2\": 110,\n    \"y2\": 160,\n    \"direction\": \"vertical\",\n    \"angle\": 0,\n    \"fontSize\": 24,\n    \"confidence\": 0.95,\n    \"jp\": \"見える日本語\",\n    \"ko\": \"자연스러운 한국어\"\n  }\n}\nWhen no readable Japanese exists, use this shape:\n{\n  \"item\": null\n}\nUse type nonsolid. Use textRole ordinary for speech, captions, labels, signs, and notes; use textRole sound only for standalone printed SFX or reaction lettering.\nx1, y1, x2, y2 tightly cover the visible Japanese glyph ink and outline inside Image 1.\njp contains the visible Japanese source from Image 1 in natural reading order. ko contains one coherent Korean translation.\nUse horizontal Korean for ordinary speech, captions, labels, signs, and notes.\n\n# Work glossary and story memory\nUse these notes only as translation context for the visible Japanese inside Image 1.\nGlossary and character entries are stronger than story memory. Story memory may contain earlier OCR or translation mistakes, so use it only for context unless the visible source text supports it.\n\n\n# OCR reading hints\nUse these crop-local OCR readings only as reference while reading Image 1.\nImage 1 is the authority for the actual Japanese text, bbox, and Korean translation.\nThe box numbers below already use the Image 1 coordinate frame.\n\nhint 1: box:[86,86,1800,343] text:\"大きな題字\"\nhint 2: box:[3429,428,4715,684] text:\"副題\""
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [],
+   "instructions": "원문의 호칭과 경칭을 유지한다.\n효과음은 번역 언어의 자연스러운 효과음으로 옮긴다.\n번역 언어에 맞는 자연스러운 대사로 번역한다.",
+   "id": "ja-ko-budget-story",
+   "recipe": {
+    "glossary": 80,
+    "story": 6,
+    "voiced": 49,
+    "tune": 9587,
+    "voiceless": false,
+    "instr": 0
+   }
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "omitted": [
+   "storyMemory"
+  ],
+  "userSha256": "2dc60cf03ee2df5ca710611091d34f40590acff0d0cd25dd463f9a0effb8f0a2",
+  "userLength": 115158
+ },
+ {
+  "input": {
+   "source": "ja",
+   "target": "ko",
+   "page": [
+    1131,
+    1600
+   ],
+   "box": {
+    "x": 120,
+    "y": 80,
+    "w": 610,
+    "h": 190
+   },
+   "hints": [],
+   "instructions": "원문의 호칭과 경칭을 유지한다.\n효과음은 번역 언어의 자연스러운 효과음으로 옮긴다.\n번역 언어에 맞는 자연스러운 대사로 번역한다.",
+   "id": "ja-ko-budget-throw",
+   "recipe": {
+    "glossary": 80,
+    "story": 6,
+    "voiced": 49,
+    "tune": 13199,
+    "voiceless": false,
+    "instr": 0
+   }
+  },
+  "system": "You are an OCR and manga-translation engine.\n\nReturn only the single JSON object format requested by the user prompt.\n\nImage 1 is the coordinate authority. Geometry accuracy comes before Korean text fit.\n\nUse the full-page context image, glossary, and story memory only to understand speaker, tone, terms, and continuity for the visible Japanese inside Image 1.\n\nRender ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
+  "image1Note": "Image 1: the selected manga crop. Use it as the geometry authority. It is 690x304 px. Original page size is 690x304 px.",
+  "image2Note": "Image 2: the original full manga page for selected-region context only. Use it to understand speaker, surrounding scene, nearby dialogue flow, and whether Image 1 is part of a larger balloon. Do not use it as the coordinate authority, and do not output text visible only outside Image 1. It is 1131x1600 px. The selected Image 1 crop comes from this full page at x=135, y=128, w=690, h=304 original-page pixels.",
+  "crop": {
+   "x": 135,
+   "y": 128,
+   "w": 690,
+   "h": 304
+  },
+  "sent": [
+   690,
+   304
+  ],
+  "error": "번역 프롬프트와 캐릭터 말투를 모두 담을 공간이 부족합니다. 컨텍스트 크기를 늘리거나 입력 내용을 줄여 주세요."
+ }
+]

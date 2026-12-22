@@ -80,7 +80,7 @@ public partial class ResultWindow
         var rest = Stat(r.ViewPath) + Stat(LetterSidecar.JsonPathFor(r.OutPath)) + Stat(LetterSidecar.BasePathFor(r.OutPath))
                  + Stat(MaskSidecar.JsonPathFor(r.OutPath)) + Stat(MaskSidecar.MaskPathFor(r.OutPath)) + Stat(MaskSidecar.PrePathFor(r.OutPath))
                  + Stat(RetouchSidecar.JsonPathFor(r.OutPath)) + Stat(RetouchSidecar.PngPathFor(r.OutPath))
-                 + Stat(SfxSidecar.JsonPathFor(r.OutPath));   // 효과음 그림은 기록보다 먼저 쓰여 기록만 봄
+                 + Stat(SfxSidecar.JsonPathFor(r.OutPath)) + Stat(TextSidecar.JsonPathFor(r.OutPath));   // 효과음·글 그림은 기록보다 먼저 쓰여 기록만 봄
         return new DiskStamp(result, result + rest);
     }
     private readonly Dictionary<int, Task<PageData>> _prefetch = [];   // 이웃 페이지 미리 읽기 (번호 → 읽는 작업)

@@ -18,7 +18,19 @@ public sealed record SfxCodexPage(string ImagePath, string Name, int PageIndex, 
 /// <param name="PendingIds">두 번 물어도 확인 못 한 자리</param>
 public sealed record SfxCodexPageResult(IReadOnlyList<SfxCodexItem> Items, IReadOnlyList<string> Warnings, IReadOnlyList<string> PendingIds);
 
-/// <summary>쪽의 효과음 후보를 번역하는 것 (Codex 세션, 시험·하네스의 대역)</summary>
+/// <summary>제목·그림 속 글 번역에서 못 받은 대상 하나</summary>
+/// <param name="RegionId">자리 id</param>
+/// <param name="Refused">글 없음·쓸 수 없는 답이면 true (다음 작업에서 자동으로 다시 안 보냄), 시간 초과·전송 실패면 false</param>
+/// <param name="Reason">까닭 — 쓸 수 없는 답은 그 글 그대로, 나머지는 화면 글</param>
+public sealed record TextCodexMiss(string RegionId, bool Refused, string Reason);
+
+/// <summary>한 쪽의 제목·그림 속 글 번역 결과</summary>
+/// <param name="Items">번역한 것 (대상 차례대로)</param>
+/// <param name="Misses">못 받은 것 (대상 차례대로)</param>
+/// <param name="Warnings">못 받은 것마다 '쪽 이름 / 자리 id: 까닭' 한 줄</param>
+public sealed record TextCodexPageResult(IReadOnlyList<(string RegionId, TextCodexItem Item)> Items, IReadOnlyList<TextCodexMiss> Misses, IReadOnlyList<string> Warnings);
+
+/// <summary>쪽의 효과음 후보·제목·그림 속 글을 번역하는 것 (Codex 세션, 시험·하네스의 대역)</summary>
 public interface ISfxPageTranslator : IAsyncDisposable
 {
     /// <summary>시작할 때의 경고</summary>
@@ -27,14 +39,22 @@ public interface ISfxPageTranslator : IAsyncDisposable
     /// <summary>한 쪽의 후보들을 번역함</summary>
     /// <returns>번역한 것·경고·대기로 남길 id</returns>
     Task<SfxCodexPageResult> TranslatePageAsync(SfxCodexPage page, IReadOnlyList<SfxCodexTarget> targets, CancellationToken ct);
+
+    /// <summary>한 쪽의 제목·그림 속 글 대상들을 번역함 (대상마다 한 번만 물음) — 안 구현한 대역은 못 쓴다고 던짐</summary>
+    /// <returns>번역한 것·못 받은 것·경고</returns>
+    Task<TextCodexPageResult> TranslateTextsAsync(SfxCodexPage page, IReadOnlyList<TextCodexTarget> targets, CancellationToken ct) => throw new NotSupportedException();
 }
 
-/// <summary>효과음 Codex 번역 세션 — app-server 하나로 쪽들을 번역함 (Carrot codexAppServerEndpoint + soundEffectTranslationPage + runEphemeralTurn)</summary>
-/// <remarks>보내는 그림은 메모리의 data URL로만, Codex의 기록은 서버의 일 폴더에 (끌 때 지움). 요청 오류는 그 쪽의 결과를 버리고 던짐</remarks>
+/// <summary>효과음·제목·그림 속 글 Codex 번역 세션 — app-server 하나로 쪽들을 번역함 (Carrot codexAppServerEndpoint + soundEffectTranslationPage·영역 번역 + runEphemeralTurn)</summary>
+/// <remarks>보내는 그림은 메모리의 data URL로만, Codex의 기록은 서버의 일 폴더에 (끌 때 지움). 효과음은 요청 오류가 나면 그 쪽의 결과를 버리고 던짐 — 제목·글은 만료·사용 한도만 던지고 나머지 실패는 대상마다 남김</remarks>
 public sealed class SfxCodexSession : ISfxPageTranslator
 {
-    private static readonly TimeSpan RpcWait = TimeSpan.FromSeconds(30), TurnWait = TimeSpan.FromMinutes(12), CleanupWait = TimeSpan.FromSeconds(5);
-    private const string DeveloperInstructions = "Process only the supplied text and images. Do not inspect files, call tools, browse, or modify the environment. Return only the requested final answer.";
+    private static readonly TimeSpan RpcWait = TimeSpan.FromSeconds(30), CleanupWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>턴이 끝나기를 기다리는 한도 (시험이 줄임)</summary>
+    internal static TimeSpan TurnTimeout = TimeSpan.FromMinutes(12);
+
+    internal const string DeveloperInstructions = "Process only the supplied text and images. Do not inspect files, call tools, browse, or modify the environment. Return only the requested final answer.";
     private readonly CodexServer _server;
     private readonly string _model, _effort, _source, _target;
 
@@ -117,6 +137,55 @@ public sealed class SfxCodexSession : ISfxPageTranslator
         return new SfxCodexPageResult(items, warnings, pending);
     }
 
+    /// <summary>한 쪽의 제목·그림 속 글 대상을 차례대로 한 번씩 물음 — 틀린 답은 다시 안 보내고, 못 받은 대상은 까닭을 달아 남기고 다음으로</summary>
+    /// <exception cref="InvalidOperationException">원고를 못 읽었거나 지침이 문맥 예산에 안 들어갈 때</exception>
+    /// <exception cref="CodexException">로그인 만료·사용 한도 (그 쪽의 결과는 버림)</exception>
+    /// <exception cref="OperationCanceledException">취소 (진행 중인 턴은 끊어 달라고 함)</exception>
+    public async Task<TextCodexPageResult> TranslateTextsAsync(SfxCodexPage page, IReadOnlyList<TextCodexTarget> targets, CancellationToken ct)
+    {
+        using var mat = ReadPage(page.ImagePath);
+        var items = new List<(string RegionId, TextCodexItem Item)>();
+        var misses = new List<TextCodexMiss>();
+        // 가린 자리는 보내는 그림에서만 흰색 (원고는 그대로)
+        using var mask = page.Mask is { Count: > 0 } strokes && !mat.Empty() ? SfxMask.Rasterize(mat.Width, mat.Height, strokes) : null;
+        foreach (var t in targets)
+        {
+            ct.ThrowIfCancellationRequested();
+            var images = TextCodexImages.Build(mat, t.Box, mask);
+            string answer;
+            try
+            {
+                answer = await RunTurnAsync(() => (TextInput(page, t, images), null), ct);
+            }
+            // 시간 초과·전송 실패는 거절이 아님 — 까닭만 남기고 다음 대상으로 (만료·사용 한도는 던져서 부르는 쪽이 멈춤)
+            catch (CodexException ex) when (!ex.AuthExpired && !ex.UsageLimit)
+            {
+                misses.Add(new TextCodexMiss(t.RegionId, false, ex.Message));
+                continue;
+            }
+            var read = TextCodexResult.Read(answer, images, _target);
+            // 글 없음·쓸 수 없는 답이면 거절
+            if (Refusal(read) is { } reason) misses.Add(new TextCodexMiss(t.RegionId, true, reason));
+            else items.Add((t.RegionId, read.Item!));
+        }
+        return new TextCodexPageResult(items, misses, [.. misses.Select(m => $"{page.Name} / {m.RegionId}: {m.Reason}")]);
+    }
+
+    /// <summary>입력: 쪽·대상·보낼 그림 / 반환: turn/start의 input — 조각·설명·쪽·설명·사용자 글 (Carrot 영역 번역)</summary>
+    private JsonArray TextInput(SfxCodexPage page, TextCodexTarget t, TextCodexImageSet images) => new(
+        Image(DataUrl(images.CropPng)), Text(TextCodexPrompt.Image1Note(images)),
+        Image(DataUrl(images.PagePng)), Text(TextCodexPrompt.Image2Note(images)),
+        Text(TextCodexPrompt.UserPrompt(t, images, page.Context, _source, _target)));
+
+    /// <summary>입력: 읽은 답 / 반환: 거절 까닭 (쓸 수 있으면 null) — 문제·글 없음·글이 아니라는 항목·원문이 빈 항목 (Carrot 영역 길이 버리는 항목)</summary>
+    private static string? Refusal(TextCodexAnswer a)
+    {
+        if (a.Problem != null) return a.Problem;
+        if (a.NoText || a.Item is not { } item) return Loc.T("ChatGPT가 읽을 글이 없다고 답했다냥.");
+        if (item.TextRole == "nontext") return Loc.T("ChatGPT가 글이 아니라고 답했다냥.");
+        return item.Source.Length == 0 ? Loc.T("ChatGPT가 원문 없이 번역만 답했다냥.") : null;
+    }
+
     /// <summary>입력: 원고 경로 / 반환: 그림 (없거나 못 열면 빈 그림 — 그림 짓기가 '원본 그림을 못 읽음'으로 막음)</summary>
     private static OpenCvSharp.Mat ReadPage(string path)
     {
@@ -124,9 +193,19 @@ public sealed class SfxCodexSession : ISfxPageTranslator
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new OpenCvSharp.Mat(); }
     }
 
-    /// <summary>후보 하나를 새 임시 스레드의 턴 하나로 물음 (Carrot buildThreadStart·runTurnInThread·extractCompletedTurn)</summary>
+    /// <summary>효과음 후보 하나를 턴 하나로 물음 — 조각·설명·쪽·설명·사용자 글, 답 꼴을 붙임</summary>
     /// <returns>최종 답 글 (앞뒤 공백 뗌)</returns>
-    private async Task<string> AskAsync(SfxCodexPage page, SfxCodexTarget t, SfxCodexImageSet images, int attempt, string? feedback, CancellationToken ct)
+    private Task<string> AskAsync(SfxCodexPage page, SfxCodexTarget t, SfxCodexImageSet images, int attempt, string? feedback, CancellationToken ct) =>
+        RunTurnAsync(() => (new JsonArray(
+            Image(images.CropDataUrl), Text(SfxCodexPrompt.Image1Note(images.CropW, images.CropH, images.CropSrcW, images.CropSrcH)),
+            Image(images.PageDataUrl), Text(SfxCodexPrompt.Image2Note(images.PageW, images.PageH)),
+            Text(SfxCodexPrompt.UserPrompt(t, page.Context, _source, _target, attempt, feedback))),
+            SfxCodexPrompt.Schema(t.RegionId)), ct);
+
+    /// <summary>새 임시 스레드의 턴 하나를 돌림 (Carrot buildThreadStart·runTurnInThread·extractCompletedTurn)</summary>
+    /// <param name="request">스레드를 연 뒤 부름 — turn/start의 input과 답 꼴 (없으면 null — 영역 번역은 안 붙임)</param>
+    /// <returns>최종 답 글 (앞뒤 공백 뗌)</returns>
+    private async Task<string> RunTurnAsync(Func<(JsonArray Input, JsonNode? Schema)> request, CancellationToken ct)
     {
         var rpc = _server.Rpc;
         var thread = await rpc.RequestAsync("thread/start", new JsonObject
@@ -145,22 +224,22 @@ public sealed class SfxCodexSession : ISfxPageTranslator
         var threadId = Nested(thread, "thread", "id") ?? throw new CodexException(Loc.T("Codex가 스레드 id를 주지 않았다냥."), "thread/start");
         try
         {
-            var turn = await rpc.RequestAsync("turn/start", new JsonObject
+            var (input, schema) = request();
+            var start = new JsonObject
             {
                 ["threadId"] = threadId,
-                ["input"] = new JsonArray(
-                    Image(images.CropDataUrl), Text(SfxCodexPrompt.Image1Note(images.CropW, images.CropH, images.CropSrcW, images.CropSrcH)),
-                    Image(images.PageDataUrl), Text(SfxCodexPrompt.Image2Note(images.PageW, images.PageH)),
-                    Text(SfxCodexPrompt.UserPrompt(t, page.Context, _source, _target, attempt, feedback))),
+                ["input"] = input,
                 ["model"] = _model,
                 ["effort"] = _effort,
-                ["outputSchema"] = SfxCodexPrompt.Schema(t.RegionId),
-            }, RpcWait, ct);
+            };
+            // 답 꼴이 있는 요청만 붙임
+            if (schema != null) start["outputSchema"] = schema;
+            var turn = await rpc.RequestAsync("turn/start", start, RpcWait, ct);
             var turnId = Nested(turn, "turn", "id") ?? throw new CodexException(Loc.T("Codex가 턴 id를 주지 않았다냥."), "turn/start");
             JsonElement done;
             try
             {
-                done = await rpc.WaitNotificationAsync("turn/completed", p => Str(p, "threadId") == threadId && Nested(p, "turn", "id") == turnId, TurnWait, ct);
+                done = await rpc.WaitNotificationAsync("turn/completed", p => Str(p, "threadId") == threadId && Nested(p, "turn", "id") == turnId, TurnTimeout, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -185,12 +264,13 @@ public sealed class SfxCodexSession : ISfxPageTranslator
 
     private static void Forget(Task task) => task.ContinueWith(x => _ = x.Exception, TaskScheduler.Default);
 
+    private static string DataUrl(byte[] png) => "data:image/png;base64," + Convert.ToBase64String(png);
     private static JsonObject Image(string url) => new() { ["type"] = "image", ["url"] = url, ["detail"] = "original" };
     private static JsonObject Text(string text) => new() { ["type"] = "text", ["text"] = text, ["text_elements"] = new JsonArray() };
 
     /// <summary>입력: turn/completed의 params / 반환: 최종 답 — 가장 늦은 final_answer ‖ 가장 늦은 phase null ‖ 마지막 agentMessage (Carrot selectFinalMessage)</summary>
     /// <exception cref="CodexException">턴이 completed가 아니거나 답이 비었을 때</exception>
-    private static string FinalText(JsonElement p)
+    internal static string FinalText(JsonElement p)
     {
         var turn = p.TryGetProperty("turn", out var t) && t.ValueKind == JsonValueKind.Object ? t : default;
         if (turn.ValueKind != JsonValueKind.Object || Str(turn, "status") != "completed") throw Failure(turn);

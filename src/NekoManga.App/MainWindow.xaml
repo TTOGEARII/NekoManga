@@ -84,11 +84,11 @@
                                          Checked="Feature_Changed" Unchecked="Feature_Changed"/>
                         <!-- 번역본에서 말풍선 가져오기, 왼쪽 클릭에도 메뉴가 열림 -->
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
-                        <!-- 효과음 번역 실행 (풍선 밖 효과음이 Carrot 방식일 때만 보임 — MainWindow.Sfx.cs), 오른쪽 클릭 메뉴에 가리기 미리 편집 -->
-                        <ui:Button x:Name="BtnSfx" Content="🔊" Click="BtnSfx_Click" Padding="8,1" Margin="0,0,6,0" FontSize="12" Visibility="Collapsed" ToolTip="효과음 번역 실행">
+                        <!-- 효과음·글 번역 실행 (풍선 밖 효과음이 Carrot 방식이거나 제목·글 후보가 있을 때 보임 — MainWindow.Sfx.cs), 오른쪽 클릭 메뉴에 가리기 미리 편집 -->
+                        <ui:Button x:Name="BtnSfx" Content="🔊" Click="BtnSfx_Click" Padding="8,1" Margin="0,0,6,0" FontSize="12" Visibility="Collapsed" ToolTip="효과음·글 번역 실행">
                             <ui:Button.ContextMenu>
                                 <ContextMenu>
-                                    <MenuItem Header="효과음 번역 실행…" Click="BtnSfx_Click"/>
+                                    <MenuItem Header="효과음·글 번역 실행…" Click="BtnSfx_Click"/>
                                     <MenuItem Header="보내기 전 가리기 미리 편집…" Click="SfxPrepareMask_Click"/>
                                 </ContextMenu>
                             </ui:Button.ContextMenu>

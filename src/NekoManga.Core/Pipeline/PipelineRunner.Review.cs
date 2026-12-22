@@ -331,6 +331,10 @@ public partial class PipelineRunner
         public IReadOnlyList<TextBlockInfo> Blocks { get; set; } = Array.Empty<TextBlockInfo>();
         /// <summary>효과음 흐름: 이번 번역이 읽거나 지은 효과음 기록 (식자에 얹고 끝에 Off를 끔), 흐름이 아니거나 찾기 전에 실패했으면 null</summary>
         public SfxSidecar? SfxRecord { get; set; }
+        /// <summary>원고에서 번역하는 작업: 이번 번역이 읽거나 다시 쓴 이 쪽의 제목·그림 속 글 기록 (꺼졌으면 결과물을 쓰기 직전에 켬), 없거나 깨졌으면 null</summary>
+        public TextSidecar? TextRecord { get; set; }
+        /// <summary>얹을 제목·글 결과가 있거나 이번에 보낼 제목을 고른 쪽인지 — 블록이 없어도 식자 정보를 남김 (번역이 실패한 장은 빼고)</summary>
+        public bool TextLayers { get; set; }
         /// <summary>원본의 크기(px) — 2차의 번역 걸음이 그림을 읽을 때 적어 둔다(검열을 지운 그림도 원본과 크기가 같다). 식자가 원본을 크기만 보려고 다시 읽지 않는다. 0 = 모른다(번역하지 않는 다시 렌더링 — 그때는 원본에서 읽는다).</summary>
         public int SrcW { get; set; }
         public int SrcH { get; set; }

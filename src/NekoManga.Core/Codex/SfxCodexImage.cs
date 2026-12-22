@@ -13,6 +13,12 @@ public interface ISfxImageClient : IAsyncDisposable
     /// <exception cref="CodexException">턴 실패·만료·한도·시간 초과</exception>
     /// <exception cref="SfxImageRefusedException">그림 도구가 거절함</exception>
     Task<byte[]> GenerateAsync(string prompt, IReadOnlyList<byte[]> pngs, CancellationToken ct);
+
+    /// <summary>지시문·사용자 글과 그림 하나로 그림 없는 턴을 돌려 답 글을 받음 (나누기 단계) — 안 구현한 대역은 못 쓴다고 던짐</summary>
+    /// <param name="png">보낼 그림 (PNG 바이트, 원래 크기)</param>
+    /// <returns>최종 답 글 (앞뒤 공백 뗌)</returns>
+    /// <exception cref="CodexException">턴 실패·만료·한도·빈 답·시간 초과</exception>
+    Task<string> InspectAsync(string instructions, string prompt, byte[] png, CancellationToken ct) => throw new NotSupportedException();
 }
 
 /// <summary>그림 도구가 그림을 내지 않음</summary>
@@ -113,6 +119,59 @@ public sealed class SfxCodexImage : ISfxImageClient
             }
             // codex가 로그인 자리에 따로 남긴 그림을 지움
             DropSaved(threadId);
+        }
+    }
+
+    /// <summary>입력: 지시문·사용자 글·그림(PNG) / 반환: 그림을 보고 쓴 최종 답 글 — 그림 도구를 끈 임시 스레드의 턴 하나 (Carrot isolated runEphemeralTurn — 나누기 단계)</summary>
+    /// <exception cref="CodexException">턴 실패·만료·한도·빈 답·시간 초과</exception>
+    public async Task<string> InspectAsync(string instructions, string prompt, byte[] png, CancellationToken ct)
+    {
+        var rpc = _server.Rpc;
+        var thread = await rpc.RequestAsync("thread/start", new JsonObject
+        {
+            ["model"] = _model,
+            ["cwd"] = _server.WorkDir,
+            ["approvalPolicy"] = "never",
+            ["sandbox"] = "read-only",
+            ["baseInstructions"] = instructions,
+            ["developerInstructions"] = SfxCodexSession.DeveloperInstructions,
+            ["personality"] = "none",
+            ["ephemeral"] = true,
+            ["serviceName"] = "neko_manga",
+            ["config"] = CodexLaunch.TurnConfig(),
+        }, RpcWait, ct);
+        var threadId = Nested(thread, "thread", "id") ?? throw new CodexException(Loc.T("Codex가 스레드 id를 주지 않았다냥."), "thread/start");
+        try
+        {
+            var input = new JsonArray(
+                new JsonObject { ["type"] = "image", ["url"] = "data:image/png;base64," + Convert.ToBase64String(png), ["detail"] = "original" },
+                new JsonObject { ["type"] = "text", ["text"] = prompt, ["text_elements"] = new JsonArray() });
+            // effort는 Carrot 나누기 요청의 low
+            var turn = await rpc.RequestAsync("turn/start", new JsonObject { ["threadId"] = threadId, ["input"] = input, ["model"] = _model, ["effort"] = "low" }, RpcWait, ct);
+            var turnId = Nested(turn, "turn", "id") ?? throw new CodexException(Loc.T("Codex가 턴 id를 주지 않았다냥."), "turn/start");
+            try
+            {
+                // 그림 항목은 안 기다리고 턴 끝의 글 답만 봄
+                var done = await rpc.WaitNotificationAsync("turn/completed", p => Str(p, "threadId") == threadId && Nested(p, "turn", "id") == turnId, TurnWait, ct);
+                return SfxCodexSession.FinalText(done);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // 멈추면 턴을 끊어 달라고만 하고 답은 안 기다림
+                Forget(rpc.RequestAsync("turn/interrupt", new JsonObject { ["threadId"] = threadId, ["turnId"] = turnId }, CleanupWait, CancellationToken.None));
+                throw;
+            }
+        }
+        finally
+        {
+            // 임시 스레드 지우기 — 실패는 결과를 바꾸지 않고, 멈출 때는 안 기다림
+            var cleanup = rpc.RequestAsync("thread/delete", new JsonObject { ["threadId"] = threadId }, CleanupWait, CancellationToken.None);
+            if (ct.IsCancellationRequested) Forget(cleanup);
+            else
+            {
+                try { await cleanup; }
+                catch (Exception) { }
+            }
         }
     }
 

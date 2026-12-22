@@ -26,6 +26,8 @@
     <Content Include="TestData\koharu\*.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- 효과음 Codex 번역 요청의 기준값 (Carrot 377709c 원본을 Node로 돌려 지음 — 문맥 예산 사례는 입력 규칙과 해시만) -->
     <Content Include="TestData\sfx-codex\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 제목·그림 속 글 Codex 번역 요청의 기준값 (Carrot 2a1a92ae 영역 번역 길을 Node로 돌려 지음 — 문맥 예산 사례는 입력 규칙과 해시만) -->
+    <Content Include="TestData\text-codex\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

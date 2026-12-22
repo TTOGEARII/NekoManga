@@ -47,7 +47,7 @@ public static class SfxPending
     }
 
     /// <summary>후보가 블록에 숨는지 (Carrot: 교집합이 있고 후보 몫 0.16 이상이거나 블록 몫 0.4 이상)</summary>
-    private static bool Hides(SfxBox c, SfxBox b)
+    internal static bool Hides(SfxBox c, SfxBox b)
     {
         double iw = Math.Min(c.X + c.W, b.X + b.W) - Math.Max(c.X, b.X), ih = Math.Min(c.Y + c.H, b.Y + b.H) - Math.Max(c.Y, b.Y);
         if (iw <= 0 || ih <= 0) return false;
@@ -64,6 +64,11 @@ public static class SfxPending
         return [.. sc.Blocks.Where(b => !b.Sfx).Select(b => new SfxBox(b.X1 * 1000.0 / w, b.Y1 * 1000.0 / h, (b.X2 - b.X1) * 1000.0 / w, (b.Y2 - b.Y1) * 1000.0 / h))];
     }
 
+    /// <summary>식자 정보의 보이는 대사 블록 상자 (효과음·숨긴 블록은 뺌) — 글 후보를 가리는 대사 (창에서 보낸 글이 숨긴 대사는 안 가림)</summary>
+    /// <returns>상자들 (0~1000), 식자 정보가 없으면 빈 목록</returns>
+    internal static IReadOnlyList<SfxBox> ShownDialogueBoxes(LetterSidecar? sc) =>
+        DialogueBoxes(sc == null ? null : sc with { Blocks = [.. sc.Blocks.Where(b => !b.Hidden)] });
+
     /// <summary>한 쪽의 대기 후보 (기록과 식자 정보를 읽음)</summary>
     /// <returns>대기 후보, 기록이 없으면 빈 목록</returns>
     /// <exception cref="IOException">기록을 못 읽음</exception>
@@ -78,8 +83,8 @@ public static class SfxPending
     internal static LetterSidecar? LetterOf(string outPath, string source) =>
         LetterSidecar.LoadRecord(outPath) is { } sc && sc.BelongsTo(source) ? sc : null;
 
-    /// <summary>쪽 판 — 식자 정보·식자 전 원고·검열 제거 전 원고·마스크 기록·효과음 기록(판 칸은 뺌)으로 지은 지문</summary>
-    /// <remarks>볼 때마다 셈하고 기록에 적지 않음. 창을 연 때와 [시작] 때의 값이 다르면 그사이 쪽이 바뀐 것</remarks>
+    /// <summary>쪽 판 — 식자 정보·식자 전 원고·검열 제거 전 원고·마스크 기록·효과음 기록(판 칸은 뺌)·글 기록(있을 때만)으로 지은 지문</summary>
+    /// <remarks>볼 때마다 셈하고 기록에 적지 않음. 창을 연 때와 [시작] 때의 값이 다르면 그사이 쪽이 바뀐 것 (작업 끝 제목 걸음이 쓴 글 기록 포함)</remarks>
     /// <returns><c>page-v1:</c> + SHA-256</returns>
     public static string Revision(string outPath)
     {
@@ -89,6 +94,9 @@ public static class SfxPending
             .Append("pre:").Append(StampOf(MaskSidecar.PrePathFor(outPath))).Append('\n')
             .Append("mask:").Append(ContentOf(MaskSidecar.JsonPathFor(outPath), null)).Append('\n')
             .Append("sfx:").Append(ContentOf(SfxSidecar.JsonPathFor(outPath), nameof(SfxSidecar.Revision)));
+        // 글 기록은 있을 때만 셈 (없으면 판에 안 듦)
+        var text = TextSidecar.JsonPathFor(outPath);
+        if (File.Exists(text)) parts.Append('\n').Append("text:").Append(ContentOf(text, null));
         return "page-v1:" + Hex(Encoding.UTF8.GetBytes(parts.ToString()));
     }
 

@@ -2,8 +2,8 @@ using OpenCvSharp;
 
 namespace NekoManga.Core.Pipeline;
 
-/// <summary>한 쪽의 효과음 — 지운 조각과 결과 블록의 생성 그림·글꼴로 그린 글 (base 좌표로 옮겨 쪽 안쪽만 잘라 둔 것)</summary>
-/// <remarks>둘은 따로 얹음 (조각은 쪽 단위, 그림은 블록 단위). 조각은 만들 때의 base 크기가 다르면 비율로 옮기고,
+/// <summary>한 쪽의 효과음·글(제목·그림 속 글) — 지운 조각과 결과 블록의 생성 그림·글꼴로 그린 글 (base 좌표로 옮겨 쪽 안쪽만 잘라 둔 것)</summary>
+/// <remarks>둘은 따로 얹음 (조각은 쪽 단위, 그림은 블록 단위), 효과음과 글을 합치면 둘 다 효과음 다음에 글. 조각은 만들 때의 base 크기가 다르면 비율로 옮기고,
 /// 그림은 켜져 있고 만들 때의 원문·번역이 지금 블록과 같을 때만 블록 상자를 꽉 채워 늘림 (Carrot과 같음), 쓸 그림이 없는 블록은 번역 글을 글꼴로 그림 (<see cref="SfxText"/>). 쪽 밖으로 나간 부분은 잘라 버림</remarks>
 public sealed class SfxOverlay : IDisposable
 {
@@ -14,22 +14,22 @@ public sealed class SfxOverlay : IDisposable
 
     private SfxOverlay() { }
 
-    /// <summary>결과 파일 옆의 효과음 기록을 읽어 얹을 것을 지음 (결과 창이 쪽을 읽을 때)</summary>
+    /// <summary>결과 파일 옆의 효과음·글 기록을 읽어 합친 얹을 것을 지음 (결과 창이 쪽을 읽을 때)</summary>
     /// <param name="outPath">결과 파일 경로</param>
     /// <param name="source">원고 경로</param>
     /// <param name="rawBase">식자 전 원고 (BGR, 조각·손질 없음)</param>
-    /// <returns>얹을 것 (호출자가 해제), 기록이 없거나 남의 것·깨짐·꺼짐이거나 얹을 것이 없으면 null</returns>
+    /// <returns>얹을 것 (호출자가 해제), 두 기록이 다 없거나 남의 것·깨짐·꺼짐이거나 얹을 것이 없으면 null</returns>
     /// <param name="font">글꼴로 그리는 블록의 글꼴, 없으면 기본</param>
     /// <exception cref="IOException">기록·그림이 끝내 쥐여 있음</exception>
     public static SfxOverlay? ForPage(string outPath, string source, Mat rawBase, string? font = null)
     {
         SfxSidecar? record;
         try { record = SfxSidecar.Load(outPath, source); }
-        catch (InvalidDataException) { return null; }   // 깨진 기록은 그리는 길에선 없는 셈
-        return Load(SfxFiles.ForOut(outPath), record, rawBase, font);
+        catch (InvalidDataException) { record = null; }   // 깨진 기록은 그리는 길에선 없는 셈 (글 기록은 따로 봄)
+        return WithText(Load(SfxFiles.ForOut(outPath), record, rawBase, font), SfxFiles.ForOut(outPath, TextSidecar.FilesKind), source, rawBase, font);
     }
 
-    /// <summary>기록의 지운 조각·생성 그림을 읽음</summary>
+    /// <summary>효과음 기록의 지운 조각·생성 그림을 읽음</summary>
     /// <param name="files">이 쪽의 효과음 파일 자리</param>
     /// <param name="record">이 쪽의 효과음 기록 (주인은 부르는 쪽이 봄), 없으면 null</param>
     /// <param name="rawBase">조각·손질을 얹기 전 base (BGR)</param>
@@ -38,19 +38,50 @@ public sealed class SfxOverlay : IDisposable
     internal static SfxOverlay? Load(SfxFiles files, SfxSidecar? record, Mat rawBase, string? font = null) =>
         Load(files, record, rawBase, RetouchSidecar.LockRetries, RetouchSidecar.LockWaitMs, font);
 
-    /// <summary>기록의 지운 조각·생성 그림을 읽음 (쥐인 파일은 잠깐 기다렸다 다시 읽음)</summary>
+    /// <summary>효과음 기록의 지운 조각·생성 그림을 읽음 (쥐인 파일은 잠깐 기다렸다 다시 읽음)</summary>
     /// <param name="retries">쥐여 있을 때 다시 읽어 볼 횟수</param>
     /// <param name="waitMs">다시 읽기 전에 쉬는 시간</param>
     internal static SfxOverlay? Load(SfxFiles files, SfxSidecar? record, Mat rawBase, int retries, int waitMs, string? font = null)
     {
         // 기록이 없거나 꺼진 쪽은 안 얹음
-        if (record == null || record.Off || rawBase.Empty()) return null;
+        if (record == null || record.Off) return null;
+        return Build(files, record.ErasePatches, record.Blocks, rawBase, retries, waitMs, font);
+    }
+
+    /// <summary>글 기록(제목·그림 속 글)의 지운 조각·생성 그림을 읽음 — 효과음과 같은 규칙</summary>
+    /// <param name="files">이 쪽의 글 파일 자리 (Kind "text")</param>
+    /// <param name="record">이 쪽의 글 기록 (주인은 부르는 쪽이 봄), 없으면 null</param>
+    /// <param name="rawBase">조각·손질을 얹기 전 base (BGR)</param>
+    /// <param name="font">글꼴로 그리는 블록의 글꼴, 없으면 기본</param>
+    /// <returns>얹을 것 (호출자가 해제), 기록이 없거나 꺼졌거나 하나도 없으면 null</returns>
+    /// <exception cref="IOException">조각·그림 파일이 끝내 쥐여 있음</exception>
+    internal static SfxOverlay? LoadText(SfxFiles files, TextSidecar? record, Mat rawBase, string? font = null)
+    {
+        // 기록이 없거나 꺼진 쪽(번역본 가져오기)은 안 얹음
+        if (record == null || record.Off) return null;
+        return Build(files, record.ErasePatches, record.Blocks, rawBase, RetouchSidecar.LockRetries, RetouchSidecar.LockWaitMs, font);
+    }
+
+    /// <summary>지운 조각·결과 블록을 얹을 조각·그림으로 지음 (효과음·글이 같이 씀)</summary>
+    /// <param name="files">이 쪽의 그 종류 파일 자리</param>
+    /// <param name="patches">지운 조각 (쌓인 차례)</param>
+    /// <param name="blocks">결과 블록 (기록 차례)</param>
+    /// <param name="rawBase">조각·손질을 얹기 전 base (BGR)</param>
+    /// <param name="retries">쥐여 있을 때 다시 읽어 볼 횟수</param>
+    /// <param name="waitMs">다시 읽기 전에 쉬는 시간</param>
+    /// <param name="font">글꼴로 그리는 블록의 글꼴, 없으면 기본</param>
+    /// <returns>얹을 것 (호출자가 해제), 하나도 없으면 null</returns>
+    /// <exception cref="IOException">조각·그림 파일이 끝내 쥐여 있음</exception>
+    private static SfxOverlay? Build(SfxFiles files, IReadOnlyList<SfxErasePatch> patches, IReadOnlyList<SfxBlock> blocks, Mat rawBase, int retries, int waitMs, string? font)
+    {
+        // 그림이 비면 안 얹음
+        if (rawBase.Empty()) return null;
         int w = rawBase.Width, h = rawBase.Height;
         var o = new SfxOverlay();
         try
         {
             // 지운 조각은 쌓인 차례로, 만들 때의 base 크기가 다르면 비율로 옮김
-            foreach (var p in record.ErasePatches)
+            foreach (var p in patches)
             {
                 var at = p.BaseW == w && p.BaseH == h ? new Rect(p.X, p.Y, p.W, p.H) : Scaled(p, w, h);
                 if (at is not { } rect || Visible(rect, w, h) == null) continue;
@@ -60,7 +91,7 @@ public sealed class SfxOverlay : IDisposable
                 o._patches.Add(Place(piece, rect, w, h));
             }
             // 생성 그림은 켜져 있고 만들 때의 글이 지금 블록과 같을 때만 (Carrot getActiveGeneratedLettering), 아니면 글꼴로 — 기록 차례대로
-            foreach (var b in record.Blocks)
+            foreach (var b in blocks)
             {
                 if (b.Layer is not { Enabled: true } layer || layer.SourceText != b.SourceText || layer.Translation != b.Translation)
                 {
@@ -77,6 +108,43 @@ public sealed class SfxOverlay : IDisposable
         if (o.Count > 0) return o;
         o.Dispose();
         return null;
+    }
+
+    /// <summary>효과음과 글의 얹을 것을 하나로 합침 — 지운 조각·그림 모두 효과음 다음에 글</summary>
+    /// <param name="sfx">효과음 얹을 것 (맡아 놓음), 없으면 null</param>
+    /// <param name="text">글 얹을 것 (맡아 놓음), 없으면 null</param>
+    /// <returns>합친 것 (호출자가 해제), 둘 다 없으면 null</returns>
+    internal static SfxOverlay? Merge(SfxOverlay? sfx, SfxOverlay? text)
+    {
+        // 한쪽만 있으면 그것
+        if (text == null) return sfx;
+        if (sfx == null) return text;
+        // 글의 조각·그림을 효과음 뒤로 옮김 (그림은 옮기기만 — 놓는 것은 합친 쪽)
+        sfx._patches.AddRange(text._patches);
+        sfx._layers.AddRange(text._layers);
+        text._patches.Clear();
+        text._layers.Clear();
+        return sfx;
+    }
+
+    /// <summary>효과음 얹을 것에 이 쪽의 글 기록을 더함</summary>
+    /// <param name="sfx">효과음 얹을 것 (맡아 놓음), 없으면 null</param>
+    /// <param name="files">이 쪽의 글 파일 자리 (Kind "text")</param>
+    /// <param name="source">원고 경로 (글 기록의 주인을 봄)</param>
+    /// <param name="rawBase">조각·손질을 얹기 전 base (BGR)</param>
+    /// <param name="font">글꼴로 그리는 블록의 글꼴, 없으면 기본</param>
+    /// <returns>합친 것 (호출자가 해제), 둘 다 없으면 null</returns>
+    /// <exception cref="IOException">글 기록·그림이 끝내 쥐여 있음</exception>
+    internal static SfxOverlay? WithText(SfxOverlay? sfx, SfxFiles files, string source, Mat rawBase, string? font)
+    {
+        try
+        {
+            TextSidecar? record;
+            try { record = TextSidecar.Load(files.Json, source, RetouchSidecar.LockRetries, RetouchSidecar.LockWaitMs); }
+            catch (InvalidDataException) { record = null; }   // 깨진 글 기록은 그리는 길에선 없는 셈
+            return Merge(sfx, LoadText(files, record, rawBase, font));
+        }
+        catch { sfx?.Dispose(); throw; }
     }
 
     /// <summary>생성 그림과 글꼴로 그린 글만 떠 둠 (뒤에서 그리는 동안 이 쪽의 것을 놓아도 쓰게)</summary>

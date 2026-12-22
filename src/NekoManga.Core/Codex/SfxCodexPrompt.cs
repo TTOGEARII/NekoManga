@@ -23,7 +23,7 @@ public static partial class SfxCodexPrompt
     private const string GlossaryHeaderOther = "Use glossary source terms and aliases for identity and meaning. Stored target values may come from an earlier target language: reuse one exactly only when it is already written in the requested target language; otherwise translate or localize it into the requested target language.";
     private const string CharacterHeaderKo = "Character/name memory. Keep names and speech style consistent when translating dialogue.";
     private const string CharacterHeaderOther = "Character/name memory. Stored display and target names may come from an earlier target language; use them as identity hints and render names and dialogue in the requested target language.";
-    private const string AutoSourceLine = "Automatically identify the source language from the supplied visible text or source strings, separately for mixed-language passages. Do not assume Japanese or any other fixed language. Preserve the original wording when transcribing; translate into the requested target language. Infer reading order from the actual writing and layout.";
+    internal const string AutoSourceLine = "Automatically identify the source language from the supplied visible text or source strings, separately for mixed-language passages. Do not assume Japanese or any other fixed language. Preserve the original wording when transcribing; translate into the requested target language. Infer reading order from the actual writing and layout.";
 
     private static readonly string[] SystemLines =
     [
@@ -34,7 +34,7 @@ public static partial class SfxCodexPrompt
         "Render ordinary speech, captions, labels, and notes in natural horizontal Korean by default.",
     ];
 
-    private static readonly string[] TaskLines =
+    internal static readonly string[] TaskLines =
     [
         "Task",
         "You are given Image 1, a user-selected crop from a Japanese manga page, plus Image 2, the original full page for context.",
@@ -149,7 +149,7 @@ public static partial class SfxCodexPrompt
         : JsText.Stringify(hint) + " (independent reading; reconcile with Image 1 and preserve supported repetition)";
 
     /// <summary>입력: (예산을 지난) 문맥·번역 언어가 한국어인가 / 반환: 작품 문맥 줄들 (Carrot buildWorkContextSection, regionCropMode)</summary>
-    private static IEnumerable<string> WorkContext(SfxCodexContext c, bool targetKo)
+    internal static IEnumerable<string> WorkContext(SfxCodexContext c, bool targetKo)
     {
         yield return "Work glossary and story memory";
         yield return "Use these notes only as translation context for the visible Japanese inside Image 1.";
@@ -194,7 +194,7 @@ public static partial class SfxCodexPrompt
     /// <summary>문맥 예산 (Carrot prunePromptWorkContextForBudget — From이 짓는 문맥에서 걸리는 갈래만)</summary>
     /// <returns>남는 자리가 2,048 토큰 아래면 앞 쪽 요지 → 용어집 → 말투 없는 인물 차례로 뺀 문맥</returns>
     /// <exception cref="InvalidOperationException">다 빼도 모자란데 지침이나 말투 있는 인물이 있을 때</exception>
-    private static SfxCodexContext Budget(SfxCodexContext ctx)
+    internal static SfxCodexContext Budget(SfxCodexContext ctx)
     {
         var c = ctx;
         if (Headroom(c) < BudgetMinHeadroom && c.Story.Count > 0) c = c with { Story = [] };
@@ -244,7 +244,7 @@ public static partial class SfxCodexPrompt
     private static partial Regex LineBreaks();
 
     /// <summary>요청 글의 언어 (Carrot resolvePromptLanguageProfile)</summary>
-    private sealed record Language(string Source, string SourceBase, string TargetBase, string SourceName, string TargetName)
+    internal sealed record Language(string Source, string SourceBase, string TargetBase, string SourceName, string TargetName)
     {
         private static readonly Dictionary<string, string> Names = new(StringComparer.Ordinal)
         {

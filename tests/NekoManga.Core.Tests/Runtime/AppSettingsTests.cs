@@ -750,6 +750,56 @@ public class AppSettingsTests
         Assert.Equal("Review", LoadJson(t, "{\"SfxMode\": \"Review\"}").SfxMode);
     }
 
+    // ── 제목 자동 번역 (2026-12-19) — 설정은 켬이 기본, 작업마다의 판정은 파일에 안 남김 ──
+
+    [Fact]
+    public void Defaults_TitleAutoTranslate_On()
+    {
+        // 사용자 결정: 기본으로 켬 — 이 칸이 없는 옛 설정 파일을 읽어도 켜진 채 (판을 안 올림)
+        using var t = new TempDir();
+        Assert.True(new AppSettings().TitleAutoTranslate);
+        Assert.True(LoadJson(t, "{\"SfxSendMask\": true}").TitleAutoTranslate);
+    }
+
+    [Fact]
+    public void TitleAutoOn_NotSerialized()
+    {
+        // 작업 시작 때 메인 창이 로그인을 보고 넣는 값 — 파일에 남으면 다음 작업이 로그인을 안 보고 자동으로 보냄
+        using var t = new TempDir();
+        var path = t.At("settings.json");
+
+        SaveTo(new AppSettings { TitleAutoOn = true }, path);
+
+        Assert.DoesNotContain(nameof(AppSettings.TitleAutoOn), File.ReadAllText(path));
+        Assert.False(LoadJson(t, "{\"TitleAutoOn\": true}").TitleAutoOn);
+    }
+
+    // ── 제목이 원본과 안 맞아도 넣기 — 설정은 켬이 기본 ──
+
+    [Fact]
+    public void Defaults_TitlePlaceUnfitted_On()
+    {
+        // 사용자 결정: 기본으로 켬 — 이 칸이 없는 옛 설정 파일을 읽어도 켜진 채 (판을 안 올림)
+        using var t = new TempDir();
+        Assert.True(new AppSettings().TitlePlaceUnfitted);
+        Assert.True(LoadJson(t, "{\"TitleAutoTranslate\": false}").TitlePlaceUnfitted);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TitlePlaceUnfitted_SavedAndReadBack(bool on)
+    {
+        // 고른 값이 파일에 적히고 다음 실행에 그대로 읽힘
+        using var t = new TempDir();
+        var path = t.At("settings.json");
+
+        SaveTo(new AppSettings { TitlePlaceUnfitted = on }, path);
+
+        Assert.Equal(on, LoadFrom(path).TitlePlaceUnfitted);
+        Assert.Equal(on, System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?[nameof(AppSettings.TitlePlaceUnfitted)]?.GetValue<bool>());
+    }
+
     // ── 글자 지운 자리 다시 그리기(TextRegen, 2026-11-26) — 검열 재생성(Regen*)과 따로 두는 칸 ──
 
     [Fact]

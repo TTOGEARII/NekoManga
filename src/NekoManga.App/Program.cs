@@ -37,13 +37,16 @@ public static class Program
             return;
         }
 
-        // 전체 파이프라인을 창 없이 돌림 (E2E 시험용): NekoManga.exe --run <이미지…>
+        // 전체 파이프라인을 창 없이 돌림 (E2E 시험용): NekoManga.exe [--title-auto] --run <이미지…>
         // 지금 settings.json 그대로 돌리고 단계별 진행을 <첫이미지>.runlog.txt에 남김
+        // --title-auto: 제목 자동 후보를 글 기록에 남김 (앱은 작업 시작 때 로그인을 보고 켬) — 파일 목록은 `--`에서 끝나니 --run 앞이나 파일들 뒤에 둠
         var runIdx = Array.IndexOf(args, "--run");
         if (runIdx >= 0 && runIdx + 1 < args.Length)
         {
             var files = args.Skip(runIdx + 1).TakeWhile(a => !a.StartsWith("--")).ToList();
             var s = NekoManga.Core.AppSettings.Load();
+            // 제목 자동 후보 기록을 켬
+            if (args.Contains("--title-auto")) s.TitleAutoOn = true;
             var log = new StreamWriter(files[0] + ".runlog.txt", false, System.Text.Encoding.UTF8) { AutoFlush = true };
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var progress = new Progress<NekoManga.Core.Pipeline.PageProgress>(p =>
@@ -159,6 +162,98 @@ public static class Program
                 state = outcome.State.ToString(), outcome.Translated, outcome.Drawn, outcome.Remaining, outcome.Error, outcome.Warnings, pending, sent = commit.Selected.Sum(p => p.Targets.Count),
                 seconds = sw.Elapsed.TotalSeconds, blocks,
             }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            return;
+        }
+        //   --text-run <최대 수> <원고…>   번역이 끝난 쪽들의 자동 제목 후보를 진짜 Codex로 번역·그림 (작업 끝 제목 걸음 그대로, 창 없이 — 보낼 것 앞에서부터 최대 수까지)
+        //   → <첫 원고>.textrun.json(끝 상태·경고·보낸 것·끝난 블록)·진행 줄 .textrun.log + 블록마다 결과물의 그 자리 조각 <원고>.<블록 id>.result.png (창 없음·설정 저장 없음)
+        //   자동 후보는 먼저 `--title-auto --run`으로 글 기록에 남겨 둠. 보낼 것이 없으면 실행 없이, 실행이 던져도 JSON은 씀 (진짜 계정 — 먼저 묻기)
+        var textRunIdx = Array.IndexOf(args, "--text-run");
+        if (textRunIdx >= 0 && textRunIdx + 2 < args.Length)
+        {
+            int limit = int.Parse(args[textRunIdx + 1]);
+            // 같은 쪽을 두 번 넘겨도 한 번만 (같은 제목을 두 번 보내지 않게)
+            var files = args.Skip(textRunIdx + 2).Where(a => !a.StartsWith("--")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var s = NekoManga.Core.AppSettings.Load();
+            var pages = files.Select((f, i) => new NekoManga.Core.Pipeline.SfxPageRef(NekoManga.Core.Pipeline.PipelineRunner.OutputPathFor(s, f), f, i)).ToList();
+            var pending = NekoManga.Core.Pipeline.TextSendRun.AutoSends(pages);
+            var sends = pending.Take(limit).ToList();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            // 진행 줄은 <첫 원고>.textrun.log에 바로 씀 (멈춘 실행도 남게)
+            var log = new StreamWriter(files[0] + ".textrun.log", false, System.Text.Encoding.UTF8) { AutoFlush = true };
+            void Line(string text)
+            {
+                lock (log)
+                    try { log.WriteLine($"[{sw.Elapsed:mm\\:ss}] {text}"); }
+                    catch (ObjectDisposedException) { }   // 다 쓴 뒤에 늦게 온 진행 줄은 버림
+            }
+            Line($"pages={pages.Count} pendingAuto={pending.Count} sending={sends.Count}");
+            NekoManga.Core.Pipeline.TextRunOutcome? outcome = null;
+            string? thrown = null;
+            // 보낼 것이 없으면 실행하지 않음
+            if (sends.Count > 0)
+            {
+                try
+                {
+                    var masks = NekoManga.Core.Pipeline.TextSendRun.StoreMasks(s, sends.Select(x => x.Page.Source).Distinct(StringComparer.OrdinalIgnoreCase));
+                    outcome = new NekoManga.Core.Pipeline.TextSendRun().RunAsync(s, pages, sends, NekoManga.Core.Pipeline.TextRunOptions.From(s, image: true, eraseSource: true, masks),
+                        new Progress<string>(Line), CancellationToken.None).GetAwaiter().GetResult();
+                }
+                catch (Exception ex) { thrown = ex.GetType().Name + ": " + ex.Message; }   // 던져도 보고는 씀
+            }
+            double seconds = sw.Elapsed.TotalSeconds;
+            Line(outcome is { } o ? $"done={o.Done} refused={o.Refused} failed={o.Failed} stopped={o.Stopped} error={o.Error ?? "-"}" : thrown != null ? "thrown: " + thrown : "nothing sent");
+            var results = new List<object>();
+            // 끝난 블록을 글 기록에서 읽어 적고 결과물의 그 자리 조각을 남김
+            foreach (var pg in pages)
+            {
+                string name = Path.GetFileName(pg.Source);
+                try
+                {
+                    var record = NekoManga.Core.Pipeline.TextSidecar.Load(pg.OutPath, pg.Source);
+                    // 끝난 블록이나 결과물이 없는 쪽은 적을 것이 없음
+                    if (record == null || record.Blocks.Count == 0 || !File.Exists(pg.OutPath)) continue;
+                    // 종류만 찾으므로 대사 상자는 안 넘김
+                    var candidates = NekoManga.Core.Pipeline.TextPending.Of(record, []);
+                    // 그림 파일 이름은 효과음 기록과 같은 꼴 (SfxFiles는 Core의 internal이라 여기서 지음)
+                    string neko = Path.Combine(Path.GetDirectoryName(pg.OutPath)!, ".neko"), stem = Path.GetFileNameWithoutExtension(pg.OutPath);
+                    // 결과물은 따로 읽음 — 못 읽어도 블록은 적음
+                    OpenCvSharp.Mat? result = null;
+                    try { result = NekoManga.Core.ImgIo.Read(pg.OutPath, OpenCvSharp.ImreadModes.Color); }
+                    catch (Exception ex) { results.Add(new { page = name, error = "result image: " + ex.GetType().Name + ": " + ex.Message }); }
+                    using (result)
+                        foreach (var b in record.Blocks)
+                        {
+                            string layer = $"{stem}.text-layer-{b.Id}.png", erase = $"{stem}.text-erase-{b.Id}.png", cropPath = $"{pg.Source}.{b.Id}.result.png";
+                            // 블록부터 적고 조각은 써진 때만 이름을 채움
+                            var entry = new Dictionary<string, object?>
+                            {
+                                ["page"] = name, ["Id"] = b.Id, ["RegionId"] = b.RegionId, ["Kind"] = candidates.FirstOrDefault(c => c.RegionId == b.RegionId)?.Kind, ["Box"] = b.Box,
+                                ["SourceText"] = b.SourceText, ["Translation"] = b.Translation, ["erased"] = record.ErasePatches.Any(e => e.Id == b.Id),
+                                ["layerPng"] = File.Exists(Path.Combine(neko, layer)) ? layer : null, ["erasePng"] = File.Exists(Path.Combine(neko, erase)) ? erase : null, ["crop"] = null,
+                            };
+                            results.Add(entry);
+                            // 결과물을 못 읽었으면 조각은 안 남김
+                            if (result == null || result.Empty()) continue;
+                            int x1 = Math.Max(0, (int)(b.Box.X * result.Width / 1000) - 16), y1 = Math.Max(0, (int)(b.Box.Y * result.Height / 1000) - 16);
+                            int x2 = Math.Min(result.Width, (int)((b.Box.X + b.Box.W) * result.Width / 1000) + 16), y2 = Math.Min(result.Height, (int)((b.Box.Y + b.Box.H) * result.Height / 1000) + 16);
+                            // 상자가 비면 조각은 안 남김
+                            if (x2 <= x1 || y2 <= y1) continue;
+                            using var crop = new OpenCvSharp.Mat(result, new OpenCvSharp.Rect(x1, y1, x2 - x1, y2 - y1));
+                            if (NekoManga.Core.ImgIo.TryWrite(cropPath, crop)) entry["crop"] = Path.GetFileName(cropPath);
+                        }
+                }
+                catch (Exception ex) { results.Add(new { page = name, error = ex.GetType().Name + ": " + ex.Message }); }   // 한 쪽을 못 읽어도 나머지 쪽은 적음
+            }
+            File.WriteAllText(files[0] + ".textrun.json", System.Text.Json.JsonSerializer.Serialize(new
+            {
+                ran = sends.Count > 0, Done = outcome?.Done ?? 0, Refused = outcome?.Refused ?? 0, Failed = outcome?.Failed ?? 0, Stopped = outcome?.Stopped ?? false,
+                Error = outcome?.Error, Warnings = outcome?.Warnings ?? Array.Empty<string>(), exception = thrown,
+                pendingAuto = pending.Count, sent = sends.Count,
+                sends = sends.Select(x => new { page = Path.GetFileName(x.Page.Source), x.RegionId, x.Kind, x.Box, x.RecognizedText }),
+                seconds, results,
+            }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            Line("TEXT RUN OK");
+            lock (log) log.Dispose();
             return;
         }
         //   --sfx-image <safe|carrot> <원고> <x,y,w,h (0~1000)> <원문> <번역>   진짜 Codex 그림 도구로 효과음 그림 하나 (사용량이 듦 — 먼저 묻기)

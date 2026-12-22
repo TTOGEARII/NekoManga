@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-        Title="효과음 번역 실행" Width="1320" Height="880" MinWidth="960" MinHeight="620"
+        Title="효과음·글 번역 실행" Width="1320" Height="880" MinWidth="960" MinHeight="620"
         WindowStartupLocation="CenterOwner" ExtendsContentIntoTitleBar="True"
         WindowBackdropType="None" WindowCornerPreference="Round"
         Background="{DynamicResource NekoBg}" PreviewKeyDown="Window_PreviewKeyDown">
@@ -38,11 +38,42 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- 칩: 한 종류만 골라 보기 (BasedOn 없이 템플릿째 — WPF-UI의 밝은 테마가 딸려 오지 않게) -->
+        <Style x:Key="Chip" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource NekoText}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" CornerRadius="11" BorderThickness="1.5" BorderBrush="{DynamicResource NekoStroke}" Background="Transparent" Padding="11,2,11,3">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#18808080"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NekoStroke}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource NekoBg}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </ui:FluentWindow.Resources>
     <Grid>
         <Rectangle Fill="{DynamicResource MangaDots}" IsHitTestVisible="False"/>
         <DockPanel>
-            <ui:TitleBar DockPanel.Dock="Top" Title="효과음 번역 실행">
+            <ui:TitleBar x:Name="BarTitle" DockPanel.Dock="Top" Title="효과음·글 번역 실행">
                 <ui:TitleBar.Icon>
                     <ui:ImageIcon Source="{DynamicResource NekoLogo}"/>
                 </ui:TitleBar.Icon>
@@ -60,11 +91,11 @@
                             <TextBlock Text="결과 형태" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}" Margin="0,0,8,0"/>
                             <RadioButton MinWidth="0" x:Name="RbText" Content="텍스트" IsChecked="True" GroupName="sfxOutput" Margin="0,0,10,0" VerticalAlignment="Center"
                                          Foreground="{DynamicResource NekoText}"/>
-                            <RadioButton MinWidth="0" x:Name="RbImage" Content="효과음 이미지" GroupName="sfxOutput" Margin="0,0,20,0" VerticalAlignment="Center"
+                            <RadioButton MinWidth="0" x:Name="RbImage" Content="이미지" GroupName="sfxOutput" Margin="0,0,20,0" VerticalAlignment="Center"
                                          Foreground="{DynamicResource NekoText}"
-                                         ToolTip="번역한 효과음을 원문 글자 모양을 닮은 그림으로 그린다냥.&#10;· 효과음 하나에 30초쯤 걸리고 ChatGPT 사용량이 든다냥"/>
+                                         ToolTip="번역한 효과음·글을 원문 글자 모양을 닮은 그림으로 그린다냥.&#10;· 하나에 30초쯤 걸리고 ChatGPT 사용량이 든다냥"/>
                             <ui:ToggleSwitch x:Name="SwErase" Content="원문 지우기" Margin="0,0,20,0" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}"
-                                             ToolTip="번역한 효과음의 원문 글자를 작업 끝에 지운다냥.&#10;· 못 지운 효과음은 원문 위에 번역을 얹은 채 남는다냥"/>
+                                             ToolTip="번역한 효과음·글의 원문 글자를 지운다냥.&#10;· 못 지운 효과음은 번역을 원문 위에 얹고, 못 지운 제목·글은 원문 그대로 둔다냥"/>
                             <CheckBox x:Name="ChkSaveDefault" Content="다음 번역의 기본값으로 저장" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}"/>
                         </WrapPanel>
                         <TextBlock x:Name="TxtBlocked" Foreground="{DynamicResource NekoHint}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
@@ -72,20 +103,28 @@
                 </DockPanel>
             </Border>
 
-            <!-- 위: 보기 스위치·요약·한꺼번에 고르기 -->
+            <!-- 위: 보기 스위치·칩·요약·한꺼번에 고르기·되돌리기 -->
             <Border DockPanel.Dock="Top" Padding="16,8" BorderBrush="{DynamicResource NekoStroke}" BorderThickness="0,0,0,2">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <ui:Button x:Name="BtnAll" Content="전체 선택" Click="BtnAll_Click" Padding="12,4"/>
                         <ui:Button x:Name="BtnNone" Content="전체 해제" Click="BtnNone_Click" Padding="12,4" Margin="8,0,0,0"/>
+                        <ui:Button x:Name="BtnRevert" Content="원문으로 되돌리기" Click="BtnRevert_Click" Padding="12,4" Margin="8,0,0,0" ToolTipService.ShowOnDisabled="True"
+                                   ToolTip="고른 끝난 제목·글의 번역을 빼고 원문으로 되돌린다냥.&#10;· 다음 작업부터는 자동으로 다시 보내지 않는다냥"/>
                         <ui:Button x:Name="BtnReset" Content="초기화" Click="BtnReset_Click" Padding="12,4" Margin="8,0,0,0" ToolTipService.ShowOnDisabled="True"
-                                   ToolTip="이 화에서 지우거나 뺀 효과음 후보를 다시 보인다냥.&#10;· 고친 상자와 번역 결과는 그대로다냥"/>
+                                   ToolTip="이 화에서 지우거나 뺀 후보를 다시 보인다냥.&#10;· 고친 상자·종류와 번역 결과는 그대로다냥"/>
                     </StackPanel>
                     <WrapPanel x:Name="PnlView" VerticalAlignment="Center">
                         <ui:ToggleSwitch x:Name="SwAllPages" Content="전체 페이지 표시" Margin="0,0,20,0" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}"
                                          Click="SwAllPages_Click"/>
                         <ui:ToggleSwitch x:Name="SwShowResult" Content="번역문 표시" Margin="0,0,24,0" VerticalAlignment="Center" Foreground="{DynamicResource NekoText}"
                                          Click="SwShowResult_Click"/>
+                        <!-- 칩: 보이는 종류 (효과음 칩은 Review 창에만 — 코드가 숨김) -->
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,18,0">
+                            <RadioButton x:Name="ChipAll" Style="{StaticResource Chip}" GroupName="sfxChip" Content="모두" IsChecked="True"/>
+                            <RadioButton x:Name="ChipSfx" Style="{StaticResource Chip}" GroupName="sfxChip" Content="효과음"/>
+                            <RadioButton x:Name="ChipText" Style="{StaticResource Chip}" GroupName="sfxChip" Content="제목·글"/>
+                        </StackPanel>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock x:Name="TxtSummary" Foreground="{DynamicResource NekoText}" FontWeight="SemiBold"/>
                             <TextBlock x:Name="TxtSelected" Foreground="{DynamicResource NekoHint}" FontSize="11"/>
@@ -121,10 +160,17 @@
                     <Rectangle Fill="{DynamicResource MangaGrid}" IsHitTestVisible="False"/>
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="12,8,12,0">
+                            <!-- 범례: 칸의 색은 코드의 상자 붓 그대로 (효과음은 Review 창에만) -->
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border Width="15" Height="10" BorderBrush="#E5484D" BorderThickness="2" Background="#30E5484D" VerticalAlignment="Center"/>
-                                <TextBlock Text="포함" Foreground="{DynamicResource NekoText}" Margin="5,0,12,0" VerticalAlignment="Center"/>
-                                <Border Width="15" Height="10" BorderBrush="#8B8D98" BorderThickness="2" Background="#248B8D98" VerticalAlignment="Center"/>
+                                <StackPanel x:Name="PnlLegSfx" Orientation="Horizontal">
+                                    <Border x:Name="LegSfx" Width="15" Height="10" BorderThickness="2" VerticalAlignment="Center"/>
+                                    <TextBlock Text="효과음" Foreground="{DynamicResource NekoText}" Margin="5,0,12,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <Border x:Name="LegTitle" Width="15" Height="10" BorderThickness="2" VerticalAlignment="Center"/>
+                                <TextBlock Text="제목" Foreground="{DynamicResource NekoText}" Margin="5,0,12,0" VerticalAlignment="Center"/>
+                                <Border x:Name="LegArt" Width="15" Height="10" BorderThickness="2" VerticalAlignment="Center"/>
+                                <TextBlock Text="그림 속 글" Foreground="{DynamicResource NekoText}" Margin="5,0,12,0" VerticalAlignment="Center"/>
+                                <Border x:Name="LegOff" Width="15" Height="10" BorderThickness="2" VerticalAlignment="Center"/>
                                 <TextBlock Text="제외" Foreground="{DynamicResource NekoText}" Margin="5,0,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                             <TextBlock x:Name="TxtPageName" Foreground="{DynamicResource NekoText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>

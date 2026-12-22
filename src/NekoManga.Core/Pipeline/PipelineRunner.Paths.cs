@@ -269,7 +269,7 @@ public partial class PipelineRunner
     /// <param name="other">지울 다른 형태의 경로</param>
     /// <param name="written">방금 쓴 파일</param>
     /// <param name="source">원고 (원본 자신)</param>
-    private static void DeleteOther(string other, string written, string source)
+    internal static void DeleteOther(string other, string written, string source)
     {
         // 방금 쓴 파일과 원본 자신은 절대 안 지움
         if (string.Equals(FileKey(other), FileKey(written), StringComparison.Ordinal) || string.Equals(FileKey(other), FileKey(source), StringComparison.Ordinal)) return;
