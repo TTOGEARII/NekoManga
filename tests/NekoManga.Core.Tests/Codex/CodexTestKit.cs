@@ -47,6 +47,10 @@ internal sealed class FakeCodexServer
 
     public IEnumerable<string> Methods => Seen.Select(m => m.TryGetProperty("method", out var x) ? x.GetString()! : "");
 
+    /// <summary>맞춤 요청(<see cref="FakeCodexPipe.SendSyncAsync"/>)의 답을 받았는지 — 받았으면 클라이언트가 그 앞의 줄을 다 처리함</summary>
+    public bool Synced => Seen.Any(m => !m.TryGetProperty("method", out _) && m.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+        && id.GetString() == FakeCodexPipe.SyncId);
+
     public FakeCodexServer On(string method, string resultJson) => On(method, (_, _) => Task.FromResult<string?>(resultJson));
 
     public FakeCodexServer On(string method, Func<JsonElement, FakeCodexPipe, Task<string?>> handler)

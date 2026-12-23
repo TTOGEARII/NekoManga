@@ -127,6 +127,7 @@ public class SfxRegionPlanInspectTests : IDisposable
     private readonly string? _settings = Environment.GetEnvironmentVariable("NEKO_SETTINGS");
     private readonly FakeCodexServer _server = new();
     private readonly TaskCompletionSource _turnStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _syncTurn;   // 턴 답 뒤에 맞춤 요청을 보냄 (멈춤 시험 — 클라이언트가 턴 id를 받은 뒤에 멈추려고)
 
     public SfxRegionPlanInspectTests()
     {
@@ -158,6 +159,7 @@ public class SfxRegionPlanInspectTests : IDisposable
     private void OnTurn(params JsonObject[] notes) => _server.On("turn/start", async (msg, pipe) =>
     {
         await pipe.SendAsync(new JsonObject { ["id"] = JsonNode.Parse(msg.GetProperty("id").GetRawText()), ["result"] = new JsonObject { ["turn"] = new JsonObject { ["id"] = "tu1" } } }.ToJsonString());
+        if (_syncTurn) await pipe.SendSyncAsync();
         _turnStarted.TrySetResult();
         foreach (var n in notes) await pipe.SendAsync(n.ToJsonString());
         return null;
@@ -258,13 +260,14 @@ public class SfxRegionPlanInspectTests : IDisposable
     [Fact]
     public async Task Inspect_Cancel_InterruptsTheTurn()
     {
+        _syncTurn = true;
         OnTurn();
         await using var client = await ClientAsync();
         using var cts = new CancellationTokenSource();
         var run = client.InspectAsync(SfxRegionPlan.Instructions, "plan", [1], cts.Token);
         await _turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         // 턴 답을 받아 끝 알림을 기다리기 시작한 뒤에 멈춤 — 그 전이면 턴 id를 몰라 끊을 수 없음
-        await Task.Delay(300);
+        await Until(() => _server.Synced);
         cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);

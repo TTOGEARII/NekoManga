@@ -17,6 +17,7 @@ public class SfxCodexImageTests : IDisposable
     private readonly string? _settings = Environment.GetEnvironmentVariable("NEKO_SETTINGS");
     private readonly FakeCodexServer _server = new();
     private readonly TaskCompletionSource _turnStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _syncTurn;   // 턴 답 뒤에 맞춤 요청을 보냄 (멈춤 시험 — 클라이언트가 턴 id를 받은 뒤에 멈추려고)
     private FakeCodexProcess? _proc;
     private string _thread = "th1";
 
@@ -51,6 +52,7 @@ public class SfxCodexImageTests : IDisposable
     private void OnTurn(params JsonObject[] notes) => _server.On("turn/start", async (msg, pipe) =>
     {
         await pipe.SendAsync(TurnAnswer(msg));
+        if (_syncTurn) await pipe.SendSyncAsync();
         _turnStarted.TrySetResult();
         foreach (var n in notes) await pipe.SendAsync(n.ToJsonString());
         return null;
@@ -353,6 +355,7 @@ public class SfxCodexImageTests : IDisposable
     [Fact]
     public async Task Generate_Cancel_InterruptsTheTurn()
     {
+        _syncTurn = true;
         OnTurn();
         var (client, _) = await ClientAsync();
         await using var _c = client;
@@ -360,7 +363,7 @@ public class SfxCodexImageTests : IDisposable
         var run = client.GenerateAsync("draw it", [Ref1], cts.Token);
         await _turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         // 턴 답을 받아 그림을 기다리기 시작한 뒤에 멈춤 — 그 전이면 턴 id를 몰라 끊을 수 없음
-        await Task.Delay(300);
+        await Until(() => _server.Synced);
         cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);

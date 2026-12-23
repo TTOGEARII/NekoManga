@@ -26,6 +26,7 @@ public class TextCodexSessionTests : IDisposable
     private readonly List<FakeCodexProcess> _procs = [];
     private readonly Queue<JsonObject?> _turns = new();   // 턴마다 turn 객체(id 빼고) — null이면 끝 알림을 안 보냄
     private readonly TaskCompletionSource _turnStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _syncTurn;   // 턴 답 뒤에 맞춤 요청을 보냄 (멈춤 시험 — 클라이언트가 턴 id를 받은 뒤에 멈추려고)
     private int _threads;
 
     public TextCodexSessionTests()
@@ -79,6 +80,7 @@ public class TextCodexSessionTests : IDisposable
             done = new JsonObject { ["method"] = "turn/completed", ["params"] = new JsonObject { ["threadId"] = thread, ["turn"] = turn } }.ToJsonString();
         }
         await pipe.SendAsync(answer);
+        if (_syncTurn) await pipe.SendSyncAsync();
         _turnStarted.TrySetResult();
         if (done != null) await pipe.SendAsync(done);
         return null;
@@ -448,12 +450,13 @@ public class TextCodexSessionTests : IDisposable
     public async Task TranslateTexts_Cancel_InterruptsAndThrows()
     {
         Script((JsonObject?)null);
+        _syncTurn = true;
         await using var s = await SfxCodexSession.StartAsync(Settings(), Ct);
         using var cts = new CancellationTokenSource();
         var run = s.TranslateTextsAsync(Page(), [Target()], cts.Token);
         await _turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         // 클라이언트가 턴 답을 받아 끝 알림을 기다리기 시작한 뒤에 취소 — 그 전이면 턴 id를 몰라 끊을 수 없음
-        await Task.Delay(300);
+        await Until(() => _server.Synced);
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
         await Until(() => Requests("turn/interrupt").Any());

@@ -43,6 +43,12 @@ internal sealed class FakeCodexPipe : IDisposable
     /// <summary>클라이언트에게 줄 하나를 보냄</summary>
     public Task SendAsync(string line) => _writer.WriteLineAsync(line);
 
+    /// <summary>맞춤 요청의 id</summary>
+    public const string SyncId = "sync";
+
+    /// <summary>클라이언트가 모르는 서버 요청 하나를 보냄 — 클라이언트는 받은 차례대로 처리하므로 이 요청의 답이 오면 앞서 보낸 줄(턴 답 등)은 다 처리된 것</summary>
+    public Task SendSyncAsync() => SendAsync("{\"id\":\"" + SyncId + "\",\"method\":\"neko/sync\"}");
+
     /// <summary>요청 하나를 읽고 결과로 답함</summary>
     public async Task<JsonElement> AnswerAsync(string resultJson)
     {
