@@ -251,18 +251,58 @@ public class TitleMatteDrawTests
 
         var drawn = await SfxImageRun.DrawAsync(images, page, box, "T001", "ドン", "쾅", "horizontal", null, default, matteChannel: channel);
 
-        // 지시문은 고른 채널로 지은 요청과 같음
+        // 지시문은 고른 채널과 제목·글 캔버스(3:2 안)로 지은 요청과 같음
         var rect = SfxDrawPlan.PixelRect(box, page.Width, page.Height);
-        var canvas = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, page.Width, page.Height);
+        var canvas = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, page.Width, page.Height, SfxDrawPlan.TextCanvasRatio);
         Assert.Equal(SfxDrawPlan.Prompt(new SfxDrawRequest("T001", "ドン", "쾅", "horizontal", rect, page.Width, page.Height, canvas, channel)), images.Prompt);
         Assert.Contains($"flat {hex} chroma-key", images.Prompt);
         // 넓힌 참고 그림의 덧댄 바탕도 그 색
         using var sent = Cv2.ImDecode(images.Pngs![0], ImreadModes.Color);
         Assert.Equal(MatteBgr(channel), sent.At<Vec3b>(0, 0));
-        // 받은 그림은 그 채널로 바탕을 걷음 — 바탕은 투명, 글자는 남음
+        // 받은 그림은 그 채널로 바탕을 걷고 글자 자리(네모 + 사방 4픽셀)만 남김 — 바탕은 투명, 글자는 남음
         using var layer = Cv2.ImDecode(drawn.Png, ImreadModes.Unchanged);
+        Assert.Equal((40, 40), (layer.Width, layer.Height));
         Assert.Equal(0, layer.At<Vec4b>(0, 0).Item3);
-        Assert.Equal(255, layer.At<Vec4b>(32, 32).Item3);
+        Assert.Equal(255, layer.At<Vec4b>(20, 20).Item3);
+    }
+
+    [Fact]
+    public async Task DrawAsync_WithMatte_LongCrop_IsSentOnAThreeToTwoCanvas()
+    {
+        // 제목·그림 속 글은 길쭉한 조각을 3:2 캔버스 가운데에 놓아 보냄 (그림 도구가 그 비율 그대로 돌려줌 — 3:1 캔버스는 다른 비율로 돌아와 글자가 눌림)
+        using var page = Page();
+        var box = BoxOf(true);
+        var images = new CapturingImages(MatteReply(1));
+
+        await SfxImageRun.DrawAsync(images, page, box, "T001", "ドン", "쾅", "horizontal", null, default, matteChannel: 1);
+
+        // 조각 240×12 → 캔버스 240×160, 조각은 위에서 74
+        using var sent = Cv2.ImDecode(images.Pngs![0], ImreadModes.Color);
+        Assert.Equal((240, 160), (sent.Width, sent.Height));
+        Assert.Equal(MatteBgr(1), sent.At<Vec3b>(73, 0));
+        Assert.Equal(page.At<Vec3b>(120, 40), sent.At<Vec3b>(74, 0));
+        Assert.Equal(page.At<Vec3b>(131, 279), sent.At<Vec3b>(85, 239));
+        Assert.Equal(MatteBgr(1), sent.At<Vec3b>(86, 239));
+        Assert.Contains("Foreground-only canvas planned before generation: 240x160; original lettering area x=0, y=74, width=240, height=12.", images.Prompt);
+    }
+
+    [Fact]
+    public async Task DrawAsync_WithMatte_LayerIsCutToTheLettering_AndItsBoxFollows()
+    {
+        // 받은 그림에서 글자가 있는 자리만 레이어로 남기고 놓일 상자도 그만큼 줄임 (캔버스 전체가 상자면 곁의 후보까지 가려진 것으로 봄)
+        using var page = Page();
+        var box = BoxOf(false);
+        var images = new CapturingImages(MatteReply(1));
+
+        var drawn = await SfxImageRun.DrawAsync(images, page, box, "T001", "ドン", "쾅", "horizontal", null, default, matteChannel: 1);
+
+        // 받은 그림 64×64의 네모 (16,16,32,32)에 사방 4픽셀 → (12,12,40,40)
+        var rect = SfxDrawPlan.PixelRect(box, page.Width, page.Height);
+        var whole = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, page.Width, page.Height, SfxDrawPlan.TextCanvasRatio).Render;
+        Assert.Equal(whole.X + 12 / 64.0 * whole.W, drawn.Render.X, 9);
+        Assert.Equal(whole.Y + 12 / 64.0 * whole.H, drawn.Render.Y, 9);
+        Assert.Equal(40 / 64.0 * whole.W, drawn.Render.W, 9);
+        Assert.Equal(40 / 64.0 * whole.H, drawn.Render.H, 9);
     }
 
     [Fact]
@@ -278,6 +318,33 @@ public class TitleMatteDrawTests
         var canvas = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, page.Width, page.Height);
         Assert.Contains("Additional observed family characteristics: \"gold lettering with a dark outline\". Use only where consistent with the source crop.", images.Prompt);
         Assert.Equal(GreenReference(page, rect, canvas), Assert.Single(images.Pngs!));   // 그림은 그대로
+    }
+
+    [Fact]
+    public async Task DrawAsync_WithMatte_WideReply_BoxIsScaledBySideOfTheReply()
+    {
+        // 받은 그림이 정사각형이 아니어도 잘라 낸 자리를 가로는 너비로·세로는 높이로 상자에 옮김
+        using var page = Page();
+        var box = BoxOf(false);
+        byte[] reply;
+        using (var m = new Mat(64, 96, MatType.CV_8UC3, Rgb(0, 255, 0)))
+        {
+            Cv2.Rectangle(m, new Rect(30, 16, 24, 32), new Scalar(17, 17, 17), -1);
+            Cv2.ImEncode(".png", m, out reply);
+        }
+        var images = new CapturingImages(reply);
+
+        var drawn = await SfxImageRun.DrawAsync(images, page, box, "T001", "ドン", "쾅", "horizontal", null, default, matteChannel: 1);
+
+        // 받은 그림 96×64의 네모 (30,16,24,32)에 사방 4픽셀 → (26,12,32,40)
+        var rect = SfxDrawPlan.PixelRect(box, page.Width, page.Height);
+        var whole = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, page.Width, page.Height, SfxDrawPlan.TextCanvasRatio).Render;
+        Assert.Equal(whole.X + 26 / 96.0 * whole.W, drawn.Render.X, 9);
+        Assert.Equal(whole.Y + 12 / 64.0 * whole.H, drawn.Render.Y, 9);
+        Assert.Equal(32 / 96.0 * whole.W, drawn.Render.W, 9);
+        Assert.Equal(40 / 64.0 * whole.H, drawn.Render.H, 9);
+        using var layer = Cv2.ImDecode(drawn.Png, ImreadModes.Unchanged);
+        Assert.Equal((32, 40), (layer.Width, layer.Height));
     }
 
     /// <summary>그림의 모양과 픽셀 전부의 지문</summary>
@@ -341,7 +408,13 @@ public class TitleMatteDrawTests
         var drawn = await SfxImageRun.DrawAsync(images, page, BoxOf(false), "T001", "ドン", "쾅", "horizontal", null, default, matteChannel: 1);
 
         using var layer = Cv2.ImDecode(drawn.Png, ImreadModes.Unchanged);
+        // 레이어는 빛이 닿는 자리만 남김 — 받은 그림(80×80)에서 잘린 자리를 놓일 상자로 되짚음
+        var box = BoxOf(false);
+        var rect = SfxDrawPlan.PixelRect(box, page.Width, page.Height);
+        var whole = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, page.Width, page.Height, SfxDrawPlan.TextCanvasRatio).Render;
+        int left = (int)Math.Round((drawn.Render.X - whole.X) / whole.W * 80), top = (int)Math.Round((drawn.Render.Y - whole.Y) / whole.H * 80);
+        Assert.InRange(left, 1, 28);
         var edge = new Point(28, 40);   // 글자 네모 왼쪽의 짙게 섞인 빛
-        Assert.InRange(layer.At<Vec4b>(edge.Y, edge.X).Item3 / 255.0, truth[edge.Y, edge.X] - 0.08, truth[edge.Y, edge.X] + 0.08);
+        Assert.InRange(layer.At<Vec4b>(edge.Y - top, edge.X - left).Item3 / 255.0, truth[edge.Y, edge.X] - 0.08, truth[edge.Y, edge.X] + 0.08);
     }
 }

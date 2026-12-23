@@ -25,6 +25,15 @@ public class TextSendRunTests
     /// <summary>길쭉한 제목 상자 (180×30px — 나누기 단계가 듦)</summary>
     private static readonly SfxBox WideBox = new(50, 100, 900, 100);
 
+    /// <summary>입력: 보낸 상자 / 반환: 그림 대역의 글자가 놓이는 상자 — 받은 64×64 그림에서 네모에 사방 4픽셀을 둔 (12,12,40,40)만 레이어로 남음</summary>
+    internal static SfxBox Lettered(SfxBox box)
+    {
+        var rect = SfxDrawPlan.PixelRect(box, W, H);
+        var whole = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, W, H, SfxDrawPlan.TextCanvasRatio).Render;
+        double sx = whole.W / 64, sy = whole.H / 64;
+        return new SfxBox(whole.X + 12 * sx, whole.Y + 12 * sy, 40 * sx, 40 * sy);
+    }
+
     /// <summary>글 번역 대역 — 대상마다 받은 것을 적고 정해 둔 답을 돌려줌</summary>
     internal sealed class FakeTexts : ISfxPageTranslator
     {
@@ -351,9 +360,9 @@ public class TextSendRunTests
         Assert.Equal(("T001", TextKind.Title, TitleBox), (target.RegionId, target.Kind, target.Box));
         Assert.Equal([new TextOcrHint(new Rect(40, 60, 120, 30), "タイトル")], target.Hints);
         Assert.True(ran.Texts.Disposed);
-        // 기록 — 보낸 상자(답의 상자가 아님)의 블록·그림 켬·자동으로 끝남·지운 조각
+        // 기록 — 그린 글자가 놓인 상자와 보낸 상자(답의 상자가 아님)의 블록·그림 켬·자동으로 끝남·지운 조각
         var saved = Record(a);
-        Assert.Equal(new SfxBlock("txt-T001", "T001", TitleBox, "タイトル", "제목", new SfxLayer(true, "タイトル", "제목"), "ordinary", 0.9, "horizontal"), saved.Blocks.Single());
+        Assert.Equal(new SfxBlock("txt-T001", "T001", Lettered(TitleBox), "タイトル", "제목", new SfxLayer(true, "タイトル", "제목"), "ordinary", 0.9, "horizontal", TitleBox), saved.Blocks.Single());
         Assert.Equal([("T001", "txt-T001", true)], saved.ResolvedRegions.Select(d => (d.RegionId, d.BlockId, d.Auto)));
         var patch = saved.ErasePatches.Single();
         Assert.Equal(("txt-T001", W, H), (patch.Id, patch.BaseW, patch.BaseH));
@@ -1564,10 +1573,10 @@ public class TextSendRunTests
         Assert.Equal(1, ran.Outcome.Done);
         // 번역: 가림 획을 넘김 (세션이 보내는 그림에서 흰색으로)
         Assert.Equal(strokes, ran.Texts.Calls.Single().Page.Mask);
-        // 그림: 제목 상자 조각 (20,30)에서 가린 자리는 흰색, 나머지 획은 그대로
+        // 그림: 제목 상자 조각 (20,30)을 캔버스(160×107)의 위에서 8에 놓아 보냄 — 가린 자리는 흰색, 나머지 획은 그대로
         var reference = ran.Images.Draws.Single().Png;
-        Assert.Equal(255, Blue(reference, 110 - 20, 52 - 30));
-        Assert.Equal(Ink, Blue(reference, 48 - 20, 55 - 30));
+        Assert.Equal(255, Blue(reference, 110 - 20, 52 - 30 + 8));
+        Assert.Equal(Ink, Blue(reference, 48 - 20, 55 - 30 + 8));
         // 지우기: 보내는 조각(2:3·3:2)에서 가린 자리는 흰색
         var crop = TitleCrop;
         var sent = ran.Images.Erases.Single().Crop;
@@ -1633,10 +1642,10 @@ public class TextSendRunTests
         using (var sent = Cv2.ImDecode(plan.Png, ImreadModes.Color)) Assert.Equal((180, 30), (sent.Width, sent.Height));
         Assert.Contains("Additional observed family characteristics: \"굵은 붓글씨\"", images.Draws.Single().Prompt);
         Assert.Empty(ran.Outcome.Warnings);
-        // 길쭉해 넓힌 캔버스에 그렸으면 그릴 상자는 넓힌 것, 원문 상자는 보낸 상자
+        // 그릴 상자는 넓힌 캔버스에서 글자가 그려진 자리, 원문 상자는 보낸 상자
         var block = Record(a).Blocks.Single();
         Assert.Equal(WideBox, block.SourceBox);
-        Assert.NotEqual(WideBox, block.Box);
+        Assert.Equal(Lettered(WideBox), block.Box);
     }
 
     [Theory]
@@ -2745,6 +2754,300 @@ public class TextSendRunTests
         // 한 작업에 자동으로 보낼 만큼까지
         var many = Enumerable.Range(20, TitleBudget.PerJob + 2).Select(i => Page(t, i, r => r with { Regions = [r.Regions[0] with { Auto = false }] })).ToArray();
         Assert.Equal(TitleBudget.PerJob, TextSendRun.JobNotes(many, "ko", true).TitleCandidates);
+    }
+
+    // ── 손으로 넣은 번역 ──
+
+    /// <summary>창에서 보낸 제목 T001 — 번역을 손으로 넣음</summary>
+    private static TextSend Typed(SfxPageRef p, string translation = "유료 소녀") => Window(p) with { Translation = translation };
+
+    [Fact]
+    public async Task Run_TypedTranslation_NoTranslator_DrawsAndCommitsThatText()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0);
+
+        var ran = await Run(t, [a], [Typed(a, "  유료 소녀 ")]);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Empty(ran.Outcome.Warnings);
+        Assert.Equal(0, ran.Texts.Starts);   // 번역 세션을 안 엶
+        Assert.Empty(ran.Texts.Calls);
+        Assert.Equal((1, 1, 1), (ran.Images.Starts, ran.Images.Erases.Count, ran.Images.Draws.Count));
+        // 지시문 — 손으로 넣은 글을 그리고 원문 글은 비움
+        Assert.Contains("Render exactly \"유료 소녀\".", ran.Images.Draws[0].Prompt);
+        Assert.Contains("; horizontal; sourceText=\"\";", ran.Images.Draws[0].Prompt);
+        Assert.Contains("[{\"sourceText\":\"\",\"bounds\":", ran.Images.Erases[0].Prompt);
+        // 그린 글자 수 확인도 손으로 넣은 글과 견줌
+        Assert.Contains("written horizontally", Assert.Single(ran.Images.Readbacks).Prompt);
+        // 기록 — 원문 없는 블록에 그 번역, 창에서 보낸 것
+        var saved = Record(a);
+        Assert.Equal(new SfxBlock("txt-T001", "T001", Lettered(TitleBox), "", "유료 소녀", new SfxLayer(true, "", "유료 소녀"), "ordinary", 1, "horizontal", TitleBox), saved.Blocks.Single());
+        Assert.Equal([("T001", "txt-T001", false)], saved.ResolvedRegions.Select(d => (d.RegionId, d.BlockId, d.Auto)));
+        Assert.Equal(17, Blue(a.OutPath, 100, 75));
+        Assert.Equal(["제목·글을 그리는 중이다냥 (1/1)"], ran.Status);   // 번역 걸음의 상태 글이 없음
+    }
+
+    [Fact]
+    public async Task Run_TypedAndUntyped_AsksTheTranslatorOnlyForTheUntyped()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var b = Page(t, 1);
+
+        var ran = await Run(t, [a, b], [Typed(a), Window(b)]);
+
+        Assert.Equal((2, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal(1, ran.Texts.Starts);
+        Assert.Equal([b.Source], ran.Texts.Calls.Select(c => c.Page.ImagePath));
+        Assert.Equal(("유료 소녀", "제목"), (Record(a).Blocks.Single().Translation, Record(b).Blocks.Single().Translation));
+        Assert.Equal(["제목·글을 번역하는 중이다냥 (2/2)", "제목·글을 그리는 중이다냥 (1/2)", "제목·글을 그리는 중이다냥 (2/2)"], ran.Status);
+    }
+
+    [Fact]
+    public async Task Run_TypedTranslation_FontText_NeedsNoSessionAtAll()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0);
+
+        var ran = await Run(t, [a], [Typed(a)], new TextRunOptions(false, false));
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal((0, 0), (ran.Texts.Starts, ran.Images.Starts));
+        var block = Record(a).Blocks.Single();
+        Assert.Equal(("", "유료 소녀", null), (block.SourceText, block.Translation, block.Layer));
+    }
+
+    [Fact]
+    public async Task Run_BlankTypedTranslation_AsksTheTranslator()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0);
+
+        var ran = await Run(t, [a], [Typed(a, " \n ")]);
+
+        Assert.Single(ran.Texts.Calls);
+        Assert.Equal("제목", Record(a).Blocks.Single().Translation);
+    }
+
+    [Theory]
+    [InlineData(400, 100, 100, 600, "vertical")]     // 쪽 픽셀 20×180
+    [InlineData(100, 100, 800, 300, "horizontal")]   // 160×90
+    [InlineData(100, 100, 600, 400, "horizontal")]   // 120×120 — 같으면 가로
+    [InlineData(100, 100, 600, 500, "vertical")]     // 0~1000으로는 가로가 길지만 쪽 픽셀로는 120×150
+    public async Task Run_TypedTranslation_DirectionFromTheBoxShapeInPagePixels(double x, double y, double w, double h, string direction)
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var box = new SfxBox(x, y, w, h);
+
+        var ran = await Run(t, [a], [Typed(a) with { Box = box }], new TextRunOptions(true, false));
+
+        Assert.Equal((1, 0, 0), (ran.Outcome.Done, ran.Outcome.Refused, ran.Outcome.Failed));
+        Assert.Equal(direction, Record(a).Blocks.Single().Direction);
+        Assert.Contains($"; {direction}; sourceText=\"\";", ran.Images.Draws[0].Prompt);
+        Assert.Contains(direction == "vertical" ? "written vertically" : "written horizontally", ran.Images.Readbacks[0].Prompt);
+    }
+
+    [Fact]
+    public async Task Run_TypedTranslation_DrawnWithAnExtraGlyph_RedrawnAgainstTheTypedText()
+    {
+        // 손으로 넣은 번역도 그린 글자 수를 확인함 — 다르게 읽히면 그 글을 결함으로 알려 다시 그림
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var images = new FakeImages { Readback = n => n <= 2 ? FakeImages.Read("T001", "유료 소녀녀") : null };
+
+        var ran = await Run(t, [a], [Typed(a)], images: images);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal((2, 3), (images.Draws.Count, images.Readbacks.Count));
+        Assert.Contains("Observed defects: ", images.Draws[1].Prompt);
+        Assert.Contains(@"필요한 문구: \""유료 소녀\""", images.Draws[1].Prompt);   // 견주는 글은 손으로 넣은 번역
+        Assert.Empty(ran.Texts.Calls);
+    }
+
+    [Fact]
+    public void AutoSends_CarryTheTypedTranslation()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { UserTranslations = [new("T001", " 유료 소녀 ", DateTime.UnixEpoch)] });
+        var b = Page(t, 1);
+
+        var sends = TextSendRun.AutoSends([a, b]);
+
+        Assert.Equal(["유료 소녀", null], sends.Select(x => x.Translation));
+    }
+
+    [Fact]
+    public async Task Run_Auto_UsesTheSavedTypedTranslation()
+    {
+        // 작업 끝 자동 걸음도 적어 둔 번역이 있으면 번역을 안 묻고 그 글로 그림
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { UserTranslations = [new("T001", "유료 소녀", DateTime.UnixEpoch)] });
+
+        var ran = await Run(t, [a]);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal(0, ran.Texts.Starts);
+        Assert.Equal(("유료 소녀", true), (Record(a).Blocks.Single().Translation, Record(a).ResolvedRegions.Single().Auto));
+        Assert.Equal("유료 소녀", Record(a).UserTranslations.Single().Text);   // 적어 둔 번역은 기록에 남음
+    }
+
+    [Fact]
+    public async Task Run_TypedAndUntyped_OnTheSamePage()
+    {
+        // 같은 쪽에 손 번역과 번역기에 물을 것이 같이 있으면 번역기는 물을 것만 받고 둘 다 넣음
+        using var t = new TempDir();
+        var sign = new SfxBox(100, 600, 300, 200);   // 제목 상자·대사와 안 겹침 — 쪽 픽셀 (20,180)–(80,240)
+        var a = Page(t, 0, r => r with { ManualRegions = [new TextRegion("TM001", TextKind.Art, sign)] });
+
+        var ran = await Run(t, [a], [new TextSend(a, "TM001", TextKind.Art, sign, null, false, false, "간판"), Window(a)], new TextRunOptions(false, false));
+
+        Assert.Equal((2, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal(["T001"], ran.Texts.Calls.Select(c => c.Target.RegionId));
+        Assert.Equal([("T001", "제목"), ("TM001", "간판")], Record(a).Blocks.Select(b => (b.RegionId, b.Translation)).OrderBy(b => b.RegionId));
+        Assert.Equal(["제목·글을 번역하는 중이다냥 (2/2)"], ran.Status);
+    }
+
+    [Fact]
+    public async Task Run_TranslatorStopsAnswering_TypedTargetsStillGoOn()
+    {
+        // 번역기가 잇달아 답이 없어 멈춰도 손으로 넣은 번역은 번역기를 안 쓰니 그대로 넣음 (물을 것만 안 보냄)
+        using var t = new TempDir();
+        var pages = Enumerable.Range(0, 5).Select(i => Page(t, i)).ToList();
+        var texts = new FakeTexts { Answer = (_, x) => FakeTexts.Miss(x, false, "Codex 답을 기다리다 시간을 넘겼다냥.") };
+
+        var ran = await Run(t, pages, [Window(pages[0]), Window(pages[1]), Window(pages[2]), Typed(pages[3]), Window(pages[4])], new TextRunOptions(false, false), texts: texts);
+
+        Assert.Equal(2, texts.Calls.Count);   // 셋째부터는 안 물음
+        Assert.Equal((1, 0, 2, true), (ran.Outcome.Done, ran.Outcome.Refused, ran.Outcome.Failed, ran.Outcome.Stopped));
+        Assert.Single(ran.Outcome.Warnings, w => w == ran.Outcome.Error);   // 멈춘 까닭은 한 번만
+        Assert.Equal("유료 소녀", Record(pages[3]).Blocks.Single().Translation);
+        Assert.Empty(Record(pages[2]).Blocks);
+        Assert.Empty(Record(pages[4]).Blocks);
+    }
+
+    [Fact]
+    public async Task Run_TranslatorCannotStart_TypedTargetsNotSentEither()
+    {
+        // 번역기를 못 띄우면(로그인·설치) 그림 도구도 같은 문이라 손 번역도 안 보냄
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var b = Page(t, 1);
+        var before = Snapshot(t.Root);
+        var run = new TextSendRun
+        {
+            TranslatorOverride = (_, _) => throw new CodexException("ChatGPT 로그인이 필요하다냥"),
+            ImageOverride = (_, _) => throw new InvalidOperationException("그림 도구를 열면 안 됨"),
+        };
+
+        var outcome = await run.RunAsync(Settings(t), [a, b], [Typed(a), Window(b)], new TextRunOptions(true, true), null, default);
+
+        Assert.Equal((0, 0, 0, true, "ChatGPT 로그인이 필요하다냥"), Counts(outcome));
+        Assert.Equal(before, Snapshot(t.Root));
+    }
+
+    [Fact]
+    public async Task Run_TypedRedo_ReplacesTheEarlierResult()
+    {
+        // 끝난 제목에 번역을 적어 다시 보내면 앞 결과를 그 글로 갈아 끼움
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        Assert.Equal(1, (await Run(t, [a], [Window(a)], new TextRunOptions(false, false))).Outcome.Done);
+        Assert.Equal("제목", Record(a).Blocks.Single().Translation);
+
+        var ran = await Run(t, [a], [Typed(a) with { Redo = true }], new TextRunOptions(false, false));
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Empty(ran.Texts.Calls);
+        var block = Record(a).Blocks.Single();
+        Assert.Equal(("", "유료 소녀"), (block.SourceText, block.Translation));
+        Assert.Single(Record(a).ResolvedRegions);
+    }
+
+    [Theory]
+    [InlineData(null, null, "제목 「유료 소녀」")]        // 읽은 글도 답의 원문도 없으면 손으로 넣은 번역
+    [InlineData("タイトル", null, "제목 「タイトル」")]    // 읽은 글이 먼저
+    [InlineData(null, "別の字", "제목 「別の字」")]        // 답의 원문이 그다음
+    public void Label_TypedTranslationNamesABoxWithoutAReading(string? recognized, string? source, string want)
+    {
+        var send = new TextSend(new SfxPageRef("out.png", "src.png", 0), "TM001", TextKind.Title, TitleBox, recognized, false, false, " 유료 소녀 ");
+
+        Assert.Equal(want, TextSendRun.Label(send, source));
+    }
+
+    [Fact]
+    public async Task Run_TypedOnABoxWithoutAReading_WarningNamesTheTypedText()
+    {
+        // 읽은 글이 없는 상자(고친 상자·손 상자)의 경고는 '손으로 그린 상자' 대신 적어 둔 번역으로 대상을 가리킴
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var images = new FakeImages { DrawFails = _ => new SfxImageRefusedException("그림 도구가 거절했다", false) };
+
+        var ran = await Run(t, [a], [Typed(a) with { RecognizedText = null }], images: images);
+
+        Assert.Equal(["00.png: 제목 「유료 소녀」 — 원문 그대로 뒀다냥: ChatGPT가 그림을 내지 않았다냥 — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task Run_PageFailsInTheTranslator_TypedTargetsOfThatPageNotSentEither()
+    {
+        // 번역기가 쪽 전체를 못 다루면(원고를 못 읽음 등) 그 쪽의 남은 것은 손 번역이어도 안 보냄 — 그림 걸음도 같은 원고를 읽음
+        using var t = new TempDir();
+        var sign = new SfxBox(100, 600, 300, 200);
+        var a = Page(t, 0, r => r with { ManualRegions = [new TextRegion("TM001", TextKind.Art, sign)] });
+        var texts = new FakeTexts { Answer = (_, _) => throw new InvalidOperationException("이미지를 읽지 못했다냥: 00.png") };
+
+        var ran = await Run(t, [a], [Window(a), new TextSend(a, "TM001", TextKind.Art, sign, null, false, false, "간판")], new TextRunOptions(false, false), texts: texts);
+
+        Assert.Equal((0, 0, 2, false, null), Counts(ran.Outcome));
+        Assert.Single(texts.Calls);
+        Assert.Equal(
+        [
+            "00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 이미지를 읽지 못했다냥: 00.png",
+            "00.png: 그림 속 글 「간판」 — 원문 그대로 뒀다냥: 이미지를 읽지 못했다냥: 00.png",
+        ], ran.Outcome.Warnings);
+        Assert.Empty(Record(a).Blocks);
+    }
+
+    [Fact]
+    public async Task Run_PlanSplitsTheTitle_DrawPromptTellsEachGroupItsText()
+    {
+        // 나누기 단계가 조각을 둘 이상으로 보면 그림 지시문이 묶음마다의 자리와 글을 알림 (긴 제목의 큰 글자 줄에 글자가 더 그려지지 않게)
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [r.Regions[0] with { Box = WideBox }] });
+        var images = new FakeImages
+        {
+            PlanAnswer = () => "{\"regions\":["
+                + "{\"parentRegionId\":\"T001\",\"sourceText\":\"タイ\",\"translatedText\":\"제\",\"sourceBbox\":{\"x\":0,\"y\":0,\"w\":500,\"h\":1000},\"styleGroupId\":\"g1\",\"styleDescription\":\"굵은 붓글씨\"},"
+                + "{\"parentRegionId\":\"T001\",\"sourceText\":\"トル\",\"translatedText\":\"목\",\"sourceBbox\":{\"x\":500,\"y\":0,\"w\":500,\"h\":1000},\"styleGroupId\":\"g2\",\"styleDescription\":\"가는 글\"}]}",
+        };
+
+        var ran = await Run(t, [a], images: images);
+
+        Assert.Equal(1, ran.Outcome.Done);
+        Assert.Empty(ran.Outcome.Warnings);
+        string prompt = images.Draws.Single().Prompt;
+        // 조각 180×30px을 180×120 캔버스 가운데(위 45)에 놓아 보냄
+        Assert.Contains("TEXT GROUPS: ", prompt);
+        Assert.Contains("attached reference image (180x120; the boxes scale with the output canvas): [{\"box\":{\"x\":0,\"y\":45,\"w\":90,\"h\":30},\"sourceText\":\"タイ\",\"text\":\"제\",\"characters\":1},"
+            + "{\"box\":{\"x\":90,\"y\":45,\"w\":90,\"h\":30},\"sourceText\":\"トル\",\"text\":\"목\",\"characters\":1}]", prompt);
+        Assert.DoesNotContain("Additional observed family characteristics", prompt);   // 묶음이 둘이라 묶음 설명은 없음
+    }
+
+    [Fact]
+    public async Task Run_PlanKeepsTheTitleWhole_NoTextGroups()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [r.Regions[0] with { Box = WideBox }] });
+        var images = new FakeImages
+        {
+            PlanAnswer = () => "{\"regions\":[{\"parentRegionId\":\"T001\",\"sourceText\":\"タイトル\",\"translatedText\":\"제목\",\"sourceBbox\":{\"x\":0,\"y\":0,\"w\":1000,\"h\":1000},\"styleGroupId\":\"g1\",\"styleDescription\":\"굵은 붓글씨\"}]}",
+        };
+
+        await Run(t, [a], images: images);
+
+        Assert.DoesNotContain("TEXT GROUPS", images.Draws.Single().Prompt);
     }
 }
 

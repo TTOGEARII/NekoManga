@@ -16,6 +16,12 @@ internal static class SfxLayerKey
     private const double MaxResidual = 18;
     /// <summary>바탕에서 본 두 팔레트 색의 방향이 이 코사인 이상이면 같은 색으로 봄 (잡음이 한 색을 이웃 묶음으로 가름)</summary>
     private const double SameColourCos = 0.99;
+    /// <summary>갇힌 틈의 씨앗이 되는 Carrot 걷기 알파의 한도 — 바탕 기운이 잡음보다 뚜렷해야 함 (칠에 낀 잡음 몇 단계로는 씨앗이 안 됨)</summary>
+    private const double SeedAlpha = 0.9;
+    /// <summary>갇힌 틈의 씨앗이 되려면 섞임이 Carrot 걷기의 알파보다 이만큼은 옅어야 함 (흰 칠 속의 얼룩은 섞임이 알파와 거의 같아 그대로 둠)</summary>
+    private const double SeedGap = 0.1;
+    /// <summary>글자 자리만 남길 때 둘레에 두는 여백 (레이어 픽셀)</summary>
+    private const int TrimMargin = 4;
 
     /// <summary>단색 바탕을 걷음</summary>
     /// <param name="image">받은 그림 (BGR 또는 BGRA)</param>
@@ -43,6 +49,25 @@ internal static class SfxLayerKey
             bgra.Dispose();
             throw;
         }
+    }
+
+    /// <summary>입력: 바탕을 걷은 레이어 (BGRA) / 반환: 보이는 픽셀이 있는 자리에 여백을 둔 조각 (사본 — 부르는 쪽이 해제), 보이는 것이 없으면 통째</summary>
+    /// <param name="kept">남긴 자리 (레이어 픽셀)</param>
+    internal static Mat Trim(Mat bgra, out Rect kept)
+    {
+        using var alpha = new Mat();
+        Cv2.ExtractChannel(bgra, alpha, 3);
+        var seen = Cv2.BoundingRect(alpha);
+        kept = new Rect(0, 0, bgra.Width, bgra.Height);
+        // 보이는 것이 있으면 그 자리에 여백만 (레이어 밖으로는 안 나감)
+        if (seen.Width > 0 && seen.Height > 0)
+        {
+            int x1 = Math.Max(0, seen.X - TrimMargin), y1 = Math.Max(0, seen.Y - TrimMargin);
+            int x2 = Math.Min(bgra.Width, seen.X + seen.Width + TrimMargin), y2 = Math.Min(bgra.Height, seen.Y + seen.Height + TrimMargin);
+            kept = new Rect(x1, y1, x2 - x1, y2 - y1);
+        }
+        using var view = new Mat(bgra, kept);
+        return view.Clone();
     }
 
     /// <summary>레이어를 PNG로 묶음</summary>
@@ -162,6 +187,7 @@ internal static class SfxLayerKey
             })
             .ToArray();
         // 픽셀마다 팔레트 색과 바탕을 잇는 선 가까이 있고 지금 알파보다 옅은 섞임 가운데 가장 옅은 것 (없으면 무한)과 그 팔레트 색
+        double mm = (double)matte[0] * matte[0] + (double)matte[1] * matte[1] + (double)matte[2] * matte[2];
         var mix = new double[w * h];
         var pick = new int[w * h];
         for (int y = 0; y < h; y++)
@@ -183,6 +209,20 @@ internal static class SfxLayerKey
                         double r0 = p0 - t * q.Q0, r1 = p1 - t * q.Q1, r2 = p2 - t * q.Q2;
                         if (r0 * r0 + r1 * r1 + r2 * r2 <= MaxResidual * MaxResidual) (best, picked) = (t, n);
                     }
+                    // 바탕이 비친(반투명으로 걷힌) 픽셀은 팔레트 색이 어두워진 것과 바탕의 섞임으로도 봄 (그림자가 낀 테·가운데가 어두운 빛 — 선으로만 보면 더 어두운 팔레트 색에 맞춰져 섞임이 짙게 나옴)
+                    if (k[3] < 255)
+                        for (int n = 0; n < palette.Length; n++)
+                        {
+                            // p = a·(팔레트 색 − 바탕) − b·바탕 → 섞임 a + b, 밝기 a / (a + b)
+                            var q = palette[n];
+                            double qm = -(q.Q0 * matte[0] + q.Q1 * matte[1] + q.Q2 * matte[2]), det = q.Norm * mm - qm * qm;
+                            if (det <= 1e-9 * q.Norm * mm) continue;
+                            double pq = p0 * q.Q0 + p1 * q.Q1 + p2 * q.Q2, pm = -(p0 * matte[0] + p1 * matte[1] + p2 * matte[2]);
+                            double a = (pq * mm - pm * qm) / det, b = (pm * q.Norm - pq * qm) / det, t = a + b;
+                            if (a <= 0 || b <= 0 || t >= limit || t >= best) continue;
+                            double r0 = p0 - a * q.Q0 + b * matte[0], r1 = p1 - a * q.Q1 + b * matte[1], r2 = p2 - a * q.Q2 + b * matte[2];
+                            if (r0 * r0 + r1 * r1 + r2 * r2 <= MaxResidual * MaxResidual) (best, picked) = (t, n);
+                        }
                 }
                 mix[y * w + x] = best;
                 pick[y * w + x] = picked;
@@ -207,16 +247,19 @@ internal static class SfxLayerKey
             double r0 = p0 - t * q.Q0, r1 = p1 - t * q.Q1, r2 = p2 - t * q.Q2;
             return r0 * r0 + r1 * r1 + r2 * r2 <= MaxResidual * MaxResidual;
         }
-        // 투명 픽셀 곁에서 시작해 섞임이 옅어지지 않고 같은 팔레트 색의 선 위에 있는 이웃(8방향)으로만 번진 띠 — 띠에 안 닿은 안쪽 칠·다른 색의 섞임으로만 풀리는 칠은 섞임으로 안 봄
+        // 투명 픽셀 곁·바탕이 비친 갇힌 틈에서 시작해 섞임이 옅어지지 않고 같은 팔레트 색의 선 위에 있는 이웃(8방향)으로만 번진 띠 — 띠에 안 닿은 안쪽 칠·다른 색의 섞임으로만 풀리는 칠은 섞임으로 안 봄
         var band = new bool[w * h];
         var queue = new Queue<int>();
         for (int y = 0; y < h; y++)
         {
-            byte* n = nd + y * ns;
+            byte* n = nd + y * ns, k = kd + y * ks;
             for (int x = 0; x < w; x++)
             {
                 int i = y * w + x;
-                if (n[x] == 0 || double.IsPositiveInfinity(mix[i])) continue;
+                if (double.IsPositiveInfinity(mix[i])) continue;
+                // 투명 픽셀 곁이 아니면 바탕 기운이 뚜렷하고 Carrot 걷기의 알파보다 훨씬 옅은 섞임으로 풀리는 픽셀에서만 시작함 (글자 속에 갇힌 틈은 빛이 겹쳐 투명한 이웃이 없음)
+                int a = k[x * 4L + 3];
+                if (n[x] == 0 && (a > 255 * SeedAlpha || mix[i] > a / 255.0 - SeedGap)) continue;
                 band[i] = true;
                 queue.Enqueue(i);
             }

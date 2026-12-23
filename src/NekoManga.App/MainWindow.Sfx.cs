@@ -264,9 +264,10 @@ public partial class MainWindow
     private static string WarningsTitle(SfxRunOutcome? sfx, TextRunOutcome? text, int n) =>
         text == null ? Loc.F($"효과음 번역 경고 {n}개") : sfx == null ? Loc.F($"제목·글 번역 경고 {n}개") : Loc.F($"효과음·글 번역 경고 {n}개");
 
-    /// <summary>입력: 창이 저장한 것 / 반환: 창에서 보낼 제목·그림 속 글 (쪽 차례, 자동 아님 — 끝난 글이면 다시 보냄)</summary>
+    /// <summary>입력: 창이 저장한 것 / 반환: 창에서 보낼 제목·그림 속 글 (쪽 차례, 자동 아님 — 끝난 글이면 다시 보냄, 손으로 넣은 번역도 같이)</summary>
     private static List<TextSend> TextSends(SfxCommit commit) =>
-        [.. commit.Selected.SelectMany(p => (p.Texts ?? []).Select(t => new TextSend(new SfxPageRef(p.OutPath, p.Source, p.PageIndex), t.RegionId, t.Kind, t.Box, t.RecognizedText, Auto: false, t.Redo)))];
+        [.. commit.Selected.SelectMany(p => (p.Texts ?? []).Select(t =>
+            new TextSend(new SfxPageRef(p.OutPath, p.Source, p.PageIndex), t.RegionId, t.Kind, t.Box, t.RecognizedText, Auto: false, t.Redo, t.Translation)))];
 
     /// <summary>작업의 경고를 따로 보임 (상태 줄은 한 줄이라) — 닫을 때까지 기다림, 경고가 없으면 머리 글만 (알림)</summary>
     /// <param name="title">창 이름</param>

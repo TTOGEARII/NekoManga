@@ -21,7 +21,7 @@ internal sealed record SfxJamo(string Syllable, string Initial, string Vowel, st
 /// <summary>그림을 받을 캔버스 (원고 픽셀)</summary>
 /// <param name="Left">캔버스 안에서 원문 조각이 놓이는 왼쪽</param>
 /// <param name="Render">캔버스가 쪽에 놓일 상자 (0~1000, 쪽 밖도 됨)</param>
-/// <param name="Widened">3:1을 넘어 넓혔는지</param>
+/// <param name="Widened">한도를 넘어 넓혔는지</param>
 internal sealed record SfxCanvas(int W, int H, int Left, int Top, SfxBox Render, bool Widened);
 
 /// <summary>효과음 그림 요청 하나에 드는 값</summary>
@@ -31,10 +31,11 @@ internal sealed record SfxCanvas(int W, int H, int Left, int Top, SfxBox Render,
 /// <param name="Excluded">조각에 흰색으로 지운 자리가 있는지</param>
 /// <param name="Group">나누기 단계가 본 모양 묶음 설명 (없으면 null — 지시문의 묶음 줄이 빔)</param>
 /// <param name="Defects">다시 그릴 때 앞 그림의 결함 목록 (JSON, 없으면 null — 지시문의 결함 줄이 빔)</param>
+/// <param name="Parts">나누기 단계가 본 조각들 (둘 이상이면 지시문이 묶음마다의 자리와 글을 알림, 없거나 하나면 지시문 그대로)</param>
 internal sealed record SfxDrawRequest(string Id, string SourceText, string Translation, string Direction, OpenCvSharp.Rect Crop, int PageW, int PageH,
-    SfxCanvas Canvas, int MatteChannel, bool Excluded = false, string? Group = null, string? Defects = null);
+    SfxCanvas Canvas, int MatteChannel, bool Excluded = false, string? Group = null, string? Defects = null, IReadOnlyList<SfxPlanPart>? Parts = null);
 
-/// <summary>효과음 그림 요청의 자리·크기·지시문 (Carrot codexImageSize·codexLetteringCanvas·letteringPrompt 그대로)</summary>
+/// <summary>효과음 그림 요청의 자리·크기·지시문 (Carrot codexImageSize·codexLetteringCanvas·letteringPrompt 그대로 — 제목·그림 속 글의 캔버스 한도와 묶음마다의 글만 우리 것)</summary>
 internal static class SfxDrawPlan
 {
     private const int MinArea = 655_360, MaxArea = 8_294_400, MaxSide = 3840;
@@ -80,13 +81,20 @@ internal static class SfxDrawPlan
         return best ?? throw new SfxDrawException(Loc.T("받을 수 있는 효과음 그림 크기를 못 정했다냥."));
     }
 
-    /// <summary>그림을 받을 캔버스를 정함 — 3:1을 넘는 가는 조각은 단색 바탕으로 넓힘</summary>
+    /// <summary>효과음 캔버스의 긴 변 한도 (짧은 변의 몇 배 — Carrot의 3:1)</summary>
+    internal const double SfxCanvasRatio = 3;
+
+    /// <summary>제목·그림 속 글 캔버스의 긴 변 한도 — 그림 도구가 그 비율 그대로 돌려주는 2:3·3:2 (3:1 캔버스는 다른 비율로 돌아와 글자가 눌리고 자리가 어긋남)</summary>
+    internal const double TextCanvasRatio = 1.5;
+
+    /// <summary>그림을 받을 캔버스를 정함 — 한도를 넘는 가는 조각은 단색 바탕으로 넓힘</summary>
     /// <param name="w">원문 조각의 픽셀 너비</param>
     /// <param name="render">조각이 쪽에 놓이는 상자</param>
-    internal static SfxCanvas Canvas(int w, int h, SfxBox render, int pageW, int pageH)
+    /// <param name="maxRatio">긴 변 한도 (짧은 변의 몇 배)</param>
+    internal static SfxCanvas Canvas(int w, int h, SfxBox render, int pageW, int pageH, double maxRatio = SfxCanvasRatio)
     {
-        if (Math.Max(w, h) <= Math.Min(w, h) * 3) return new SfxCanvas(w, h, 0, 0, render, false);
-        int width = Math.Max(w, (int)Math.Ceiling(h / 3.0)), height = Math.Max(h, (int)Math.Ceiling(w / 3.0));
+        if (Math.Max(w, h) <= Math.Min(w, h) * maxRatio) return new SfxCanvas(w, h, 0, 0, render, false);
+        int width = Math.Max(w, (int)Math.Ceiling(h / maxRatio)), height = Math.Max(h, (int)Math.Ceiling(w / maxRatio));
         int left = (width - w) / 2, top = (height - h) / 2;
         var box = new SfxBox(render.X - left * 1000.0 / pageW, render.Y - top * 1000.0 / pageH, width * 1000.0 / pageW, height * 1000.0 / pageH);
         return new SfxCanvas(width, height, left, top, box, true);
@@ -140,7 +148,46 @@ internal static class SfxDrawPlan
 
     private static string Js(bool v) => v ? "true" : "false";
 
-    /// <summary>그림 도구에 보내는 지시문 (Carrot 원문 + 크기 꼬리, 묶음 설명이 있으면 묶음 줄)</summary>
+    /// <summary>입력: 그림 요청 / 반환: 나누기 단계가 조각을 둘 이상으로 봤으면 묶음마다의 자리(보낸 참고 그림의 픽셀)·글·글자 수를 알리는 문장 (앞에 빈칸), 아니면 빈 글 — 긴 제목의 한 묶음에 글자가 더 그려지지 않게 (Carrot에 없는 우리 글)</summary>
+    private static string TextGroups(SfxDrawRequest r)
+    {
+        if (r.Parts is not { Count: > 1 } parts) return "";
+        var (c, canvas) = (r.Crop, r.Canvas);
+        string list = "[" + string.Join(",", parts.Select(p =>
+        {
+            string text = p.Translated.Trim();
+            // 상자는 두 끝을 따로 반올림함 (너비를 따로 반올림하면 끝이 조각을 넘을 수 있음), 넓힌 캔버스면 조각이 놓인 만큼 옮김
+            int x = Px(p.Box.X, c.Width), y = Px(p.Box.Y, c.Height), w = Px(p.Box.X + p.Box.W, c.Width) - x, h = Px(p.Box.Y + p.Box.H, c.Height) - y;
+            return $"{{\"box\":{{\"x\":{canvas.Left + x},\"y\":{canvas.Top + y},\"w\":{w},\"h\":{h}}},"
+                + $"\"sourceText\":{JsText.Stringify(Short(p.Source))},\"text\":{JsText.Stringify(text)},\"characters\":{Glyphs(text)}}}";   // loc:none
+        })) + "]";
+        return " TEXT GROUPS: The source crop holds separate lettering groups, and the approved text is allocated to them as listed here in reading order, "   // loc:none
+            + $"with each group's box in pixels of the attached reference image ({canvas.W}x{canvas.H}; the boxes scale with the output canvas): {list}. "   // loc:none
+            + "Render each group's text exactly once inside its own box and nowhere else, with exactly the listed characters and exactly that many glyphs. "   // loc:none
+            + "Never repeat, add, drop or move characters to fill a group's length. Keep every group inside its own box: when it has fewer target characters than source glyphs, "   // loc:none
+            + "keep its extent with spacing and scale; when it has more, reduce glyph size and spacing until the whole text ends inside the box.";   // loc:none
+    }
+
+    /// <summary>묶음 글에 적는 원문의 길이 한도 (나누기 답의 원문은 모델이 적은 글이라 길 수 있음)</summary>
+    private const int MaxGroupSource = 120;
+
+    /// <summary>입력: 나누기 답의 원문 / 반환: 한도까지 자른 글 (짝 글자는 안 가름)</summary>
+    private static string Short(string s) => s.Length <= MaxGroupSource ? s : s[..(char.IsHighSurrogate(s[MaxGroupSource - 1]) ? MaxGroupSource - 1 : MaxGroupSource)];
+
+    /// <summary>입력: 0~1000 값·조각의 변 길이 / 반환: 조각 픽셀 (반올림)</summary>
+    private static int Px(double normalized, int size) => (int)Math.Round(normalized * size / 1000, MidpointRounding.AwayFromZero);
+
+    /// <summary>입력: 글 / 반환: 빈칸을 뺀 글자 수 (짝 글자·겹글자는 하나)</summary>
+    private static int Glyphs(string text)
+    {
+        int n = 0;
+        var e = System.Globalization.StringInfo.GetTextElementEnumerator(text);
+        while (e.MoveNext())
+            if (!string.IsNullOrWhiteSpace(e.GetTextElement())) n++;
+        return n;
+    }
+
+    /// <summary>그림 도구에 보내는 지시문 (Carrot 원문 + 크기 꼬리, 묶음 설명이 있으면 묶음 줄, 조각이 둘 이상이면 묶음마다의 글)</summary>
     /// <exception cref="SfxDrawException">캔버스에 맞는 크기가 없음</exception>
     internal static string Prompt(SfxDrawRequest r)
     {
@@ -161,7 +208,7 @@ internal static class SfxDrawPlan
             "SCRIPT: The approved text is the sole authority for character identity and internal glyph structure. Construct complete, readable target-script glyphs first, then apply the reference treatment. Never trace or morph source-script letter skeletons into hybrid lookalikes. Correct target-script anatomy takes priority over resemblance to individual source glyphs. Source-only letters, diacritics and elongation marks must not survive as detached decorative strokes when absent from the approved text.",   // loc:none
             hangulLine,
             $"ORIGINAL source lettering crop: {Label(r)}. Inspect the lettering itself, separate from surrounding artwork. Its visual treatment is authoritative, not its source-script skeleton. Match the interior tone and ink coverage, spatial texture and grain, speckles and worn patches, the shape and continuity of outlines, the relation of edge color to interior color, pen pressure, terminal finish, slant, spacing and character-size hierarchy. Preserve the source's variations within strokes and across letters at a comparable relative scale. Apply these attributes to correct target-script anatomy. Do not normalize the reference into a standard brush-lettering treatment or substitute default text styling.",   // loc:none
-            "LAYOUT: The reference is the exact source bounding box, and its full canvas maps edge-to-edge to the destination canvas. Preserve the original lettering's relative positions, reading path, separate groups, changing character sizes, slants and empty gaps at the word/group level. Place complete target glyphs along the same path and within the corresponding occupied areas, adapting different character counts proportionally rather than mapping individual source strokes or character slots. Keep intervening artwork areas empty. Do not recenter, straighten, evenly distribute, or collapse scattered lettering into a single column. Do not reproduce surrounding artwork.",   // loc:none
+            "LAYOUT: The reference is the exact source bounding box, and its full canvas maps edge-to-edge to the destination canvas. Preserve the original lettering's relative positions, reading path, separate groups, changing character sizes, slants and empty gaps at the word/group level. Place complete target glyphs along the same path and within the corresponding occupied areas, adapting different character counts proportionally rather than mapping individual source strokes or character slots. Keep intervening artwork areas empty. Do not recenter, straighten, evenly distribute, or collapse scattered lettering into a single column. Do not reproduce surrounding artwork." + TextGroups(r),   // loc:none
             // 묶음 설명이 있을 때만 묶음 줄 (빈 설명은 Carrot처럼 줄 없음)
             string.IsNullOrEmpty(r.Group) ? "" : $"Additional observed family characteristics: {JsText.Stringify(r.Group)}. Use only where consistent with the source crop.",   // loc:none
             "",

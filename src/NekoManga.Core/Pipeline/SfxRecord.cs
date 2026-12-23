@@ -69,7 +69,7 @@ public sealed record SfxLayer(bool Enabled = true, string SourceText = "", strin
 /// <param name="Verdict">번역기의 판정 (sound·reaction)</param>
 /// <param name="Confidence">번역기의 확신 (0~1)</param>
 /// <param name="Direction">원문의 방향 (horizontal·vertical — 상자 높이가 폭의 1.5배를 넘으면 세로)</param>
-/// <param name="SourceBox">원문 상자 — 그림을 받으며 그릴 상자를 넓혔을 때만, 아니면 null (= Box)</param>
+/// <param name="SourceBox">보낸(원문) 상자 — 그릴 상자가 그것과 다를 때만, 같으면 null (효과음은 캔버스를 넓혔을 때, 제목·그림 속 글은 그린 글자 자리만 남겨 거의 늘 다름)</param>
 public sealed record SfxBlock(string Id, string RegionId, SfxBox Box, string SourceText = "", string Translation = "", SfxLayer? Layer = null,
     string Verdict = "sound", double Confidence = 1, string Direction = "horizontal", SfxBox? SourceBox = null);
 

@@ -519,6 +519,29 @@ public sealed class SfxEraseDumpTests : IDisposable
     }
 
     [Fact]
+    public async Task TextSend_DumpOn_PlanTurnRecordedWithTheCropItsPromptAndTheAnswer()
+    {
+        // 모양 나누기 턴마다 plan-번호.json(쪽·후보 id·요청 글·받은 답)과 보낸 조각 — 못 쓰는 답도 받은 그대로
+        var dir = DumpOn();
+        var page = TextSendRunTests.Page(_t, 0, r => r with { Regions = [r.Regions[0] with { Box = new SfxBox(50, 100, 900, 100) }] });
+        var images = new TextSendRunTests.FakeImages { PlanAnswer = () => "not json" };
+        var run = new TextSendRun
+        {
+            TranslatorOverride = (_, _) => Task.FromResult<ISfxPageTranslator>(new TextSendRunTests.FakeTexts()),
+            ImageOverride = (_, _) => Task.FromResult<ISfxImageClient>(images),
+        };
+
+        var outcome = await run.RunAsync(TextSendRunTests.Settings(_t), [page], TextSendRun.AutoSends([page]), new TextRunOptions(true, true), null, default);
+
+        Assert.Equal(1, outcome.Done);
+        var plan = Assert.Single(Turns(dir, "plan"));
+        var asked = Assert.Single(images.Plans);
+        string? Str(string key) => plan.Json.GetProperty(key).GetString();
+        Assert.Equal(("00.png", "T001", asked.Prompt, "not json"), (Str("page"), Str("regionId"), Str("prompt"), Str("answer")));
+        Assert.Equal(asked.Png, File.ReadAllBytes(Path.Combine(dir, plan.Id + "-sent.png")));
+    }
+
+    [Fact]
     public async Task TextSend_DumpOn_UnusableReadbackAnswerRecordedAsIs()
     {
         // 못 쓰는 다시 읽기 답도 받은 그대로 남김 (읽힌 글·같은지는 비움)

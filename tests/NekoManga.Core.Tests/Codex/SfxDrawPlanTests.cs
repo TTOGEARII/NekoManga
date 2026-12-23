@@ -193,4 +193,144 @@ public class SfxDrawPlanTests
         // 빈 결함은 줄 없음
         Assert.Equal(plain, SfxDrawPlan.Prompt(Request() with { Defects = "" }).Split('\n'));
     }
+
+    // ── 묶음마다의 글 (나누기 단계가 조각을 둘 이상으로 본 긴 제목) ──
+
+    private static readonly SfxPlanPart[] Parts =
+    [
+        new("#有料少女", "#유료 소녀 ", new SfxBox(500, 0, 500, 800), "main", "네온 붓글씨"),
+        new("～付了钱～", "~돈을 내면~ ", new SfxBox(0, 250, 400, 500), "band", "띠 위의 작은 글"),
+        new("【完全版】", "【완전판】", new SfxBox(600, 800, 400, 200), "band", "띠 위의 작은 글"),
+    ];
+
+    [Fact]
+    public void Prompt_WithParts_TellsEachGroupItsTextOnTheLayoutLine()
+    {
+        var plain = SfxDrawPlan.Prompt(Request()).Split('\n');
+        var split = SfxDrawPlan.Prompt(Request() with { Parts = Parts }).Split('\n');
+
+        // 보낸 참고 그림 300×100px — 상자는 그 그림의 픽셀로, 글자 수는 빈칸을 뺀 글자
+        const string groups = " TEXT GROUPS: The source crop holds separate lettering groups, and the approved text is allocated to them as listed here in reading order, "
+            + "with each group's box in pixels of the attached reference image (300x100; the boxes scale with the output canvas): ["
+            + "{\"box\":{\"x\":150,\"y\":0,\"w\":150,\"h\":80},\"sourceText\":\"#有料少女\",\"text\":\"#유료 소녀\",\"characters\":5},"
+            + "{\"box\":{\"x\":0,\"y\":25,\"w\":120,\"h\":50},\"sourceText\":\"～付了钱～\",\"text\":\"~돈을 내면~\",\"characters\":6},"
+            + "{\"box\":{\"x\":180,\"y\":80,\"w\":120,\"h\":20},\"sourceText\":\"【完全版】\",\"text\":\"【완전판】\",\"characters\":5}]. "
+            + "Render each group's text exactly once inside its own box and nowhere else, with exactly the listed characters and exactly that many glyphs. "
+            + "Never repeat, add, drop or move characters to fill a group's length. Keep every group inside its own box: when it has fewer target characters than source glyphs, "
+            + "keep its extent with spacing and scale; when it has more, reduce glyph size and spacing until the whole text ends inside the box.";
+        Assert.Equal(plain[4] + groups, split[4]);
+        // 그 줄 말고는 같음
+        Assert.Equal(plain.Where((_, i) => i != 4), split.Where((_, i) => i != 4));
+    }
+
+    [Fact]
+    public void Prompt_WithParts_OnAWidenedCanvas_BoxesAreInTheSentImage()
+    {
+        // 가는 조각 100×400px을 134×400 캔버스 가운데(왼쪽 17)에 놓아 보냄 — 상자도 그만큼 옮겨 적음
+        var split = SfxDrawPlan.Prompt(Request(widen: true) with { Parts = Parts }).Split('\n');
+
+        Assert.Contains("with each group's box in pixels of the attached reference image (134x400; the boxes scale with the output canvas): ["
+            + "{\"box\":{\"x\":67,\"y\":0,\"w\":50,\"h\":320},\"sourceText\":\"#有料少女\",\"text\":\"#유료 소녀\",\"characters\":5},"
+            + "{\"box\":{\"x\":17,\"y\":100,\"w\":40,\"h\":200},\"sourceText\":\"～付了钱～\",\"text\":\"~돈을 내면~\",\"characters\":6},"
+            + "{\"box\":{\"x\":77,\"y\":320,\"w\":40,\"h\":80},\"sourceText\":\"【完全版】\",\"text\":\"【완전판】\",\"characters\":5}]. ", split[4]);
+    }
+
+    [Fact]
+    public void Prompt_WithOnePartOrNone_IsUnchanged()
+    {
+        string plain = SfxDrawPlan.Prompt(Request());
+
+        Assert.Equal(plain, SfxDrawPlan.Prompt(Request() with { Parts = [Parts[0]] }));
+        Assert.Equal(plain, SfxDrawPlan.Prompt(Request() with { Parts = [] }));
+    }
+
+    // ── 제목·그림 속 글 캔버스 (그림 도구가 그대로 돌려주는 2:3·3:2 안으로) ──
+
+    [Fact]
+    public void Canvas_TextRatio_TallCropIsWidenedToTwoToThree_AndTheRenderBoxFollows()
+    {
+        var box = new SfxBox(24, 25, 168, 679);
+
+        var canvas = SfxDrawPlan.Canvas(242, 1389, box, 1443, 2047, SfxDrawPlan.TextCanvasRatio);
+
+        Assert.Equal((926, 1389, 342, 0, true), (canvas.W, canvas.H, canvas.Left, canvas.Top, canvas.Widened));
+        Assert.Equal(new SfxBox(24 - 342 * 1000.0 / 1443, 25, 926 * 1000.0 / 1443, 1389 * 1000.0 / 2047), canvas.Render);
+        // 그 캔버스는 그림 도구의 세로 기본 크기로 청함
+        Assert.Equal((1024, 1536), SfxDrawPlan.ImageSize(canvas.W, canvas.H));
+    }
+
+    [Fact]
+    public void Canvas_TextRatio_FlatCropIsHeightenedToThreeToTwo()
+    {
+        var box = new SfxBox(100, 100, 300, 50);
+
+        var canvas = SfxDrawPlan.Canvas(600, 100, box, 2000, 2000, SfxDrawPlan.TextCanvasRatio);
+
+        Assert.Equal((600, 400, 0, 150, true), (canvas.W, canvas.H, canvas.Left, canvas.Top, canvas.Widened));
+        Assert.Equal(new SfxBox(100, 100 - 150 * 1000.0 / 2000, 300, 400 * 1000.0 / 2000), canvas.Render);
+        var (w, h) = SfxDrawPlan.ImageSize(canvas.W, canvas.H);
+        Assert.Equal(3 * h, 2 * w);
+    }
+
+    [Theory]
+    [InlineData(200, 300)]
+    [InlineData(300, 200)]
+    [InlineData(250, 250)]
+    public void Canvas_TextRatio_WithinTwoToThree_IsUnchanged(int w, int h)
+    {
+        var box = new SfxBox(10, 100, 50, 200);
+
+        Assert.Equal(new SfxCanvas(w, h, 0, 0, box, false), SfxDrawPlan.Canvas(w, h, box, 2000, 2000, SfxDrawPlan.TextCanvasRatio));
+    }
+
+    [Fact]
+    public void Canvas_DefaultRatio_IsThreeToOne()
+    {
+        // 효과음 길은 Carrot 그대로 — 3:1 안은 그대로, 넘으면 3:1로
+        var box = new SfxBox(10, 100, 50, 200);
+
+        Assert.False(SfxDrawPlan.Canvas(100, 300, box, 2000, 2000).Widened);
+        Assert.Equal((134, 400), (SfxDrawPlan.Canvas(100, 400, box, 2000, 2000).W, SfxDrawPlan.Canvas(100, 400, box, 2000, 2000).H));
+    }
+
+    [Fact]
+    public void Prompt_WithParts_RoundsBoxesToWholePixels()
+    {
+        // 조각 300×100px — 상자의 두 끝을 따로 반올림함 (반 픽셀은 올림: 왼쪽 100.5 → 101·오른쪽 102, 위 1.5 → 2·아래 4)
+        SfxPlanPart[] parts = [new("a", "가", new SfxBox(335, 15, 5, 25), "g1", ""), new("b", "나", new SfxBox(0, 0, 1000, 1000), "g2", "")];
+
+        string prompt = SfxDrawPlan.Prompt(Request() with { Parts = parts });
+
+        Assert.Contains("[{\"box\":{\"x\":101,\"y\":2,\"w\":1,\"h\":2},\"sourceText\":\"a\",\"text\":\"가\",\"characters\":1},"
+            + "{\"box\":{\"x\":0,\"y\":0,\"w\":300,\"h\":100},\"sourceText\":\"b\",\"text\":\"나\",\"characters\":1}]", prompt);
+    }
+
+    [Fact]
+    public void Prompt_WithParts_CountsACombinedGlyphOnce()
+    {
+        // 글자 수는 눈에 보이는 글자로 — 짝 글자(그림 글자)·덧붙는 표시는 하나, 빈칸은 안 셈
+        string face = char.ConvertFromUtf32(0x1F600), heart = char.ConvertFromUtf32(0x2665) + char.ConvertFromUtf32(0xFE0F);
+        SfxPlanPart[] parts = [new("a", "가 " + face + heart + " ", new SfxBox(0, 0, 500, 1000), "g1", ""), new("b", "나", new SfxBox(500, 0, 500, 1000), "g2", "")];
+
+        string prompt = SfxDrawPlan.Prompt(Request() with { Parts = parts });
+
+        Assert.Contains("\"text\":" + JsText.Stringify("가 " + face + heart) + ",\"characters\":3}", prompt);
+    }
+
+    [Fact]
+    public void Prompt_WithParts_LongSourceTextIsCut()
+    {
+        // 나누기 답의 원문은 모델이 적은 글 — 지시문에는 120자까지만 (짝 글자는 안 가름)
+        string face = char.ConvertFromUtf32(0x1F600);
+        SfxPlanPart[] parts =
+        [
+            new(new string('字', 130), "가", new SfxBox(0, 0, 500, 1000), "g1", ""),
+            new(new string('a', 119) + face + "b", "나", new SfxBox(500, 0, 500, 1000), "g2", ""),
+        ];
+
+        string prompt = SfxDrawPlan.Prompt(Request() with { Parts = parts });
+
+        Assert.Contains("\"sourceText\":\"" + new string('字', 120) + "\",\"text\":\"가\"", prompt);
+        Assert.Contains("\"sourceText\":\"" + new string('a', 119) + "\",\"text\":\"나\"", prompt);
+    }
 }

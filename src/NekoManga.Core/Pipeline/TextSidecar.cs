@@ -52,6 +52,26 @@ public sealed record TextHiddenDialogue(string BlockId, SfxBox Box, string Sourc
 /// <param name="SfxRegionId">그때 지은 효과음 그린 영역 id (manual-…)</param>
 public sealed record TextSfxMove(string RegionId, string SfxRegionId);
 
+/// <summary>사용자가 손으로 넣은 번역 — 있으면 보낼 때 ChatGPT 번역을 건너뛰고 이 글로 그림</summary>
+/// <param name="RegionId">후보 id</param>
+/// <param name="Text">번역 글</param>
+public sealed record TextUserTranslation(string RegionId, string Text, DateTime UpdatedAt)
+{
+    /// <summary>글의 길이 한도 (Codex 번역의 한도와 같음)</summary>
+    public const int MaxChars = 300;
+
+    /// <summary>입력: 적은 글 / 반환: 앞뒤 빈칸을 떼고 한도까지 자른 글, 비었으면 null</summary>
+    public static string? Clean(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        string t = text.Trim();
+        if (t.Length <= MaxChars) return t;
+        // 한도에 걸친 짝 글자는 통째로 뺌
+        int cut = char.IsHighSurrogate(t[MaxChars - 1]) ? MaxChars - 1 : MaxChars;
+        return t[..cut].TrimEnd();
+    }
+}
+
 /// <summary>제목·그림 속 글 기록 판 1: <c>.neko\&lt;이름&gt;.text.json</c> — 후보·고친 상자와 종류·뺀 것·끝난 것·결과 블록·지운 조각·거절·숨긴 대사·효과음으로 옮긴 것</summary>
 /// <remarks>효과음 기록(<see cref="SfxSidecar"/>)을 본뜨되 파일은 따로 둠 (효과음 기록의 판·Off·다시 찾기가 글 결과를 건드리지 않게). 식자 정보와도 따로.
 /// 주인은 효과음 기록과 같은 규칙에, 같은 경로라도 원고 내용(지문)이 바뀌었으면 남의 것 (끝난 제목이 다른 그림의 자리에 얹히지 않게).
@@ -99,6 +119,8 @@ public sealed record TextSidecar
     public IReadOnlyList<TextHiddenDialogue> HiddenDialogue { get; init; } = [];
     /// <summary>효과음으로 옮긴 후보 (이 칸이 없는 옛 기록은 빈 목록)</summary>
     public IReadOnlyList<TextSfxMove> SfxMoves { get; init; } = [];
+    /// <summary>손으로 넣은 번역 (이 칸이 없는 옛 기록은 빈 목록)</summary>
+    public IReadOnlyList<TextUserTranslation> UserTranslations { get; init; } = [];
     /// <summary>번역본 가져오기 작업이 켬 — 글을 얹지 않음 (파일은 둠)</summary>
     public bool Off { get; init; }
     /// <summary>마지막으로 결과를 넣은 목표 언어 — 결과마다의 언어가 없는 옛 결과가 따름 (빈 값은 이 칸이 없던 옛 기록 — 지금 목표 언어와 같은 것으로 봄)</summary>
@@ -203,13 +225,14 @@ public sealed record TextSidecar
             Refused = old.Refused,
             HiddenDialogue = old.HiddenDialogue,
             SfxMoves = [.. old.SfxMoves.Where(m => alive.Contains(m.RegionId))],
+            UserTranslations = [.. old.UserTranslations.Where(u => alive.Contains(u.RegionId))],
             Off = old.Off,
             Target = old.Target,
         };
     }
 
     /// <summary>찾은 후보마다 이어받을 옛 id를 정함 — 같은 종류이고 IoU ≥ ReuseIou인 쌍을 더 겹친 것부터 짝지은 뒤,
-    /// 짝 없는 옛 후보 가운데 사용자가 손댄 것(뺌·상자·종류 고침·효과음으로 옮김)은 안 끝났으면 종류와 상관없이 같은 규칙으로 짝지음 (옛 id는 한 번만)</summary>
+    /// 짝 없는 옛 후보 가운데 사용자가 손댄 것(뺌·상자·종류 고침·효과음으로 옮김·손으로 넣은 번역)은 안 끝났으면 종류와 상관없이 같은 규칙으로 짝지음 (옛 id는 한 번만)</summary>
     /// <param name="old">옛 기록, 없으면 null</param>
     /// <param name="found">이번에 찾은 후보</param>
     /// <returns>찾은 후보와 같은 차례의 id, 이어받을 것이 없으면 null</returns>
@@ -221,7 +244,8 @@ public sealed record TextSidecar
         Pair(old.Regions, found, ids, taken, (f, o) => f.Kind == o.Kind);
         // 제목 쪽 판정이 바뀌어 종류가 달라져도 손댄 후보의 표시가 안 버려지게 (끝난 후보는 옛 자리에 남으니 뺌)
         var marked = old.DismissedRegionIds.Concat(old.RegionOverrides.Select(o => o.RegionId)).Concat(old.KindOverrides.Select(k => k.RegionId))
-            .Concat(old.SfxMoves.Select(m => m.RegionId)).Except(old.ResolvedRegions.Select(d => d.RegionId), StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+            .Concat(old.SfxMoves.Select(m => m.RegionId)).Concat(old.UserTranslations.Select(u => u.RegionId))
+            .Except(old.ResolvedRegions.Select(d => d.RegionId), StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
         Pair(old.Regions, found, ids, taken, (_, o) => marked.Contains(o.Id));
         return ids;
     }
@@ -328,7 +352,8 @@ public sealed record TextSidecar
         && r.ErasePatches != null && r.ErasePatches.All(p => p != null && SfxSidecar.FileId(p.Id) && p.W > 0 && p.H > 0 && p.BaseW > 0 && p.BaseH > 0)
         && r.Refused != null && r.Refused.All(f => f?.Box != null && f.Reason != null)
         && r.HiddenDialogue != null && r.HiddenDialogue.All(h => h?.BlockId != null && h.Box != null && h.SourceText != null)
-        && r.SfxMoves != null && r.SfxMoves.All(m => m?.RegionId != null && m.SfxRegionId != null);
+        && r.SfxMoves != null && r.SfxMoves.All(m => m?.RegionId != null && m.SfxRegionId != null)
+        && r.UserTranslations != null && r.UserTranslations.All(u => u?.RegionId != null && u.Text != null);
 
     /// <summary>후보의 칸이 다 온전한지 (힌트 조각 포함)</summary>
     private static bool WholeRegion(TextRegion? g) =>

@@ -29,19 +29,23 @@ public static class SfxImageRun
     internal sealed record Drawn(byte[] Png, SfxBox Render);
 
     /// <summary>원문 조각을 잘라 그림을 청하고 단색 바탕을 걷음</summary>
-    /// <param name="matteChannel">단색 바탕 채널 (0=R 1=G 2=B) — null이면 효과음 기준, 주면 바탕을 걷은 뒤 섞인 가장자리도 다시 풂 (제목·그림 속 글)</param>
+    /// <param name="matteChannel">단색 바탕 채널 (0=R 1=G 2=B) — null이면 효과음 기준, 주면 제목·그림 속 글 길 (캔버스를 2:3·3:2 안으로, 바탕을 걷은 뒤 섞인 가장자리도 풀고 글자 자리만 남김)</param>
     /// <param name="group">같은 꼴로 그릴 묶음의 설명 — null이면 묶음 줄 없음</param>
     /// <param name="excluded">보내는 조각에 흰색으로 가린 자리가 있는지 — 있으면 지시문에 그 문장을 넣음</param>
     /// <param name="defects">다시 그릴 때 앞 그림의 결함 목록 (JSON) — null이면 결함 줄 없음</param>
+    /// <param name="parts">나누기 단계가 본 조각들 — 둘 이상이면 지시문이 묶음마다의 글을 알림</param>
     /// <exception cref="SfxDrawException">조각·받은 그림이 쓸 수 없음</exception>
     internal static async Task<Drawn> DrawAsync(ISfxImageClient client, Mat page, SfxBox box, string id, string source, string translation, string direction,
-        Action<string, byte[]>? dump, CancellationToken ct, int? matteChannel = null, string? group = null, bool excluded = false, string? defects = null)
+        Action<string, byte[]>? dump, CancellationToken ct, int? matteChannel = null, string? group = null, bool excluded = false, string? defects = null,
+        IReadOnlyList<SfxPlanPart>? parts = null)
     {
+        // 바탕 채널을 받으면 제목·그림 속 글 길 — 캔버스를 2:3·3:2 안으로 잡고 걷은 레이어는 글자 자리만 남김 (효과음은 Carrot 그대로)
+        bool text = matteChannel != null;
         var rect = SfxDrawPlan.PixelRect(box, page.Width, page.Height);
-        var canvas = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, page.Width, page.Height);
+        var canvas = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, page.Width, page.Height, text ? SfxDrawPlan.TextCanvasRatio : SfxDrawPlan.SfxCanvasRatio);
         // 안 정하면 효과음 기준 — 검은 글·흰 테가 덜 쓰는 채널
         int matte = matteChannel ?? SfxDrawPlan.MatteChannel(Ink, Color.White);
-        var request = new SfxDrawRequest(id, source, translation, direction, rect, page.Width, page.Height, canvas, matte, Excluded: excluded, Group: group, Defects: defects);
+        var request = new SfxDrawRequest(id, source, translation, direction, rect, page.Width, page.Height, canvas, matte, Excluded: excluded, Group: group, Defects: defects, Parts: parts);
         string prompt = SfxDrawPlan.Prompt(request);
         var requested = SfxDrawPlan.ImageSize(canvas.W, canvas.H);
         byte[] reference;
@@ -56,8 +60,8 @@ public static class SfxImageRun
         try
         {
             // 바탕 채널을 받은 제목·그림 속 글 레이어는 섞인 가장자리도 풂 (효과음은 그대로)
-            using var keyed = SfxLayerKey.Key(image, matte, unmixEdges: matteChannel != null);
-            var drawn = new Drawn(SfxLayerKey.Encode(keyed), canvas.Render);
+            using var keyed = SfxLayerKey.Key(image, matte, unmixEdges: text);
+            var drawn = text ? Cut(keyed, canvas.Render) : new Drawn(SfxLayerKey.Encode(keyed), canvas.Render);
             outcome = "ok";   // loc:none
             return drawn;
         }
@@ -67,6 +71,14 @@ public static class SfxImageRun
             throw;
         }
         finally { CodexDump.Draw(reference, prompt, raw, requested, (canvas.W, canvas.H), image.Empty() ? null : image.Size(), outcome); }
+    }
+
+    /// <summary>입력: 바탕을 걷은 레이어·그 레이어가 놓일 상자 / 반환: 글자 자리만 남긴 레이어와 그만큼 줄인 상자 (캔버스 전체를 상자로 두면 곁의 후보까지 가려진 것으로 봄)</summary>
+    private static Drawn Cut(Mat keyed, SfxBox render)
+    {
+        using var cut = SfxLayerKey.Trim(keyed, out var kept);
+        double sx = render.W / keyed.Width, sy = render.H / keyed.Height;
+        return new Drawn(SfxLayerKey.Encode(cut), new SfxBox(render.X + kept.X * sx, render.Y + kept.Y * sy, kept.Width * sx, kept.Height * sy));
     }
 
     /// <summary>보낼 참고 그림 — 넓힌 캔버스면 단색 바탕 가운데에 조각을 놓음</summary>

@@ -118,6 +118,7 @@ public partial class SfxReviewWindow
         PnlLegSfx.Visibility = ChipSfx.Visibility = sfxKinds ? Visibility.Visible : Visibility.Collapsed;
         foreach (var chip in new[] { ChipAll, ChipSfx, ChipText }) chip.Checked += Chip_Checked;
         LstPages.ItemsSource = _rows;
+        TxtTranslation.MaxLength = TextUserTranslation.MaxChars;
         // 효과음을 안 보는 창은 자동 걸음과 같은 그림 + 원문 지우기로 시작 (효과음 기본값을 안 따르니 기본값 저장도 숨김), Review 창은 효과음 기본값 그대로
         if (!sfxKinds) (RbImage.IsChecked, SwErase.IsChecked, ChkSaveDefault.Visibility) = (true, true, Visibility.Collapsed);
         else SwErase.IsChecked = settings.SfxEraseSourceDefault;
@@ -334,6 +335,7 @@ public partial class SfxReviewWindow
     /// <summary>지금 쪽의 보이는 상자와 꼬리표를 다시 그림 — 테는 종류 색(뺀 것은 회색 점선, 이번에 안 보낼 끝난 글은 흐리게), 고른 상자에는 테와 손잡이</summary>
     private void DrawBoxes()
     {
+        SyncTranslation();
         Boxes.Children.Clear();
         _tags.Clear();
         _preview = null;
@@ -453,6 +455,8 @@ public partial class SfxReviewWindow
 
     private void Host_MouseDown(object sender, MouseButtonEventArgs e)
     {
+        // 그림을 누르면 번역 칸에서 나감 (글쇠가 다시 상자의 것)
+        if (TxtTranslation.IsKeyboardFocusWithin) LeaveTranslation();
         if (BoxDown(ToNorm(e.GetPosition(ImageHost)))) ImageHost.CaptureMouse();
         e.Handled = true;
     }
@@ -462,11 +466,11 @@ public partial class SfxReviewWindow
         var at = ToNorm(e.GetPosition(ImageHost));
         if (_drag == Drag.None)
         {
-            // 꼬리표 위에서는 누르는 법(거절·되돌린 글은 자동으로 다시 안 보낸다는 것까지)을, 상자 위에서는 읽은 글을 알려 줌 — 꼬리표는 위에 그린 것부터
+            // 꼬리표 위에서는 누르는 법(거절·되돌린 글은 자동으로 다시 안 보낸다는 것까지)을, 상자 위에서는 읽은 글과 손으로 넣은 번역을 알려 줌 — 꼬리표는 위에 그린 것부터
             int tag = _tags.FindLastIndex(t => t.Area.Contains(at));
             if (tag >= 0) { ImageHost.ToolTip = BoxOf(_tags[tag].Id) is { } tagged ? SfxReviewDraft.TagTip(tagged) : null; return; }
             var over = Hit(at);
-            ImageHost.ToolTip = over == null ? null : string.IsNullOrWhiteSpace(over.RecognizedText) ? Loc.T("읽기 불확실") : over.RecognizedText;
+            ImageHost.ToolTip = over == null ? null : SfxReviewDraft.BoxTip(over);
             return;
         }
         BoxMove(at);
@@ -600,10 +604,55 @@ public partial class SfxReviewWindow
         return new SfxBox(l, t, r - l, bt - t);
     }
 
+    // ── 번역 직접 입력 ──
+
+    private (int Page, string? Id) _typing = (-1, null);   // 번역 칸이 보이는 글 상자 (없으면 Id가 null)
+
+    /// <summary>번역 칸을 고른 상자에 맞춤 — 제목·그림 속 글 상자를 골랐고 편집할 수 있을 때만 켜고 그 상자의 손 번역을 보임 (적는 중인 글은 안 덮음)</summary>
+    private void SyncTranslation()
+    {
+        var box = BoxOf(_selected) is { Kind: not SfxKind.Sfx } picked ? picked : null;
+        TxtTranslation.IsEnabled = box != null && !Busy;
+        TxtTranslation.PlaceholderText = box == null ? Loc.T("제목·그림 속 글 상자를 고르면 번역을 직접 적을 수 있다냥") : Loc.T("비워 두면 ChatGPT가 번역한다냥");
+        var shown = (_page, box?.RegionId);
+        // 같은 상자이고 칸의 글이 그 번역과 같으면(앞뒤 빈칸만 다르면) 그대로 둠
+        bool same = TextUserTranslation.Clean(TxtTranslation.Text) == box?.Translation;
+        if (same && shown == _typing) return;
+        _typing = shown;
+        // 다른 상자로 바뀌면 되돌리기 기록을 비움 (Ctrl+Z가 앞 상자의 글을 이 상자에 넣지 않게)
+        TxtTranslation.IsUndoEnabled = false;
+        if (!same) TxtTranslation.Text = box?.Translation ?? "";
+        TxtTranslation.IsUndoEnabled = true;
+    }
+
+    /// <summary>번역 칸의 글이 바뀜 — 칸이 보이는 제목·글 상자의 손 번역으로 적어 둠 (저장은 [번역]·[검토 완료] 때)</summary>
+    private void TxtTranslation_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (_typing.Page != _page || _typing.Id is not { } id || Busy) return;
+        if (_draft.SetTranslation(_page, id, TxtTranslation.Text)) AfterEdit();
+    }
+
+    /// <summary>번역 칸에서 나감 — 글쇠 초점을 창으로 옮김 (초점이 비면 창의 글쇠 처리가 안 불림)</summary>
+    private void LeaveTranslation()
+    {
+        // 창의 논리 초점이 칸에 남아 있으면 창에 준 초점이 칸으로 되돌아옴 — 먼저 비움
+        FocusManager.SetFocusedElement(this, null);
+        Keyboard.ClearFocus();
+        Focus();
+    }
+
     // ── 글쇠·단추 ──
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // 번역 칸에 적는 중이면 글쇠는 그 칸의 것 (Delete·Backspace·Esc가 고른 상자를 안 지움) — Enter는 칸에서 나감
+        if (TxtTranslation.IsKeyboardFocusWithin)
+        {
+            if (e.Key != Key.Enter) return;
+            LeaveTranslation();
+            e.Handled = true;
+            return;
+        }
         if (e.Key is not (Key.Delete or Key.Back or Key.Escape) || e.IsRepeat) return;
         if (_selected != null && !Busy)
         {
@@ -640,6 +689,7 @@ public partial class SfxReviewWindow
     private void UpdateState()
     {
         if (_committing) return;   // 저장이 뒤에서 초안을 고치는 중
+        SyncTranslation();
         // 요약은 화 전체, 고른 수는 칩이 보이는 종류만 (끝난 글도 상자로 셈)
         var boxes = _draft.Pages.SelectMany(p => p.Boxes).Where(b => !b.Deleted).ToList();
         var shown = boxes.Where(InChip).ToList();
@@ -746,7 +796,7 @@ public partial class SfxReviewWindow
         SfxCommit commit;
         // 쪽마다 기록을 읽고 쓰는 일은 뒤에서 (쪽이 많은 화에서 창이 멈추지 않게) — 그동안 편집·단추를 막음
         _committing = true;
-        BtnStart.IsEnabled = BtnCancel.IsEnabled = BtnAll.IsEnabled = BtnNone.IsEnabled = BtnReset.IsEnabled = false;
+        BtnStart.IsEnabled = BtnCancel.IsEnabled = BtnAll.IsEnabled = BtnNone.IsEnabled = BtnReset.IsEnabled = TxtTranslation.IsEnabled = false;
         try { commit = await Task.Run(_draft.Commit); }
         catch (Exception ex)
         {

@@ -94,6 +94,14 @@ public class TextReadbackTests
     [InlineData("나랑 OO00해 주는", "나랑 ○○해 주는", false)]
     [InlineData("나랑 OO해 주는", "나랑 해 주는", false)]
     [InlineData("나랑 XX해 주는", "나랑 ○○해 주는", false)]
+    // 동그라미 자리표는 한글 이응으로 읽혀도 그 수까지만
+    [InlineData("나랑 ㅇㅇ해 주는", "나랑 ○○해 주는", true)]
+    [InlineData("나랑 ㅇㅇㅇ해 주는", "나랑 ○○해 주는", false)]
+    [InlineData("나랑 ㅇㅇ해 주는", "나랑 해 주는", false)]
+    // 이응과 O가 섞여 읽혀도 자리표 수까지만 (어느 쪽이 먼저든)
+    [InlineData("나랑 Oㅇ해 주는", "나랑 ○○해 주는", true)]
+    [InlineData("나랑 ㅇㅇOO해 주는", "나랑 ○○해 주는", false)]
+    [InlineData("나랑 OOㅇㅇ해 주는", "나랑 ○○해 주는", false)]
     // 번역에 든 진짜 O는 그대로 셈
     [InlineData("OK", "OK", true)]
     [InlineData("K", "OK", false)]

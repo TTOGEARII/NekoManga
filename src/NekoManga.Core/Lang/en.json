@@ -1968,5 +1968,9 @@
   "그림 보내기를 취소했다냥 — 제목·글 후보는 그대로다냥.": "Sending was cancelled — the title and text candidates are unchanged.",
   "{0}: 후보가 바뀌었다냥 — 창을 다시 열어 줘냥.": "{0}: the candidates changed — reopen this window.",
   "제목·글 번역 실행": "Translate titles and in-art text",
-  "제목·글 검토를 저장했다냥.": "Saved the title and text review."
+  "제목·글 검토를 저장했다냥.": "Saved the title and text review.",
+  "번역 직접 입력": "Your translation",
+  "고른 제목·그림 속 글의 번역을 직접 적는다냥.\n· 적어 두면 ChatGPT 번역을 건너뛰고 이 글을 원문 글자 모양으로 그린다냥\n· 비워 두면 ChatGPT가 번역한다냥": "Type the translation for the selected title or in-art text yourself.\n· When filled in, the ChatGPT translation is skipped and this text is drawn in the style of the original lettering\n· Leave it empty to let ChatGPT translate",
+  "제목·그림 속 글 상자를 고르면 번역을 직접 적을 수 있다냥": "Select a title or in-art text box to type its translation",
+  "비워 두면 ChatGPT가 번역한다냥": "Leave empty to let ChatGPT translate"
 }

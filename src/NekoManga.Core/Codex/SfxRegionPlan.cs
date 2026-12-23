@@ -3,7 +3,17 @@ using NekoManga.Core.Pipeline;
 
 namespace NekoManga.Core.Codex;
 
-/// <summary>그림 전에 조각의 모양 묶음을 묻는 나누기 단계 (Carrot codexImageRegionPlanning — 확인 창 없는 길처럼 나누지 않고 묶음 설명만 씀)</summary>
+/// <summary>나누기 답의 조각 하나 — 조각 안 자리(0~1000)와 거기 든 원문·거기 들어갈 번역</summary>
+/// <param name="Group">모양 묶음 id</param>
+/// <param name="Description">그 묶음의 설명</param>
+internal sealed record SfxPlanPart(string Source, string Translated, SfxBox Box, string Group, string Description);
+
+/// <summary>읽은 나누기 답</summary>
+/// <param name="Style">모든 조각이 한 묶음이면 첫 조각의 설명, 아니면 null</param>
+/// <param name="Parts">조각들 (답의 차례 — 번역을 이으면 보낸 번역)</param>
+internal sealed record SfxRegionPlanResult(string? Style, IReadOnlyList<SfxPlanPart> Parts);
+
+/// <summary>그림 전에 조각의 모양 묶음을 묻는 나누기 단계 (Carrot codexImageRegionPlanning — 확인 창 없는 길처럼 나눠 그리지는 않고 묶음 설명과 조각마다의 글을 그림 지시문에 씀)</summary>
 internal static class SfxRegionPlan
 {
     /// <summary>나누기 턴의 지시문 (Carrot 원문)</summary>
@@ -37,17 +47,19 @@ internal static class SfxRegionPlan
 
     /// <summary>입력: 나누기 답·보낸 영역 id·번역 / 반환: 모든 조각이 한 묶음이면 첫 조각의 설명, 아니면 null (Carrot planSchema → applyCodexRegionPlan → preserveReviewedLayout)</summary>
     /// <exception cref="SfxDrawException">JSON이 아니거나 꼴이 틀렸을 때, 조각이 다른 영역을 가리키거나 조각의 번역을 이은 글이 보낸 번역과 다를 때</exception>
-    internal static string? StyleOf(string answer, string parentId, string translatedText)
+    internal static string? StyleOf(string answer, string parentId, string translatedText) => Read(answer, parentId, translatedText).Style;
+
+    /// <summary>입력: 나누기 답·보낸 영역 id·번역 / 반환: 묶음 설명(<see cref="StyleOf"/>)과 조각들</summary>
+    /// <exception cref="SfxDrawException">JSON이 아니거나 꼴이 틀렸을 때, 조각이 다른 영역을 가리키거나 조각의 번역을 이은 글이 보낸 번역과 다를 때</exception>
+    internal static SfxRegionPlanResult Read(string answer, string parentId, string translatedText)
     {
         var parts = Parts(Unfence(answer)) ?? throw new SfxDrawException(Loc.T("모양 나누기 답의 꼴이 틀렸다냥."));
         // 다른 영역을 가리키는 조각이 있거나 이은 번역이 다르면 못 씀
-        if (parts.Any(p => p.Parent != parentId) || string.Concat(parts.Select(p => p.Translated)) != translatedText)
+        if (parts.Any(p => p.Parent != parentId) || string.Concat(parts.Select(p => p.Part.Translated)) != translatedText)
             throw new SfxDrawException(Loc.T("모양 나누기 답이 보낸 번역과 다르다냥."));
-        return parts.All(p => p.Group == parts[0].Group) ? parts[0].Description : null;
+        string? style = parts.All(p => p.Part.Group == parts[0].Part.Group) ? parts[0].Part.Description : null;
+        return new SfxRegionPlanResult(style, [.. parts.Select(p => p.Part)]);
     }
-
-    /// <summary>조각 하나 (영역 id·번역·묶음 id·묶음 설명)</summary>
-    private sealed record Part(string Parent, string Translated, string Group, string Description);
 
     /// <summary>입력: 답 글 / 반환: 맨 앞 울타리(``` 또는 ```json + JS 공백)와 맨 끝 울타리(JS 공백 + ```)를 뗀 글 (Carrot replace(/^```(?:json)?\s*|\s*```$/g, ""))</summary>
     private static string Unfence(string text)
@@ -68,20 +80,21 @@ internal static class SfxRegionPlan
     }
 
     /// <summary>입력: 울타리를 뗀 답 / 반환: 조각들 — JSON이 아니거나 Carrot planSchema(엄격한 열쇠·글 길이·상자 0~1000·조각 1~128)를 어기면 null</summary>
-    private static List<Part>? Parts(string json)
+    private static List<(string Parent, SfxPlanPart Part)>? Parts(string json)
     {
         try
         {
             using var doc = JsonDocument.Parse(json);
             if (Fields(doc.RootElement, ["regions"]) is not { } top || top["regions"] is not { ValueKind: JsonValueKind.Array } regions
                 || regions.GetArrayLength() is < 1 or > 128) return null;
-            var parts = new List<Part>();
+            var parts = new List<(string Parent, SfxPlanPart Part)>();
             foreach (var e in regions.EnumerateArray())
             {
                 if (Fields(e, PartKeys) is not { } f || Fields(f["sourceBbox"], BoxKeys) is not { } box || !BoxOk(box)) return null;
-                if (Str(f["parentRegionId"], 0, int.MaxValue) is not { } parent || Str(f["sourceText"], 0, 8000) is null || Str(f["translatedText"], 1, 8000) is not { } translated
+                if (Str(f["parentRegionId"], 0, int.MaxValue) is not { } parent || Str(f["sourceText"], 0, 8000) is not { } source || Str(f["translatedText"], 1, 8000) is not { } translated
                     || Str(f["styleGroupId"], 1, 150) is not { } group || Str(f["styleDescription"], 0, 1200) is not { } description) return null;
-                parts.Add(new Part(parent, translated, group, description));
+                var at = new SfxBox(box["x"].GetDouble(), box["y"].GetDouble(), box["w"].GetDouble(), box["h"].GetDouble());
+                parts.Add((parent, new SfxPlanPart(source, translated, at, group, description)));
             }
             return parts;
         }

@@ -175,6 +175,12 @@
                             </StackPanel>
                             <TextBlock x:Name="TxtPageName" Foreground="{DynamicResource NekoText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                         </DockPanel>
+                        <!-- 고른 제목·글의 번역을 손으로 넣는 칸 (효과음 상자에는 꺼짐) -->
+                        <DockPanel x:Name="PnlTranslation" DockPanel.Dock="Bottom" Margin="12,0,12,8"
+                                   ToolTip="고른 제목·그림 속 글의 번역을 직접 적는다냥.&#10;· 적어 두면 ChatGPT 번역을 건너뛰고 이 글을 원문 글자 모양으로 그린다냥&#10;· 비워 두면 ChatGPT가 번역한다냥">
+                            <TextBlock DockPanel.Dock="Left" Text="번역 직접 입력" Foreground="{DynamicResource NekoText}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ui:TextBox x:Name="TxtTranslation" IsEnabled="False" TextChanged="TxtTranslation_Changed"/>
+                        </DockPanel>
                         <Grid x:Name="Viewport" Margin="24" SizeChanged="Viewport_SizeChanged">
                             <TextBlock x:Name="TxtEmpty" Text="대기 중인 효과음이 없다냥." HorizontalAlignment="Center" VerticalAlignment="Center"
                                        Foreground="{DynamicResource NekoHint}" FontSize="15" Visibility="Collapsed"/>

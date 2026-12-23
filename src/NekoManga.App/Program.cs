@@ -168,6 +168,8 @@ public static class Program
         //   → <첫 원고>.textrun.json(끝 상태·경고·보낸 것·끝난 블록)·진행 줄 .textrun.log + 블록마다 결과물의 그 자리 조각 <원고>.<블록 id>.result.png (창 없음·설정 저장 없음)
         //   자동 후보는 먼저 `--title-auto --run`으로 글 기록에 남겨 둠. 보낼 것이 없으면 실행 없이, 실행이 던져도 JSON은 씀 (진짜 계정 — 먼저 묻기)
         //   --ids <파일 이름:후보 id,…>를 주면 자동 후보 대신 그 후보를 🔊 창에서 보내듯 보냄 (거절된 것도, 끝난 것은 다시 보내기)
+        //   --translation <글|@파일>을 같이 주면 그 후보들에 번역을 손으로 넣은 것으로 보냄 (ChatGPT 번역을 건너뜀 — 안 주면 글 기록에 적어 둔 번역)
+        //   --no-erase를 주면 원문 지우기 없이 그림만 (그림 지시문을 볼 때 — 지우기 요청을 아낌. 미리 보기가 아님: 안 지운 원문 위에 그림이 들어가고 끝난 것으로 적히니 사본에서만)
         var textRunIdx = Array.IndexOf(args, "--text-run");
         if (textRunIdx >= 0 && textRunIdx + 2 < args.Length)
         {
@@ -175,8 +177,11 @@ public static class Program
             int idsIdx = Array.IndexOf(args, "--ids");
             var ids = idsIdx >= 0 && idsIdx + 1 < args.Length
                 ? args[idsIdx + 1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
-            // 같은 쪽을 두 번 넘겨도 한 번만 (같은 제목을 두 번 보내지 않게) — --ids의 값은 파일이 아님
-            var files = args.Skip(textRunIdx + 2).Where((a, i) => !a.StartsWith("--") && textRunIdx + 2 + i != idsIdx + 1).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            int typedIdx = Array.IndexOf(args, "--translation");
+            string? typed = typedIdx < 0 || typedIdx + 1 >= args.Length ? null : args[typedIdx + 1].StartsWith('@') ? File.ReadAllText(args[typedIdx + 1][1..]) : args[typedIdx + 1];
+            // 같은 쪽을 두 번 넘겨도 한 번만 (같은 제목을 두 번 보내지 않게) — --ids·--translation의 값은 파일이 아님
+            var files = args.Skip(textRunIdx + 2).Where((a, i) => !a.StartsWith("--") && textRunIdx + 2 + i != idsIdx + 1 && (typedIdx < 0 || textRunIdx + 2 + i != typedIdx + 1))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var s = NekoManga.Core.AppSettings.Load();
             var pages = files.Select((f, i) => new NekoManga.Core.Pipeline.SfxPageRef(NekoManga.Core.Pipeline.PipelineRunner.OutputPathFor(s, f), f, i)).ToList();
             IReadOnlyList<NekoManga.Core.Pipeline.TextSend> pending;
@@ -191,7 +196,7 @@ public static class Program
                     if (record == null) continue;
                     foreach (var c in NekoManga.Core.Pipeline.TextPending.Of(record, []))
                         if (ids.Contains($"{Path.GetFileName(pg.Source)}:{c.RegionId}"))
-                            picked.Add(new NekoManga.Core.Pipeline.TextSend(pg, c.RegionId, c.Kind, c.Box, c.RecognizedText, false, c.Done));
+                            picked.Add(new NekoManga.Core.Pipeline.TextSend(pg, c.RegionId, c.Kind, c.Box, c.RecognizedText, false, c.Done, typed ?? c.UserTranslation));
                 }
                 pending = picked;
             }
@@ -214,7 +219,7 @@ public static class Program
                 try
                 {
                     var masks = NekoManga.Core.Pipeline.TextSendRun.StoreMasks(s, sends.Select(x => x.Page.Source).Distinct(StringComparer.OrdinalIgnoreCase));
-                    outcome = new NekoManga.Core.Pipeline.TextSendRun().RunAsync(s, pages, sends, NekoManga.Core.Pipeline.TextRunOptions.From(s, image: true, eraseSource: true, masks),
+                    outcome = new NekoManga.Core.Pipeline.TextSendRun().RunAsync(s, pages, sends, NekoManga.Core.Pipeline.TextRunOptions.From(s, image: true, eraseSource: !args.Contains("--no-erase"), masks),
                         new Progress<string>(Line), CancellationToken.None).GetAwaiter().GetResult();
                 }
                 catch (Exception ex) { thrown = ex.GetType().Name + ": " + ex.Message; }   // 던져도 보고는 씀
@@ -253,8 +258,10 @@ public static class Program
                             results.Add(entry);
                             // 결과물을 못 읽었으면 조각은 안 남김
                             if (result == null || result.Empty()) continue;
-                            int x1 = Math.Max(0, (int)(b.Box.X * result.Width / 1000) - 16), y1 = Math.Max(0, (int)(b.Box.Y * result.Height / 1000) - 16);
-                            int x2 = Math.Min(result.Width, (int)((b.Box.X + b.Box.W) * result.Width / 1000) + 16), y2 = Math.Min(result.Height, (int)((b.Box.Y + b.Box.H) * result.Height / 1000) + 16);
+                            // 조각은 원문 상자로 자름 — 넓힌 캔버스의 그릴 상자는 글 밖의 그림까지 넓게 덮음
+                            var at = b.SourceBox ?? b.Box;
+                            int x1 = Math.Max(0, (int)(at.X * result.Width / 1000) - 16), y1 = Math.Max(0, (int)(at.Y * result.Height / 1000) - 16);
+                            int x2 = Math.Min(result.Width, (int)((at.X + at.W) * result.Width / 1000) + 16), y2 = Math.Min(result.Height, (int)((at.Y + at.H) * result.Height / 1000) + 16);
                             // 상자가 비면 조각은 안 남김
                             if (x2 <= x1 || y2 <= y1) continue;
                             using var crop = new OpenCvSharp.Mat(result, new OpenCvSharp.Rect(x1, y1, x2 - x1, y2 - y1));

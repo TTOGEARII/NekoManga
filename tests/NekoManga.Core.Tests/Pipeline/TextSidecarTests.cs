@@ -49,6 +49,7 @@ public class TextSidecarTests
         Refused = [new TextRefusal(new SfxBox(300, 300, 60, 40), "읽을 글이 없다냥", At)],
         HiddenDialogue = [new TextHiddenDialogue("b7", new SfxBox(20, 30, 100, 40), "こんにちは")],
         SfxMoves = [new TextSfxMove("T002", "manual-1a2b3c4d")],
+        UserTranslations = [new TextUserTranslation("T002", "직접 적은 번역", At)],
         Off = true,
         Target = "en",
     };
@@ -84,11 +85,31 @@ public class TextSidecarTests
         Assert.Equal("읽을 글이 없다냥", got.Refused.Single().Reason);
         Assert.Equal("こんにちは", got.HiddenDialogue.Single().SourceText);
         Assert.Equal(new TextSfxMove("T002", "manual-1a2b3c4d"), got.SfxMoves.Single());
+        Assert.Equal(("T002", "직접 적은 번역"), (got.UserTranslations.Single().RegionId, got.UserTranslations.Single().Text));
         Assert.True(got.Off);
         Assert.Equal("en", got.Target);
         var path = TextSidecar.JsonPathFor(outPath);
         Assert.Equal(Path.Combine(Path.GetDirectoryName(outPath)!, ".neko", "p.text.json"), path);
         Assert.DoesNotContain("HasLayers", File.ReadAllText(path));   // 파생 값은 안 적음
+    }
+
+    [Fact]
+    public void Load_RecordWithoutUserTranslations_ReadsAsNone()
+    {
+        // 손으로 넣은 번역 칸이 없던 기록은 빈 목록으로 읽힘 (판을 안 올림)
+        using var dir = new TempDir();
+        var (src, outPath) = Page(dir);
+        TextSidecar.Write(outPath, Full(src));
+        var path = TextSidecar.JsonPathFor(outPath);
+        var node = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.True(node.Remove("UserTranslations"));
+        File.WriteAllText(path, node.ToJsonString());
+
+        var got = TextSidecar.Load(outPath, src);
+
+        Assert.NotNull(got);
+        Assert.Empty(got.UserTranslations);
+        Assert.Equal(["T001", "T002"], got.Regions.Select(g => g.Id));
     }
 
     [Fact]
@@ -360,10 +381,14 @@ public class TextSidecarTests
         38 => r with { SfxMoves = [null!] },
         39 => r with { SfxMoves = [new TextSfxMove(null!, "manual-1a2b3c4d")] },
         40 => r with { SfxMoves = [new TextSfxMove("T002", null!)] },
+        41 => r with { UserTranslations = null! },
+        42 => r with { UserTranslations = [null!] },
+        43 => r with { UserTranslations = [new TextUserTranslation(null!, "번역", At)] },
+        44 => r with { UserTranslations = [new TextUserTranslation("T001", null!, At)] },
         _ => throw new ArgumentOutOfRangeException(nameof(which)),
     };
 
-    public static IEnumerable<object[]> BrokenCases => Enumerable.Range(0, 41).Select(i => new object[] { i });
+    public static IEnumerable<object[]> BrokenCases => Enumerable.Range(0, 45).Select(i => new object[] { i });
 
     [Theory]
     [MemberData(nameof(BrokenCases))]
@@ -543,6 +568,7 @@ public class TextSidecarTests
     [InlineData("box")]
     [InlineData("kind")]
     [InlineData("sfx")]
+    [InlineData("typed")]
     public void WithFound_UserMarkedFoundAsOtherKind_KeepsIdAndMark(string mark)
     {
         // 사용자가 손댄 후보는 제목 쪽 판정이 바뀌어 다른 종류로 찾혀도 옛 id와 표시를 이어받음 (뺀 것이 다음 작업에서 자동으로 안 가게)
@@ -555,6 +581,7 @@ public class TextSidecarTests
             RegionOverrides = mark == "box" ? [new("T001", Box(5), At)] : [],
             KindOverrides = mark == "kind" ? [new("T001", TextKind.Title, At)] : [],
             SfxMoves = mark == "sfx" ? [new("T001", "manual-00000001")] : [],
+            UserTranslations = mark == "typed" ? [new("T001", "번역", At)] : [],
         };
 
         var got = TextSidecar.WithFound(old, src, [Found(TextKind.Title, 10, auto: true)]);
@@ -565,6 +592,7 @@ public class TextSidecarTests
         Assert.Equal(Json(old.RegionOverrides), Json(got.RegionOverrides));
         Assert.Equal(Json(old.KindOverrides), Json(got.KindOverrides));
         Assert.Equal(Json(old.SfxMoves), Json(got.SfxMoves));
+        Assert.Equal(Json(old.UserTranslations), Json(got.UserTranslations));
     }
 
     [Fact]
@@ -722,6 +750,7 @@ public class TextSidecarTests
             RegionOverrides = [new("T001", Box(1), At), new("T002", Box(2), At), new("TM001", Box(3), At), new("T009", Box(4), At)],
             KindOverrides = [new("T001", TextKind.Art, At), new("T002", TextKind.Title, At), new("TM001", TextKind.Title, At)],
             DismissedRegionIds = ["T001", "T002", "TM001", "T009"],
+            UserTranslations = [new("T001", "가", At), new("T002", "나", At), new("TM001", "다", At), new("T009", "라", At)],
         };
 
         // T002가 사라짐 (T009는 처음부터 없던 번호)
@@ -730,6 +759,7 @@ public class TextSidecarTests
         Assert.Equal(["T001", "TM001"], got.RegionOverrides.Select(o => o.RegionId));
         Assert.Equal(["T001", "TM001"], got.KindOverrides.Select(o => o.RegionId));
         Assert.Equal(["T001", "TM001"], got.DismissedRegionIds);
+        Assert.Equal(["가", "다"], got.UserTranslations.Select(o => o.Text));
         Assert.Equal(Box(1), got.RegionOverrides[0].Box);   // 남는 고침은 값 그대로
         Assert.Equal(["TM001"], got.ManualRegions.Select(m => m.Id));   // 손 상자는 늘 남음
     }
@@ -926,5 +956,28 @@ public class TextSidecarTests
         Assert.Equal(files, new SfxFiles(Path.Combine(dir.At("out"), ".neko"), "p"));
         Assert.Equal(files, SfxFiles.Beside(LetterSidecar.BasePathFor(outPath)));
         Assert.Equal(files, SfxFiles.Beside(LetterSidecar.BasePathFor(outPath), "sfx"));
+    }
+
+    // ───────── 손으로 넣은 번역 ─────────
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData(" \t\n", null)]
+    [InlineData("  유료 소녀 \n", "유료 소녀")]
+    [InlineData("제목\n부제", "제목\n부제")]   // 가운데 줄바꿈은 그대로
+    public void UserTranslation_Clean_TrimsAndDropsBlank(string? typed, string? want) => Assert.Equal(want, TextUserTranslation.Clean(typed));
+
+    [Fact]
+    public void UserTranslation_Clean_CutsAtTheLimit()
+    {
+        Assert.Equal(300, TextUserTranslation.MaxChars);
+        Assert.Equal(new string('가', 300), TextUserTranslation.Clean(new string('가', 301)));
+        Assert.Equal(new string('가', 300), TextUserTranslation.Clean(" " + new string('가', 300) + " "));   // 뗀 뒤의 길이로 봄
+        // 한도에 걸친 짝 글자(서로게이트)는 반으로 안 자름
+        string pair = char.ConvertFromUtf32(0x1F600);
+        Assert.Equal(new string('가', 299), TextUserTranslation.Clean(new string('가', 299) + pair));
+        // 자른 끝의 빈칸도 뗌
+        Assert.Equal(new string('가', 299), TextUserTranslation.Clean(new string('가', 299) + " 나"));
     }
 }

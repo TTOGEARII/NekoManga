@@ -43,6 +43,15 @@ public sealed record SfxDraftBox(string RegionId, SfxBox Box, SfxBox OriginalBox
 
     /// <summary>끝난 결과에 지운 조각이 있는지 (지은 때의 값 — 원문 지우기 없이 다시 보내면 버림)</summary>
     internal bool ResultErase { get; init; }
+
+    /// <summary>손으로 넣은 번역 (앞뒤 빈칸 뗌), 없으면 null — 글 상자만 씀 (보낼 때 ChatGPT 번역을 건너뜀)</summary>
+    public string? Translation { get; init; }
+
+    /// <summary>기록에 저장된 손 번역 — Translation과 다르면 [시작] 때 갈아 끼움</summary>
+    internal string? StoredTranslation { get; init; }
+
+    /// <summary>이 창에서 번역을 적어 한 번 골라 준 상자 (그 뒤로는 적어도 고름을 안 바꿈)</summary>
+    internal bool TypedPick { get; init; }
 }
 
 /// <summary>초안의 쪽 하나</summary>
@@ -78,7 +87,8 @@ public sealed record SfxCommitPage(string OutPath, string Source, int PageIndex,
 /// <param name="Kind"><see cref="TextKind"/></param>
 /// <param name="RecognizedText">읽은 글 (고친 상자·옮긴 상자·그린 상자는 null)</param>
 /// <param name="Redo">끝난 글을 다시 보내는지 (앞 결과를 갈아 끼움)</param>
-public sealed record TextTarget(string RegionId, string Kind, SfxBox Box, string? RecognizedText, bool Redo);
+/// <param name="Translation">손으로 넣은 번역, 없으면 null (있으면 ChatGPT 번역을 건너뜀)</param>
+public sealed record TextTarget(string RegionId, string Kind, SfxBox Box, string? RecognizedText, bool Redo, string? Translation = null);
 
 /// <summary>[초기화]의 결과</summary>
 /// <param name="Ok">되살렸는지 (판이 다른 쪽이 있으면 아무것도 안 쓰고 false)</param>
@@ -154,12 +164,17 @@ public sealed class SfxReviewDraft
     /// <summary>입력: 종류 / 반환: 화면 이름 (효과음, 그 밖은 글 종류의 이름)</summary>
     private static string KindName(string kind) => kind == SfxKind.Sfx ? Loc.T("효과음") : TextKind.Shown(kind);
 
-    /// <summary>입력: 상자 / 반환: 꼬리표 글 — 종류 이름에 끝남(다른 언어·자동 ✓·✓), 거절·되돌린 글(안 고름·다시 보냄)이나 뺌을 붙임</summary>
+    /// <summary>입력: 상자 / 반환: 그 상자가 쓰는 손 번역 — 효과음이면 null (글로 바꿨다 되돌린 상자의 것은 안 씀)</summary>
+    private static string? Typed(SfxDraftBox b) => b.Kind == SfxKind.Sfx ? null : b.Translation;
+
+    /// <summary>입력: 상자 / 반환: 꼬리표 글 — 종류 이름(번역을 손으로 넣은 글은 ✎)에 끝남(다른 언어·골랐으면 다시 보냄·자동 ✓·✓), 거절·되돌린 글(안 고름·다시 보냄)이나 뺌을 붙임</summary>
     public static string TagText(SfxDraftBox b)
     {
         string name = KindName(b.Kind);
-        // 끝난 글은 다른 언어로 넣었는지, 자동으로 끝냈는지
-        if (b.Done) return b.OtherLanguage ? Loc.F($"{name} · 다른 언어") : b.Auto ? Loc.F($"{name} · 자동 ✓") : name + " · ✓";
+        // 번역을 손으로 넣은 글은 연필 표시
+        if (Typed(b) != null) name += " ✎";
+        // 끝난 글은 다른 언어로 넣었는지, 골라서 다시 보내는지, 자동으로 끝냈는지
+        if (b.Done) return b.OtherLanguage ? Loc.F($"{name} · 다른 언어") : b.Included ? Loc.F($"{name} · 다시 보냄") : b.Auto ? Loc.F($"{name} · 자동 ✓") : name + " · ✓";
         // 거절·되돌린 글은 자동으로 안 보냄 — 골랐으면 다시 보냄
         if (b.Refused) return b.Included ? Loc.F($"{name} · 다시 보냄") : Loc.F($"{name} · 자동 안 보냄");
         return b.Included ? name : Loc.F($"{name} · 제외");
@@ -168,6 +183,13 @@ public sealed class SfxReviewDraft
     /// <summary>입력: 상자 / 반환: 꼬리표의 툴팁 — 누르는 법, 거절·되돌린 안 끝난 글이면 자동으로 다시 안 보낸다는 한 줄을 더함</summary>
     public static string TagTip(SfxDraftBox b) =>
         b.Refused && !b.Done ? Loc.T("누르면 종류가 바뀐다냥.\n· 자동으로는 다시 안 보낸다냥 — 고르면 다시 보낸다냥") : Loc.T("누르면 종류가 바뀐다냥");
+
+    /// <summary>입력: 상자 / 반환: 상자의 툴팁 — 읽은 글(없으면 '읽기 불확실'), 번역을 손으로 넣었으면 다음 줄에 ✎와 그 글</summary>
+    public static string BoxTip(SfxDraftBox b)
+    {
+        string read = string.IsNullOrWhiteSpace(b.RecognizedText) ? Loc.T("읽기 불확실") : b.RecognizedText;
+        return Typed(b) is { } typed ? read + "\n✎ " + typed : read;
+    }
 
     /// <summary>그 쪽의 지우지 않은 그 종류 상자 수 (끝난 글 포함)</summary>
     /// <returns>수, 없는 쪽이면 0</returns>
@@ -224,7 +246,11 @@ public sealed class SfxReviewDraft
                 {
                     var (layer, erase) = ResultOf(text, c.RegionId);
                     return new SfxDraftBox(c.RegionId, c.Box, c.Box, 1, string.IsNullOrEmpty(c.RecognizedText) ? null : c.RecognizedText, false, false, false,
-                        manual.Contains(c.RegionId), c.UserTouched, c.Kind, c.Done, c.Auto) { Refused = c.Refused, OtherLanguage = c.OtherLanguage, ResultLayer = layer, ResultErase = erase };
+                        manual.Contains(c.RegionId), c.UserTouched, c.Kind, c.Done, c.Auto)
+                    {
+                        Refused = c.Refused, OtherLanguage = c.OtherLanguage, ResultLayer = layer, ResultErase = erase,
+                        Translation = c.UserTranslation, StoredTranslation = c.UserTranslation,
+                    };
                 })
                 .Select(b => b with { Included = FirstPick(b, sfxKinds) }));
         }
@@ -263,6 +289,15 @@ public sealed class SfxReviewDraft
     {
         if (page < 0 || page >= _pages.Count || !KindAllowed(_pages[page], kind)) return;
         Change(page, regionId, b => b.Deleted || b.Kind == kind || b.Done && kind == SfxKind.Sfx ? null : b with { Kind = kind });
+    }
+
+    /// <summary>글 상자의 번역을 손으로 넣거나 고침 ([시작] 때 저장, 빈 글이면 뺌) — 이 창에서 처음 적은 상자는 한 번 골라 줌 (그 뒤 빼면 고쳐 적어도 다시 안 고름)</summary>
+    /// <returns>바꿨으면 true (없는 후보·지운 후보·효과음·같은 글은 false)</returns>
+    public bool SetTranslation(int page, string id, string? text)
+    {
+        var next = TextUserTranslation.Clean(text);
+        return Change(page, id, b => b.Deleted || b.Kind == SfxKind.Sfx || b.Translation == next ? null
+            : b with { Translation = next, Included = b.Included || next != null && !b.TypedPick, TypedPick = b.TypedPick || next != null });
     }
 
     /// <summary>새 상자를 그림 (포함으로 시작, 종류는 <see cref="AddKind"/>)</summary>
@@ -360,6 +395,7 @@ public sealed class SfxReviewDraft
                         ManualRegions = [.. record.ManualRegions.Where(m => !u.Drop.Contains(m.Id))],
                         RegionOverrides = [.. record.RegionOverrides.Where(o => !u.Drop.Contains(o.RegionId))],
                         KindOverrides = [.. record.KindOverrides.Where(k => !u.Drop.Contains(k.RegionId))],
+                        UserTranslations = [.. record.UserTranslations.Where(t => !u.Drop.Contains(t.RegionId))],
                         SfxMoves = [.. record.SfxMoves.Where(m => !u.MoveDrop.Contains(m.RegionId))],
                     };
                 }
@@ -408,12 +444,14 @@ public sealed class SfxReviewDraft
         return fresh with { Boxes = [.. boxes] };
     }
 
-    /// <summary>새로 지은 후보에 옛 편집을 얹음 — 종류 바꿈은 둘 수 있을 때만, 포함·삭제는 끝남·다른 언어 표시가 그대로일 때만</summary>
+    /// <summary>새로 지은 후보에 옛 편집을 얹음 — 종류 바꿈은 둘 수 있을 때만, 포함·삭제는 끝남·다른 언어 표시가 그대로일 때만, 저장 안 한 손 번역과 한 번 골라 준 표시는 늘</summary>
     private static SfxDraftBox Carried(SfxDraftPage page, SfxDraftBox fresh, SfxDraftBox old)
     {
         // 끝난 글은 효과음으로 못 바꿈
         bool kind = old.Kind != old.StoredKind && KindAllowed(page, old.Kind) && !(fresh.Done && old.Kind == SfxKind.Sfx);
-        var b = fresh with { Box = old.Box, Kind = kind ? old.Kind : fresh.Kind };
+        var b = fresh with { Box = old.Box, Kind = kind ? old.Kind : fresh.Kind, TypedPick = old.TypedPick };
+        // 저장 안 한 손 번역은 얹음
+        if (old.Translation != old.StoredTranslation) b = b with { Translation = old.Translation };
         return old.Done != fresh.Done || old.OtherLanguage != fresh.OtherLanguage ? b : b with { Included = old.Included, Deleted = old.Deleted };
     }
 
@@ -437,7 +475,7 @@ public sealed class SfxReviewDraft
             _pages[i] = p with { Revision = revision, Boxes = boxes };
             var picked = boxes.Where(b => b is { Deleted: false, Included: true }).ToList();
             var targets = picked.Where(b => b.Kind == SfxKind.Sfx).Select(b => new SfxCandidate(b.RegionId, b.Box, b.Confidence, b.Touched ? null : b.RecognizedText, b.Touched)).ToList();
-            var texts = picked.Where(b => b.Kind != SfxKind.Sfx).Select(b => new TextTarget(b.RegionId, b.Kind, b.Box, b.RecognizedText, b.Done)).ToList();
+            var texts = picked.Where(b => b.Kind != SfxKind.Sfx).Select(b => new TextTarget(b.RegionId, b.Kind, b.Box, b.RecognizedText, b.Done, b.Translation)).ToList();
             if (targets.Count > 0 || texts.Count > 0) selected.Add(new SfxCommitPage(p.OutPath, p.Source, p.PageIndex, revision, targets, texts.Count > 0 ? texts : null));
         }
         return new SfxCommit(true, [], selected);
@@ -472,16 +510,30 @@ public sealed class SfxReviewDraft
     /// <summary>글 기록이 가리키는 id 모두 (새 손 상자 id가 지운 것·끝난 것의 id와 안 겹치게)</summary>
     private static IEnumerable<string> UsedIds(TextSidecar r) =>
         r.Regions.Select(g => g.Id).Concat(r.ManualRegions.Select(m => m.Id)).Concat(r.RegionOverrides.Select(o => o.RegionId)).Concat(r.KindOverrides.Select(k => k.RegionId))
-            .Concat(r.DismissedRegionIds).Concat(r.ResolvedRegions.Select(d => d.RegionId)).Concat(r.Blocks.Select(b => b.RegionId));
+            .Concat(r.DismissedRegionIds).Concat(r.ResolvedRegions.Select(d => d.RegionId)).Concat(r.Blocks.Select(b => b.RegionId))
+            .Concat(r.UserTranslations.Select(u => u.RegionId));
 
     /// <summary>저장한 뒤의 초안 상자 — 저장한 것이 다음 저장의 기준, 옮긴 상자·새 글 상자는 받은 id로</summary>
     private static SfxDraftBox Stored(SfxDraftBox b, IReadOnlyDictionary<string, string> renamed)
     {
         if (renamed.TryGetValue(b.RegionId, out var id))
-            return b with { RegionId = id, OriginalBox = b.Box, Confidence = 1, RecognizedText = null, New = false, Manual = true, Touched = true, Done = false, Auto = false, StoredKind = b.Kind };
-        // 지운 후보의 종류 바꿈은 버림
+        {
+            // 효과음이 된 상자는 손 번역을 안 남김
+            var moved = Typed(b);
+            return b with
+            {
+                RegionId = id, OriginalBox = b.Box, Confidence = 1, RecognizedText = null, New = false, Manual = true, Touched = true, Done = false, Auto = false, StoredKind = b.Kind,
+                Translation = moved, StoredTranslation = moved,
+            };
+        }
+        // 지운 후보의 종류·손 번역 바꿈은 버림
         var kind = b.Deleted ? b.StoredKind : b.Kind;
-        return b with { OriginalBox = b.Box, New = false, Touched = b.Touched || b.Edited, RecognizedText = b.Edited ? null : b.RecognizedText, Kind = kind, StoredKind = kind };
+        var typed = kind == SfxKind.Sfx ? null : b.Deleted ? b.StoredTranslation : b.Translation;
+        return b with
+        {
+            OriginalBox = b.Box, New = false, Touched = b.Touched || b.Edited, RecognizedText = b.Edited ? null : b.RecognizedText, Kind = kind, StoredKind = kind,
+            Translation = typed, StoredTranslation = typed,
+        };
     }
 
     /// <summary>초안의 편집을 효과음 기록에 얹음</summary>
@@ -534,12 +586,17 @@ public sealed class SfxReviewDraft
         var kinds = record.KindOverrides.ToList();
         var dismissed = record.DismissedRegionIds.ToList();
         var moves = record.SfxMoves.ToList();
+        var typed = record.UserTranslations.ToList();
         foreach (var b in p.Boxes)
         {
             if (b.New || b.StoredKind == SfxKind.Sfx)
             {
-                // 새 상자·효과음에서 온 상자는 손 상자로 (지운 것은 버림, 온 곳은 [초기화]가 봄)
-                if (!b.Deleted && b.Kind != SfxKind.Sfx) manual.Add(new TextRegion(renamed[b.RegionId], b.Kind, b.Box, Origin: b.New ? "" : SfxOrigin + b.RegionId));
+                // 새 상자·효과음에서 온 상자는 손 상자로 (지운 것은 버림, 온 곳은 [초기화]가 봄) — 손 번역은 받은 id로
+                if (!b.Deleted && b.Kind != SfxKind.Sfx)
+                {
+                    manual.Add(new TextRegion(renamed[b.RegionId], b.Kind, b.Box, Origin: b.New ? "" : SfxOrigin + b.RegionId));
+                    if (b.Translation != null) typed.Add(new TextUserTranslation(renamed[b.RegionId], b.Translation, now));
+                }
                 continue;
             }
             // 효과음으로 옮긴 후보는 삭제 + 옮긴 자리 기록 ([초기화]가 되돌림)
@@ -556,6 +613,12 @@ public sealed class SfxReviewDraft
                 kinds.RemoveAll(k => k.RegionId == b.RegionId);
                 kinds.Add(new TextKindOverride(b.RegionId, b.Kind, now));
             }
+            // 고친 손 번역도 갈아 끼움 (비웠으면 뺌, 지운 후보의 것은 그대로 둠)
+            if (!b.Deleted && b.Translation != b.StoredTranslation)
+            {
+                typed.RemoveAll(u => u.RegionId == b.RegionId);
+                if (b.Translation != null) typed.Add(new TextUserTranslation(b.RegionId, b.Translation, now));
+            }
             if (!b.Edited) continue;
             if (b.Manual)
             {
@@ -568,17 +631,18 @@ public sealed class SfxReviewDraft
                 overrides.Add(new SfxRegionOverride(b.RegionId, b.Box, now));
             }
         }
-        return record with { RegionOverrides = overrides, ManualRegions = manual, KindOverrides = kinds, DismissedRegionIds = dismissed, SfxMoves = moves };
+        return record with { RegionOverrides = overrides, ManualRegions = manual, KindOverrides = kinds, DismissedRegionIds = dismissed, SfxMoves = moves, UserTranslations = typed };
     }
 
     /// <summary>결정 칸 셋이 같은지 (같으면 다시 안 씀)</summary>
     private static bool Same(SfxSidecar a, SfxSidecar b) =>
         a.RegionOverrides.SequenceEqual(b.RegionOverrides) && a.ManualRegions.SequenceEqual(b.ManualRegions) && a.DismissedRegionIds.SequenceEqual(b.DismissedRegionIds);
 
-    /// <summary>결정 칸 넷이 같은지 (같으면 다시 안 씀 — 효과음으로 옮김은 늘 삭제와 같이 생김)</summary>
+    /// <summary>결정 칸 다섯이 같은지 (같으면 다시 안 씀 — 효과음으로 옮김은 늘 삭제와 같이 생김)</summary>
     private static bool Same(TextSidecar a, TextSidecar b) =>
         a.RegionOverrides.SequenceEqual(b.RegionOverrides) && a.ManualRegions.SequenceEqual(b.ManualRegions)
-        && a.KindOverrides.SequenceEqual(b.KindOverrides) && a.DismissedRegionIds.SequenceEqual(b.DismissedRegionIds);
+        && a.KindOverrides.SequenceEqual(b.KindOverrides) && a.DismissedRegionIds.SequenceEqual(b.DismissedRegionIds)
+        && a.UserTranslations.SequenceEqual(b.UserTranslations);
 
     /// <summary>두 기록을 씀 — 효과음 기록을 먼저 쓰고 글 기록을 못 쓰면 효과음 기록을 전으로 되돌림</summary>
     /// <param name="sfx">쓸 효과음 기록, 안 쓰면 null</param>
@@ -646,7 +710,9 @@ public sealed class SfxReviewDraft
         {
             var boxes = new Dictionary<string, SfxBox>(StringComparer.Ordinal);
             foreach (var c in SfxPending.Effective(sfx)) boxes[c.RegionId] = c.Box;
-            sfxIds.RemoveWhere(id => boxes.TryGetValue(id, out var box) && text.Blocks.Any(k => SfxPending.Hides(box, k.Box)));
+            // 그린 글자의 상자와 보낸 상자 둘 다 봄 (그린 글자는 보낸 상자보다 작게 놓일 수 있음)
+            sfxIds.RemoveWhere(id => boxes.TryGetValue(id, out var box)
+                && text.Blocks.Any(k => SfxPending.Hides(box, k.Box) || k.SourceBox is { } sent && SfxPending.Hides(box, sent)));
         }
         var done = text.ResolvedRegions.Select(d => d.RegionId).ToHashSet(StringComparer.Ordinal);
         var moved = text.ManualRegions.Where(m => m.Origin.StartsWith(SfxOrigin, StringComparison.Ordinal)).Select(m => (m.Id, From: m.Origin[SfxOrigin.Length..])).ToList();

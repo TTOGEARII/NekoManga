@@ -13,7 +13,8 @@ namespace NekoManga.Core.Pipeline;
 /// <param name="RecognizedText">읽은 글, 없으면 null</param>
 /// <param name="Auto">작업 끝 자동 걸음이 보냄 (창에서 보냈으면 false)</param>
 /// <param name="Redo">끝난 것을 다시 보냄 — 옛 결과를 갈아 끼움</param>
-public sealed record TextSend(SfxPageRef Page, string RegionId, string Kind, SfxBox Box, string? RecognizedText, bool Auto, bool Redo);
+/// <param name="Translation">사용자가 손으로 넣은 번역, 없으면 null — 있으면 번역기를 안 거치고 이 글로 지우고 그림</param>
+public sealed record TextSend(SfxPageRef Page, string RegionId, string Kind, SfxBox Box, string? RecognizedText, bool Auto, bool Redo, string? Translation = null);
 
 /// <summary>글 보내기의 선택 (모든 종류에 같이 씀)</summary>
 /// <param name="Image">결과를 그림으로 그릴지 (아니면 글꼴 글)</param>
@@ -110,7 +111,8 @@ public sealed partial class TextSendRun
     /// <param name="Hints">글자 읽기 힌트 (쪽 픽셀)</param>
     /// <param name="ZoneHints">제목 지우기가 글자 자리를 지을 줄 상자 (0~1000), 안 쓰면 null</param>
     /// <param name="AutoSource">원문 언어를 못 박지 않고 물을지 (원문 언어가 아니라 남은 글)</param>
-    private sealed record Target(TextSend Send, IReadOnlyList<TextOcrHint> Hints, Zone? ZoneHints, bool AutoSource);
+    /// <param name="Typed">손으로 넣은 번역으로 지은 답 (번역기를 안 거침), 안 넣었으면 null</param>
+    private sealed record Target(TextSend Send, IReadOnlyList<TextOcrHint> Hints, Zone? ZoneHints, bool AutoSource, TextCodexItem? Typed);
 
     /// <summary>고른 제목·그림 속 글을 보냄</summary>
     /// <param name="chapter">화의 모든 쪽 (앞 쪽 문맥)</param>
@@ -141,7 +143,7 @@ public sealed partial class TextSendRun
         return tally.Outcome();
     }
 
-    /// <summary>쪽마다 보낼 것을 골라 하나씩 번역함 — 보낼 것이 있을 때만 번역기 하나를 열고 다 쓰면 놓음</summary>
+    /// <summary>쪽마다 보낼 것을 골라 하나씩 번역함 — 번역기에 물을 것이 있을 때만 번역기 하나를 열고 다 쓰면 놓음 (손으로 넣은 번역은 안 물음)</summary>
     /// <returns>번역한 것, 로그인·한도·준비 실패로 그만뒀는지</returns>
     /// <exception cref="OperationCanceledException">멈춤</exception>
     private async Task<(List<Translated> Items, bool Halt)> TranslateAsync(AppSettings s, IReadOnlyList<SfxPageRef> chapter, IReadOnlyList<TextSend> sends,
@@ -158,42 +160,61 @@ public sealed partial class TextSendRun
             plan.Add((group.Key, chosen, masked, list.Count - chosen.Count));
         }
         if (plan.All(p => p.Targets.Count == 0)) return (done, false);
-        ISfxPageTranslator translator;
-        try { translator = await (TranslatorOverride?.Invoke(s, ct) ?? StartSession(s, ct)); }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex)
+        // 손으로 넣은 번역뿐이면 번역기를 안 띄움
+        ISfxPageTranslator? translator = null;
+        if (plan.Any(p => p.Targets.Any(x => x.Typed == null)))
         {
-            tally.Stop(ex.Message);
-            return (done, true);
+            try { translator = await (TranslatorOverride?.Invoke(s, ct) ?? StartSession(s, ct)); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                tally.Stop(ex.Message);
+                return (done, true);
+            }
         }
         await using (translator)
         {
-            tally.Warnings.AddRange(translator.StartWarnings);
+            if (translator != null) tally.Warnings.AddRange(translator.StartWarnings);
             var files = chapter.Select(p => p.Source).ToList();
             int tried = 0;
+            bool stopped = false;   // 답이 잇달아 안 와 번역기에 더 안 물음
             foreach (var (page, targets, strokes, skipped) in plan)
             {
                 ct.ThrowIfCancellationRequested();
                 tried += skipped;
                 // 가림·기록·겹침으로 하나도 못 보내는 쪽
                 if (targets.Count == 0) continue;
-                int index = files.FindIndex(f => string.Equals(f, page.Source, StringComparison.OrdinalIgnoreCase));
-                if (index < 0) index = page.PageIndex;
-                var request = new SfxCodexPage(page.Source, Path.GetFileName(page.Source), index,
-                    SfxCodexContext.From(s, files, index, f => SfxTranslateRun.DialogueOf(chapter, f)), strokes);
+                // 번역기에 물을 것이 있는 쪽만 문맥을 지음
+                SfxCodexPage? request = null;
+                if (!stopped && targets.Any(x => x.Typed == null))
+                {
+                    int index = files.FindIndex(f => string.Equals(f, page.Source, StringComparison.OrdinalIgnoreCase));
+                    if (index < 0) index = page.PageIndex;
+                    request = new SfxCodexPage(page.Source, Path.GetFileName(page.Source), index,
+                        SfxCodexContext.From(s, files, index, f => SfxTranslateRun.DialogueOf(chapter, f)), strokes);
+                }
                 for (int k = 0; k < targets.Count; k++)
                 {
                     ct.ThrowIfCancellationRequested();
-                    // 답이 잇달아 안 오면 남은 것을 안 보냄
-                    if (tally.PlainInRow >= PlainFailLimit)
+                    var (send, hints, zoneHints, autoSource, typed) = targets[k];
+                    tried++;
+                    // 손으로 넣은 번역은 번역기를 안 거침 (번역기가 멈춘 뒤에도 받음)
+                    if (typed != null)
+                    {
+                        CodexDump.Text(page.Source, send.RegionId, send.Kind, typed, null);
+                        done.Add(new Translated(send, typed, strokes, zoneHints));
+                        continue;
+                    }
+                    // 답이 잇달아 안 오면 남은 것을 번역기에 안 보냄
+                    if (!stopped && tally.PlainInRow >= PlainFailLimit)
                     {
                         StopSending(tally);
-                        return (done, false);
+                        stopped = true;
                     }
-                    var (send, hints, zoneHints, autoSource) = targets[k];
-                    status?.Report(Loc.F($"제목·글을 번역하는 중이다냥 ({++tried}/{sends.Count})"));
+                    if (stopped) continue;
+                    status?.Report(Loc.F($"제목·글을 번역하는 중이다냥 ({tried}/{sends.Count})"));
                     TextCodexPageResult result;
-                    try { result = await translator.TranslateTextsAsync(request, [new TextCodexTarget(send.RegionId, send.Kind, send.Box, hints, autoSource)], ct); }
+                    try { result = await translator!.TranslateTextsAsync(request!, [new TextCodexTarget(send.RegionId, send.Kind, send.Box, hints, autoSource)], ct); }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                     catch (CodexException ex) when (ex.AuthExpired || ex.UsageLimit)
                     {
@@ -209,7 +230,7 @@ public sealed partial class TextSendRun
                     catch (InvalidOperationException ex)
                     {
                         // 원고를 못 읽음 등 쪽 전체가 안 되는 실패 — 이 쪽의 남은 것은 안 보냄
-                        foreach (var (rest, _, _, _) in targets.Skip(k)) Unsent(rest, ex.Message, tally);
+                        foreach (var (rest, _, _, _, _) in targets.Skip(k)) Unsent(rest, ex.Message, tally);
                         tried += targets.Count - k - 1;
                         break;
                     }
@@ -316,7 +337,7 @@ public sealed partial class TextSendRun
                     continue;
                 }
                 // 원문 언어가 아니라 남은 글은 언어를 못 박지 않고 물음
-                list.Add(new Target(send, Hints(record, send.RegionId, size), zoneHints, region?.Origin == Engine.ArtBlock.NotSource));
+                list.Add(new Target(send, Hints(record, send.RegionId, size), zoneHints, region?.Origin == Engine.ArtBlock.NotSource, TypedItem(send, size)));
             }
             return list;
         }
@@ -326,6 +347,14 @@ public sealed partial class TextSendRun
             strokes = null;
             return Skip(sends, Loc.F($"{name}: 제목·글을 보내지 못했다냥: {ex.Message}"), tally);
         }
+    }
+
+    /// <summary>입력: 보낼 것·쪽 크기 / 반환: 손으로 넣은 번역으로 지은 답 — 원문은 비우고 방향은 보낸 상자의 모양(쪽 픽셀로 세로가 더 길면 세로쓰기), 번역을 안 넣었으면 null</summary>
+    private static TextCodexItem? TypedItem(TextSend send, (int W, int H) size)
+    {
+        if (TextUserTranslation.Clean(send.Translation) is not { } text) return null;
+        bool vertical = send.Box.H * size.H > send.Box.W * size.W;
+        return new TextCodexItem("", text, vertical ? "vertical" : "horizontal", null, new SfxBox(0, 0, 1000, 1000), null, "ordinary");   // loc:none
     }
 
     /// <summary>한 쪽을 통째로 건너뜀 — 경고 한 줄, 모두 실패로 셈</summary>
@@ -546,7 +575,7 @@ public sealed partial class TextSendRun
         return true;
     }
 
-    /// <summary>번역을 그림으로 그림 — 길거나 큰 조각은 먼저 모양 묶음을 묻고, 단색 바탕은 그 조각이 안 쓰는 채널로</summary>
+    /// <summary>번역을 그림으로 그림 — 길거나 큰 조각은 먼저 모양 묶음과 조각마다의 글을 묻고, 단색 바탕은 그 조각이 안 쓰는 채널로</summary>
     /// <param name="sheet">가린 원고 (BGR)</param>
     /// <param name="excluded">상자 안에 가린 자리가 있는지</param>
     /// <returns>투명 레이어와 놓일 상자</returns>
@@ -555,13 +584,13 @@ public sealed partial class TextSendRun
     {
         // 바탕 채널·나누기는 여백 없는 상자 조각으로
         using var crop = new Mat(sheet, SfxDrawPlan.PixelRect(send.Box, sheet.Width, sheet.Height));
-        string? group = await PlanAsync(client, crop, send, item, tally, ct);
+        var plan = await PlanAsync(client, crop, send, item, tally, ct);
         var matte = TitleMatte.Channel(crop);
         string? defects = null;
         for (int redraw = 0; ; redraw++)
         {
             if (redraw > 0) redrawing?.Invoke(redraw + 1);
-            var drawn = await SfxImageRun.DrawAsync(client, sheet, send.Box, send.RegionId, item.Source, item.Translation, item.Direction, null, ct, matte, group, excluded, defects);
+            var drawn = await SfxImageRun.DrawAsync(client, sheet, send.Box, send.RegionId, item.Source, item.Translation, item.Direction, null, ct, matte, plan?.Style, excluded, defects, plan?.Parts);
             // 잇단 실패는 그림이 끝나야 끊음 (먼저 끝나는 지우기·나누기로는 안 끊음)
             tally.PlainInRow = 0;
             // 그린 글자를 다시 읽혀 번역과 견줌 — 같게 읽혔거나 확인을 못 했으면 그 그림을 씀
@@ -629,11 +658,11 @@ public sealed partial class TextSendRun
         return new TextReadProbe(sent, answer, read, read != null && TextReadback.Matches(read, expected));
     }
 
-    /// <summary>나누기 단계 — 조각이 길거나 크면 모양 묶음 설명을 물음 (실패는 경고만 남기고 설명 없이)</summary>
+    /// <summary>나누기 단계 — 조각이 길거나 크면 모양 묶음 설명과 조각마다의 글을 물음 (실패는 경고만 남기고 그것 없이)</summary>
     /// <param name="crop">여백 없는 상자 조각 (가린 원고)</param>
-    /// <returns>묶음 설명, 안 물었거나 못 얻었으면 null</returns>
+    /// <returns>읽은 나누기 답, 안 물었거나 못 얻었으면 null</returns>
     /// <exception cref="CodexException">로그인 만료·사용 한도</exception>
-    private static async Task<string?> PlanAsync(ISfxImageClient client, Mat crop, TextSend send, TextCodexItem item, Tally tally, CancellationToken ct)
+    private static async Task<SfxRegionPlanResult?> PlanAsync(ISfxImageClient client, Mat crop, TextSend send, TextCodexItem item, Tally tally, CancellationToken ct)
     {
         // 보낸 상자를 통째로 그리니 블록은 조각 전체
         var whole = new SfxBox(0, 0, 1000, 1000);
@@ -641,8 +670,10 @@ public sealed partial class TextSendRun
         try
         {
             Cv2.ImEncode(".png", crop, out var png);
-            var answer = await client.InspectAsync(SfxRegionPlan.Instructions, SfxRegionPlan.Prompt(crop.Width, crop.Height, send.RegionId, item.Source, item.Translation, whole), png, ct);
-            return SfxRegionPlan.StyleOf(answer, send.RegionId, item.Translation);
+            string prompt = SfxRegionPlan.Prompt(crop.Width, crop.Height, send.RegionId, item.Source, item.Translation, whole);
+            var answer = await client.InspectAsync(SfxRegionPlan.Instructions, prompt, png, ct);
+            CodexDump.Plan(send.Page.Source, send.RegionId, png, prompt, answer);
+            return SfxRegionPlan.Read(answer, send.RegionId, item.Translation);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (CodexException ex) when (ex.AuthExpired || ex.UsageLimit) { throw; }
@@ -824,10 +855,10 @@ public sealed partial class TextSendRun
         return send.Redo ? Loc.F($"{file}: {label} — 앞 결과를 그대로 뒀다냥: {reason}") : Loc.F($"{file}: {label} — 원문 그대로 뒀다냥: {reason}");
     }
 
-    /// <summary>입력: 보낸 것·답의 원문 (없으면 null) / 반환: 경고가 가리킬 대상 — 종류 이름과 글 앞 몇 자 (읽은 글 → 답의 원문 → 손으로 그린 상자)</summary>
+    /// <summary>입력: 보낸 것·답의 원문 (없으면 null) / 반환: 경고가 가리킬 대상 — 종류 이름과 글 앞 몇 자 (읽은 글 → 답의 원문 → 손으로 넣은 번역 → 손으로 그린 상자)</summary>
     internal static string Label(TextSend send, string? source = null)
     {
-        string text = Short(send.RecognizedText) ?? Short(source) ?? Loc.T("손으로 그린 상자");
+        string text = Short(send.RecognizedText) ?? Short(source) ?? Short(send.Translation) ?? Loc.T("손으로 그린 상자");
         return Loc.F($"{TextKind.Shown(send.Kind)} 「{text}」");
     }
 
@@ -890,7 +921,7 @@ public sealed partial class TextSendRun
         if (CodexCli.FindExe(s.RuntimeRoot) == null) throw new CodexException(Loc.T("Codex 실행 파일이 아직 없다냥"));
     }
 
-    /// <summary>작업 끝 자동 걸음이 보낼 것 — 글 기록의 자동 후보 가운데 안 끝나고 안 거절된 것 (쪽 차례, 상자·종류는 사용자가 고친 것)</summary>
+    /// <summary>작업 끝 자동 걸음이 보낼 것 — 글 기록의 자동 후보 가운데 안 끝나고 안 거절된 것 (쪽 차례, 상자·종류·손으로 넣은 번역은 사용자가 고친 것)</summary>
     /// <remarks>기록을 못 읽는 쪽(쥐임·깨짐)과 꺼 둔 기록(번역본 가져오기)은 건너뜀</remarks>
     public static IReadOnlyList<TextSend> AutoSends(IReadOnlyList<SfxPageRef> pages)
     {
@@ -903,7 +934,7 @@ public sealed partial class TextSendRun
             // 번역본 가져오기가 꺼 둔 기록은 안 보냄 (넣으면 그 쪽의 글 층이 다시 켜짐)
             if (record == null || record.Off) continue;
             foreach (var c in TextPending.Of(record, VisibleDialogue(page)))
-                if (c.Auto && !c.Done && !c.Refused) sends.Add(new TextSend(page, c.RegionId, c.Kind, c.Box, c.RecognizedText, true, false));
+                if (c.Auto && !c.Done && !c.Refused) sends.Add(new TextSend(page, c.RegionId, c.Kind, c.Box, c.RecognizedText, true, false, c.UserTranslation));
         }
         return sends;
     }

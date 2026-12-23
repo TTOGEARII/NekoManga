@@ -509,4 +509,274 @@ public class SfxLayerKeyTests
             Assert.True(Math.Abs(p.Item3 / 255.0 - MixAt(x)) <= 0.03 && Distance(p, x % 2 == 0 ? a : b) <= 18, $"({x},30) t={MixAt(x):F3}: {p}");
         }
     }
+
+    // 글자 속에 갇힌 틈(ㄹ·ㅇ의 속) — 빛이 사방에서 겹쳐 온전한 바탕이 한 픽셀도 없어도 섞인 비율로 풂 (Carrot 걷기로는 가운데가 국방색 얼룩으로 남음)
+    [Fact]
+    public void Key_TitleEdges_GlowFillingAnEnclosedCounter_UnmixedWithoutATransparentNeighbour()
+    {
+        using var src = new Mat(80, 80, MatType.CV_8UC3, Green);
+        // 빨강 테 (20,20)~(59,59) 두께 8 — 속 (28,28)~(51,51)은 테에서 멀어질수록 빛이 옅어짐: 섞임 0.9 → 가운데 0.35
+        Cv2.Rectangle(src, new Rect(20, 20, 40, 40), new Scalar(Red.Item0, Red.Item1, Red.Item2), -1);
+        var truth = new double[80, 80];
+        for (int y = 28; y < 52; y++)
+            for (int x = 28; x < 52; x++)
+            {
+                int d = Math.Min(Math.Min(x - 27, 52 - x), Math.Min(y - 27, 52 - y));
+                truth[y, x] = 0.9 - 0.05 * (d - 1);
+                src.Set(y, x, Mix(Red, truth[y, x]));
+            }
+
+        using var keyed = SfxLayerKey.Key(src, 1, unmixEdges: true);
+
+        for (int y = 28; y < 52; y++)
+            for (int x = 28; x < 52; x++)
+            {
+                var p = keyed.At<Vec4b>(y, x);
+                Assert.True(Math.Abs(p.Item3 / 255.0 - truth[y, x]) <= 0.08 && Distance(p, Red) <= 18, $"({x},{y}) t={truth[y, x]:F2}: {p}");
+            }
+        // 테는 그대로
+        Assert.Equal(new Vec4b(Red.Item0, Red.Item1, Red.Item2, 255), keyed.At<Vec4b>(24, 24));
+    }
+
+    // 갇힌 틈이라도 바탕이 안 비치는 칠(초록 기운 없음)은 그대로 — 빨강 글자 속의 갈색 칠은 초록과 빨강을 잇는 선 위에 있어도 Carrot 걷기 그대로
+    [Fact]
+    public void Key_TitleEdges_EnclosedFillWithoutMatteTint_KeptAsCarrot()
+    {
+        using var src = new Mat(80, 80, MatType.CV_8UC3, Green);
+        Cv2.Rectangle(src, new Rect(20, 20, 40, 40), new Scalar(Red.Item0, Red.Item1, Red.Item2), -1);
+        var brown = Mix(Red, 0.7);
+        Cv2.Rectangle(src, new Rect(28, 28, 24, 24), new Scalar(brown.Item0, brown.Item1, brown.Item2), -1);
+
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+        using var carrot = SfxLayerKey.Key(src, 1);
+
+        for (int y = 28; y < 52; y++)
+            for (int x = 28; x < 52; x++)
+                Assert.Equal(carrot.At<Vec4b>(y, x), title.At<Vec4b>(y, x));
+        Assert.Equal(255, title.At<Vec4b>(40, 40).Item3);
+    }
+
+    // 흰 칠 속의 질감(살짝 초록빛 도는 연회색 얼룩)은 흰색과 바탕을 잇는 선 가까이 있어도 그대로 — Carrot 걷기가 이미 거의 불투명하게 둔 픽셀은 틈의 빛으로 안 봄
+    [Fact]
+    public void Key_TitleEdges_FaintlyTintedSpeckleInsideAWhiteFill_KeptAsCarrot()
+    {
+        using var src = new Mat(80, 80, MatType.CV_8UC3, Green);
+        Cv2.Rectangle(src, new Rect(20, 20, 40, 40), Scalar.All(255), -1);
+        // 얼룩 (BGR 235,238,236) — 초록이 2 높아 Carrot 걷기로 알파 253
+        Cv2.Rectangle(src, new Rect(34, 34, 6, 6), new Scalar(235, 238, 236), -1);
+
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+        using var carrot = SfxLayerKey.Key(src, 1);
+
+        for (int y = 30; y < 50; y++)
+            for (int x = 30; x < 50; x++)
+                Assert.Equal(carrot.At<Vec4b>(y, x), title.At<Vec4b>(y, x));
+        Assert.Equal(253, title.At<Vec4b>(36, 36).Item3);
+    }
+
+    // 칠에 낀 잡음(바탕 채널이 몇 단계 높음)으로는 갇힌 틈으로 안 봄 — 자홍 글자 속 회색 칠은 초록과 자홍의 반반과 같은 색이라 씨앗 하나면 칠 전체가 반투명 자홍으로 풀림
+    [Theory]
+    [InlineData(0)]   // 한 픽셀만 초록이 2 높음
+    [InlineData(2)]   // 칠에 ±2 잡음
+    [InlineData(6)]   // 칠에 ±6 잡음
+    public void Key_TitleEdges_NoisyGreyFillInsideMagenta_NotTakenForTrappedGlow(int noise)
+    {
+        var grey = new Vec3b(128, 128, 128);
+        using var src = FilledGlyph(new Vec3b(255, 0, 255), grey);
+        if (noise == 0) src.Set(40, 40, new Vec3b(128, 130, 128));
+        else
+        {
+            using var fill = new Mat(src, new Rect(32, 32, 16, 16));
+            AddNoise(fill, 27, noise);
+        }
+
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+
+        // 칠은 불투명한 회색 그대로
+        for (int y = 33; y <= 46; y++)
+            for (int x = 33; x <= 46; x++)
+            {
+                var p = title.At<Vec4b>(y, x);
+                Assert.True(p.Item3 >= 240 && Distance(p, grey) <= 30, $"({x},{y}): {p}");
+            }
+    }
+
+    // 바탕 기운이 뚜렷한 얼룩이라도 Carrot 걷기의 알파가 섞임과 비슷하면(흰색 선 위) 그대로
+    [Fact]
+    public void Key_TitleEdges_ClearlyTintedSpeckleOnTheWhiteLine_KeptAsCarrot()
+    {
+        using var src = new Mat(80, 80, MatType.CV_8UC3, Green);
+        Cv2.Rectangle(src, new Rect(20, 20, 40, 40), Scalar.All(255), -1);
+        // 얼룩 (BGR 213,242,215) — Carrot 걷기 알파 0.894, 흰색과의 섞임 0.839
+        Cv2.Rectangle(src, new Rect(34, 34, 6, 6), new Scalar(213, 242, 215), -1);
+
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+        using var carrot = SfxLayerKey.Key(src, 1);
+
+        for (int y = 30; y < 50; y++)
+            for (int x = 30; x < 50; x++)
+                Assert.Equal(carrot.At<Vec4b>(y, x), title.At<Vec4b>(y, x));
+        Assert.Equal(228, title.At<Vec4b>(36, 36).Item3);
+    }
+
+    /// <summary>색을 s만큼 어둡게 (채널마다 반올림)</summary>
+    private static Vec3b Shade(Vec3b color, double s) => new((byte)Math.Round(color.Item0 * s), (byte)Math.Round(color.Item1 * s), (byte)Math.Round(color.Item2 * s));
+
+    // 그림자가 낀 띠의 테 — 띠 색이 어두워지며 바탕으로 옅어지는 테는 띠 색과 바탕을 잇는 선에서 벗어나 Carrot 걷기의 국방색으로 남았음: 초록이 비친 픽셀은 어두워진 띠 색과 바탕의 섞임으로 풂
+    [Fact]
+    public void Key_TitleEdges_ShadedHaloAroundABand_UnmixedToTheDarkenedColour()
+    {
+        var crimson = new Vec3b(78, 21, 234);
+        using var src = new Mat(80, 120, MatType.CV_8UC3, Green);
+        Cv2.Rectangle(src, new Rect(40, 20, 40, 40), new Scalar(crimson.Item0, crimson.Item1, crimson.Item2), -1);
+        // 띠 양옆 8px: 띠에서 멀어질수록 옅어지고(섞임 0.9 → 0.2) 어두워짐(밝기 0.9 → 0.55)
+        double T(int d) => 0.9 - 0.1 * (d - 1);
+        for (int d = 1; d <= 8; d++)
+            for (int y = 20; y < 60; y++)
+            {
+                var shaded = Mix(Shade(crimson, 0.9 - 0.05 * (d - 1)), T(d));
+                src.Set(y, 40 - d, shaded);
+                src.Set(y, 79 + d, shaded);
+            }
+
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+        using var carrot = SfxLayerKey.Key(src, 1);
+
+        foreach (int x in new[] { 40, 79 })
+            for (int d = 1; d <= 8; d++)
+            {
+                var p = title.At<Vec4b>(40, x == 40 ? 40 - d : 79 + d);
+                // 초록이 비친 바깥 줄들(d ≥ 4)은 섞인 비율의 알파·붉은 색으로 (국방색 아님), 안쪽 줄들은 Carrot 걷기보다 불투명해지지 않고 붉은 색
+                Assert.True(p.Item1 * 2 <= p.Item2 && p.Item3 <= carrot.At<Vec4b>(40, x == 40 ? 40 - d : 79 + d).Item3, $"d={d}: {p}");
+                if (d >= 4) Assert.True(Math.Abs(p.Item3 / 255.0 - T(d)) <= 0.08, $"d={d}: {p}");
+            }
+    }
+
+    // 갇힌 틈의 빛이 가운데로 갈수록 어두워져 글자색의 선에서 벗어나도 풂 (그림 도구가 그린 빛은 고른 섞임이 아니라 가운데가 어두움)
+    [Fact]
+    public void Key_TitleEdges_ShadedGlowInAnEnclosedCounter_Unmixed()
+    {
+        using var src = new Mat(80, 80, MatType.CV_8UC3, Green);
+        Cv2.Rectangle(src, new Rect(20, 20, 40, 40), new Scalar(Red.Item0, Red.Item1, Red.Item2), -1);
+        var truth = new double[80, 80];
+        for (int y = 28; y < 52; y++)
+            for (int x = 28; x < 52; x++)
+            {
+                int d = Math.Min(Math.Min(x - 27, 52 - x), Math.Min(y - 27, 52 - y));
+                truth[y, x] = 0.9 - 0.05 * (d - 1);
+                // 테에서 멀어질수록 옅어지고(0.9 → 0.35) 어두워짐(1 → 0.7)
+                src.Set(y, x, Mix(Shade(Red, 1 - 0.3 * (d - 1) / 11.0), truth[y, x]));
+            }
+
+        using var keyed = SfxLayerKey.Key(src, 1, unmixEdges: true);
+
+        for (int y = 28; y < 52; y++)
+            for (int x = 28; x < 52; x++)
+            {
+                var p = keyed.At<Vec4b>(y, x);
+                Assert.True(Math.Abs(p.Item3 / 255.0 - truth[y, x]) <= 0.08 && p.Item1 * 2 <= p.Item2, $"({x},{y}) t={truth[y, x]:F2}: {p}");
+            }
+    }
+
+    // 어두워진 색으로 보는 것은 바탕이 비친 픽셀뿐 — 빛 틈 곁의 불투명한 어두운 칠(초록이 빨강보다 낮음)은 어두워진 글자색과 바탕의 섞임과 같은 색이어도 그대로
+    [Fact]
+    public void Key_TitleEdges_OpaqueDarkFillBesideAGlowPocket_KeptAsCarrot()
+    {
+        using var src = new Mat(80, 80, MatType.CV_8UC3, Green);
+        Cv2.Rectangle(src, new Rect(20, 20, 40, 40), new Scalar(Red.Item0, Red.Item1, Red.Item2), -1);
+        // 속의 왼쪽 반 (28,28)~(39,51): 왼쪽 테에서 멀어질수록 옅어지는 빛 (섞임 0.9 → 0.35)
+        for (int y = 28; y < 52; y++)
+            for (int x = 28; x < 40; x++)
+                src.Set(y, x, Mix(Red, 0.9 - 0.05 * (x - 28)));
+        // 오른쪽 반 (40,28)~(51,51): 어두운 갈색 칠 — 밝기 0.8인 빨강과 초록의 0.7 섞임과 같은 색 (빨강의 선에서는 벗어남)
+        var fill = Mix(Shade(Red, 0.8), 0.7);
+        Cv2.Rectangle(src, new Rect(40, 28, 12, 24), new Scalar(fill.Item0, fill.Item1, fill.Item2), -1);
+
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+        using var carrot = SfxLayerKey.Key(src, 1);
+
+        // 칠은 그대로 (불투명)
+        for (int y = 28; y < 52; y++)
+            for (int x = 41; x < 52; x++)
+                Assert.Equal(carrot.At<Vec4b>(y, x), title.At<Vec4b>(y, x));
+        Assert.Equal(255, title.At<Vec4b>(40, 46).Item3);
+        // 빛은 풀림
+        Assert.InRange(title.At<Vec4b>(40, 39).Item3 / 255.0, 0.35 - 0.08, 0.35 + 0.08);
+    }
+
+    // 어두워진 색으로만 봄 — 팔레트의 글자색보다 밝은 빛(그 색이 불투명한 자리가 없음)은 글자색을 '밝혀' 풀지 않고 그대로
+    [Fact]
+    public void Key_TitleEdges_GlowBrighterThanAnyPaletteColour_KeptAsCarrot()
+    {
+        var dark = Shade(Red, 0.8);
+        using var src = new Mat(80, 80, MatType.CV_8UC3, Green);
+        Cv2.Rectangle(src, new Rect(20, 20, 40, 40), new Scalar(dark.Item0, dark.Item1, dark.Item2), -1);
+        // 속 전체가 글자색보다 밝은 빨강과 초록의 반반 (선에서 18 넘게 벗어나고 초록이 비침)
+        var half = Mix(Red, 0.5);
+        Cv2.Rectangle(src, new Rect(28, 28, 24, 24), new Scalar(half.Item0, half.Item1, half.Item2), -1);
+
+        using var title = SfxLayerKey.Key(src, 1, unmixEdges: true);
+        using var carrot = SfxLayerKey.Key(src, 1);
+
+        for (int y = 28; y < 52; y++)
+            for (int x = 28; x < 52; x++)
+                Assert.Equal(carrot.At<Vec4b>(y, x), title.At<Vec4b>(y, x));
+        Assert.InRange(title.At<Vec4b>(40, 40).Item3, 200, 254);   // 초록이 비쳐 Carrot 걷기로도 반투명
+    }
+
+    // ── 글자 자리만 남기기 ──
+
+    [Fact]
+    public void Trim_CropsToTheVisiblePixelsWithAMargin()
+    {
+        using var layer = new Mat(100, 200, MatType.CV_8UC4, Scalar.All(0));
+        Cv2.Rectangle(layer, new Rect(60, 30, 40, 20), new Scalar(10, 20, 30, 255), -1);
+        layer.Set(70, 120, new Vec4b(1, 2, 3, 9));   // 옅게 비치는 픽셀도 보이는 것
+
+        using var cut = SfxLayerKey.Trim(layer, out var kept);
+
+        // 보이는 자리 (60,30)~(120,70)에 사방 4픽셀
+        Assert.Equal(new Rect(56, 26, 69, 49), kept);
+        Assert.Equal((69, 49), (cut.Width, cut.Height));
+        Assert.Equal(new Vec4b(10, 20, 30, 255), cut.At<Vec4b>(4, 4));
+        Assert.Equal(new Vec4b(1, 2, 3, 9), cut.At<Vec4b>(44, 64));
+        Assert.Equal(0, cut.At<Vec4b>(0, 0).Item3);
+    }
+
+    [Fact]
+    public void Trim_MarginStopsAtTheLayerEdges()
+    {
+        using var layer = new Mat(50, 80, MatType.CV_8UC4, Scalar.All(0));
+        Cv2.Rectangle(layer, new Rect(1, 0, 78, 49), new Scalar(0, 0, 0, 255), -1);
+
+        using var cut = SfxLayerKey.Trim(layer, out var kept);
+
+        Assert.Equal(new Rect(0, 0, 80, 50), kept);
+        Assert.Equal((80, 50), (cut.Width, cut.Height));
+    }
+
+    [Fact]
+    public void Trim_NothingVisible_KeepsTheWholeLayer()
+    {
+        using var layer = new Mat(50, 80, MatType.CV_8UC4, Scalar.All(0));
+
+        using var cut = SfxLayerKey.Trim(layer, out var kept);
+
+        Assert.Equal(new Rect(0, 0, 80, 50), kept);
+        Assert.Equal((80, 50), (cut.Width, cut.Height));
+    }
+
+    [Fact]
+    public void Trim_ReturnsItsOwnPixels()
+    {
+        // 받은 레이어를 버려도 남는 사본
+        Mat cut;
+        using (var layer = new Mat(50, 80, MatType.CV_8UC4, Scalar.All(0)))
+        {
+            Cv2.Rectangle(layer, new Rect(20, 20, 10, 10), new Scalar(5, 6, 7, 255), -1);
+            cut = SfxLayerKey.Trim(layer, out _);
+            layer.SetTo(Scalar.All(99));
+        }
+        using (cut) Assert.Equal(new Vec4b(5, 6, 7, 255), cut.At<Vec4b>(4, 4));
+    }
 }

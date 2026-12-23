@@ -39,6 +39,22 @@ public class TextPendingTests
     }
 
     [Fact]
+    public void Of_CarriesTheTypedTranslation()
+    {
+        // 손으로 넣은 번역은 그 후보에 실림 — 같은 후보에 둘이면 뒤의 것, 빈 글은 없는 것, 상자를 고쳐도 남음
+        var r = Record(Region("T001", TextKind.Title, Box(100)), Region("T002", TextKind.Art, Box(300)), Region("T003", TextKind.Art, Box(500))) with
+        {
+            ManualRegions = [Region("TM001", TextKind.Art, Box(700))],
+            RegionOverrides = [new("T001", Box(110), At)],
+            UserTranslations = [new("T001", "옛 번역", At), new("T001", " 새 번역 ", At), new("T002", "   ", At), new("TM001", "손 상자 번역", At), new("T009", "없는 후보", At)],
+        };
+
+        var got = TextPending.Of(r, []);
+
+        Assert.Equal([("T001", "새 번역"), ("T002", null), ("T003", null), ("TM001", "손 상자 번역")], got.Select(c => (c.RegionId, c.UserTranslation)));
+    }
+
+    [Fact]
     public void Of_DismissedHidden()
     {
         var r = Record(Region("T001", TextKind.Art, Box(100)), Region("T002", TextKind.Title, Box(300)), Region("T003", TextKind.Art, Box(500))) with
@@ -190,6 +206,18 @@ public class TextPendingTests
         var got = TextPending.Of(r, cover);
 
         Assert.Equal(["T001", "T003", "TM001"], Ids(got));   // 손대지 않은 T002만 숨음
+    }
+
+    [Fact]
+    public void Of_ArtUnderDialogue_WithTypedTranslation_Shown()
+    {
+        // 번역을 손으로 넣은 그림 속 글은 사용자가 손댄 것 — 대사에 덮여도 안 숨음 (빈 글만 넣은 것은 안 넣은 것)
+        var r = Record(Region("T001", TextKind.Art, Box(100)), Region("T002", TextKind.Art, Box(300)), Region("T003", TextKind.Art, Box(500))) with
+        {
+            UserTranslations = [new("T001", "간판", At), new("T002", "  ", At)],
+        };
+
+        Assert.Equal(["T001"], Ids(TextPending.Of(r, [new SfxBox(0, 0, 1000, 1000)])));
     }
 
     [Fact]

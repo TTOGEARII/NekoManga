@@ -8,8 +8,11 @@ namespace NekoManga.Core.Codex;
 /// <summary>그린 제목·글의 글자 다시 읽기 — 그림만 보여 주고 받은 글을 번역과 견줌 (Carrot codexTypesettingReadback)</summary>
 internal static partial class TextReadback
 {
-    /// <summary>번역이 자리표로 쓰는 동그라미·가위표 (O·0·X로 읽히기 쉬움)</summary>
+    /// <summary>번역이 자리표로 쓰는 동그라미·가위표 (O·0·이응·X로 읽히기 쉬움)</summary>
     private const string Circles = "○◯〇●⭕", Crosses = "×✕✖";
+
+    /// <summary>낱자 이응 (호환 꼴을 푼 첫소리 이응)</summary>
+    private const int Ieung = 0x110B;
 
     /// <summary>읽힐 그림의 바탕 밝기</summary>
     private const int Gray = 128;
@@ -67,7 +70,7 @@ internal static partial class TextReadback
     internal static bool Checkable(string expected) => Letters(expected).Count > 0;
 
     /// <summary>입력: 읽힌 글·번역 / 반환: 글자·숫자의 수가 같고 절반 이상이 같은 글자인지 — 더 그려지거나 빠진 글자를 잡음.
-    /// 읽는 쪽이 낱글자를 자주 틀리게 읽어 글자 하나하나는 안 따짐. 공백·기호·읽는 차례는 안 봄, 번역의 자리표는 O·0·X로 읽혀도 그 수까지 글자로 안 셈</summary>
+    /// 읽는 쪽이 낱글자를 자주 틀리게 읽어 글자 하나하나는 안 따짐. 공백·기호·읽는 차례는 안 봄, 번역의 자리표는 O·0·이응·X로 읽혀도 그 수까지 글자로 안 셈</summary>
     internal static bool Matches(string read, string expected)
     {
         var got = Letters(read);
@@ -84,9 +87,10 @@ internal static partial class TextReadback
         // 번역에 없는데 읽힌 것 — 자리표로 읽힌 글자는 그 수까지 뺌
         foreach (var (rune, n) in got)
         {
-            int spare = rune is 'O' or '0' ? circles : rune == 'X' ? crosses : 0, taken = Math.Min(spare, n);
-            // O와 0은 동그라미 자리표를 나눠 씀
-            if (rune is 'O' or '0') circles -= taken;
+            bool round = rune is 'O' or '0' or Ieung;
+            int spare = round ? circles : rune == 'X' ? crosses : 0, taken = Math.Min(spare, n);
+            // O·0·이응은 동그라미 자리표를 나눠 씀
+            if (round) circles -= taken;
             extra += n - taken;
         }
         return missing == extra && missing * 2 <= total;

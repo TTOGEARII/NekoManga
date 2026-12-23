@@ -806,6 +806,44 @@ public class SfxReviewDraftTextTests
     }
 
     [Fact]
+    public void Reset_KeepsSfxUnderTheSentBoxOfAFinishedText()
+    {
+        // 그린 글자가 보낸 상자보다 작게 놓여도 보낼 때 뺀 효과음(보낸 상자와 겹침)은 안 되살림
+        using var dir = new TempDir();
+        Func<SfxSidecar, SfxSidecar> sfx = r => r with { Regions = [Fx("FX001", 10), Fx("FX002", 300)], DismissedRegionIds = ["FX001", "FX002"] };
+        var a = Page(dir, "a", sfx, r => r with
+        {
+            Regions = [new TextRegion("T001", TextKind.Title, new SfxBox(0, 90, 80, 80))],
+            ResolvedRegions = [new("T001", "txt-T001", false, At)],
+            Blocks = [new SfxBlock("txt-T001", "T001", new SfxBox(62, 92, 16, 16), SourceBox: new SfxBox(0, 90, 80, 80))],
+        });
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.True(draft.RestoreDismissed().Ok);
+
+        Assert.Equal(["FX001"], SfxOf(a).DismissedRegionIds);   // 그린 글자 밖이어도 보낸 상자 밑이라 둠
+    }
+
+    [Fact]
+    public void Reset_KeepsSfxUnderTheDrawnLetteringOutsideTheSentBox()
+    {
+        // 그린 글자가 보낸 상자 밖으로 삐져나온 자리의 효과음도 안 되살림 (그 위에 그림이 얹혀 있음)
+        using var dir = new TempDir();
+        Func<SfxSidecar, SfxSidecar> sfx = r => r with { Regions = [Fx("FX001", 10), Fx("FX002", 300)], DismissedRegionIds = ["FX001", "FX002"] };
+        var a = Page(dir, "a", sfx, r => r with
+        {
+            Regions = [new TextRegion("T001", TextKind.Title, new SfxBox(62, 92, 16, 16))],
+            ResolvedRegions = [new("T001", "txt-T001", false, At)],
+            Blocks = [new SfxBlock("txt-T001", "T001", new SfxBox(0, 90, 80, 80), SourceBox: new SfxBox(62, 92, 16, 16))],
+        });
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.True(draft.RestoreDismissed().Ok);
+
+        Assert.Equal(["FX001"], SfxOf(a).DismissedRegionIds);   // 보낸 상자 밖이어도 그린 글자 밑이라 둠
+    }
+
+    [Fact]
     public void Build_OffTextRecord_NoTextBoxes()
     {
         // 번역본 작업이 끈 글 기록은 없는 셈 — 글 상자도, 글로 옮기기·글 손 상자도 없음 (창에서 보내면 기록이 다시 켜짐)
@@ -976,6 +1014,7 @@ public class SfxReviewDraftTextTests
     [InlineData("dismissed")]
     [InlineData("resolved")]
     [InlineData("block")]
+    [InlineData("typed")]
     public void Commit_NewTextId_SkipsIdsTheRecordStillNames(string where)
     {
         // 기록이 아직 가리키는 id를 새 손 상자에 주면 그 상자가 곧바로 지운 것·끝난 것·고친 것으로 보임
@@ -987,6 +1026,7 @@ public class SfxReviewDraftTextTests
             "kind" => r with { KindOverrides = [new("TM007", TextKind.Title, At)] },
             "dismissed" => r with { DismissedRegionIds = ["TM007"] },
             "resolved" => r with { ResolvedRegions = [new("TM007", "txt-TM007", false, At)] },
+            "typed" => r with { UserTranslations = [new("TM007", "번역", At)] },
             _ => r with { Blocks = [new SfxBlock("txt-TM007", "TM007", Spot(600))] },
         });
         var draft = SfxReviewDraft.Build([a]);
@@ -1448,5 +1488,355 @@ public class SfxReviewDraftTextTests
         Assert.True(draft.Delete(0, "T004"));
 
         Assert.Null(draft.SendQuestion(true, false));   // 지운 상자는 안 보냄
+    }
+
+    // ── 손으로 넣는 번역 ──
+
+    /// <summary>효과음 FX001·제목 T001(읽은 글 題名)·그림 속 글 T002가 있는 쪽</summary>
+    /// <param name="more">글 기록에 더할 것, 없으면 그대로</param>
+    private static SfxPageRef TypedPage(TempDir dir, Func<TextSidecar, TextSidecar>? more = null) =>
+        Page(dir, "a", r => r with { Regions = [Fx("FX001", 10)] },
+            r => (more ?? (x => x))(r with { Regions = [Txt("T001", TextKind.Title, 100, "題名"), Txt("T002", TextKind.Art, 300)] }));
+
+    [Fact]
+    public void Build_CarriesTheSavedTranslation()
+    {
+        using var dir = new TempDir();
+        var a = TypedPage(dir, r => r with { UserTranslations = [new("T001", "유료 소녀", At)] });
+
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.Equal(("유료 소녀", null), (BoxOf(draft, "T001").Translation, BoxOf(draft, "T002").Translation));
+        Assert.False(BoxOf(draft, "T001").Included);   // 적어 둔 번역이 있어도 처음 고르기는 그대로 (효과음 창의 글은 안 고름)
+    }
+
+    [Fact]
+    public void SetTranslation_SavedOnCommit_AndSentWithTheTarget()
+    {
+        using var dir = new TempDir();
+        var a = TypedPage(dir);
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.True(draft.SetTranslation(0, "T001", "  유료 소녀 \n"));
+
+        Assert.Equal("유료 소녀", BoxOf(draft, "T001").Translation);   // 앞뒤 빈칸은 뗌
+        Assert.Empty(TextOf(a).UserTranslations);                       // [시작] 전에는 안 씀
+        var commit = draft.Commit();
+        Assert.True(commit.Ok);
+        var saved = Assert.Single(TextOf(a).UserTranslations);
+        Assert.Equal(("T001", "유료 소녀"), (saved.RegionId, saved.Text));
+        Assert.Equal([new TextTarget("T001", TextKind.Title, Spot(100), "題名", false, "유료 소녀")], commit.Selected.Single().Texts!);
+        string text = File.ReadAllText(TextSidecar.JsonPathFor(a.OutPath));
+        Assert.True(draft.Commit().Ok);                                 // 다시 저장해도 안 고쳐 씀
+        Assert.Equal(text, File.ReadAllText(TextSidecar.JsonPathFor(a.OutPath)));
+    }
+
+    [Fact]
+    public void SetTranslation_SfxMissingDeletedOrSameText_Refused()
+    {
+        using var dir = new TempDir();
+        var draft = SfxReviewDraft.Build([TypedPage(dir)]);
+
+        Assert.False(draft.SetTranslation(0, "FX001", "쾅"));    // 효과음에는 없음
+        Assert.False(draft.SetTranslation(0, "T009", "글"));     // 없는 후보
+        Assert.False(draft.SetTranslation(1, "T001", "글"));     // 없는 쪽
+        Assert.False(draft.SetTranslation(-1, "T001", "글"));
+        Assert.False(draft.SetTranslation(0, "T002", "   "));    // 없던 번역을 비움 — 바뀐 것 없음
+        Assert.False(draft.SetTranslation(0, "T002", null));
+        Assert.True(draft.Delete(0, "T002"));
+        Assert.False(draft.SetTranslation(0, "T002", "글"));     // 지운 후보
+        Assert.Null(BoxOf(draft, "FX001").Translation);
+        Assert.Null(BoxOf(draft, "T002").Translation);
+    }
+
+    [Fact]
+    public void SetTranslation_PicksTheBoxOnce()
+    {
+        // 이 창에서 번역을 처음 적으면 그 상자를 고름 (적고도 안 보내지는 일이 없게) — 그 뒤 빼면 고쳐 적어도, 비웠다 다시 적어도 다시 안 고름
+        using var dir = new TempDir();
+        var draft = SfxReviewDraft.Build([TypedPage(dir)]);
+        Assert.False(BoxOf(draft, "T002").Included);
+
+        Assert.True(draft.SetTranslation(0, "T002", "간판"));
+        Assert.True(BoxOf(draft, "T002").Included);
+        draft.Toggle(0, "T002");
+        Assert.True(draft.SetTranslation(0, "T002", "간판 글"));
+        Assert.False(BoxOf(draft, "T002").Included);
+        Assert.True(draft.SetTranslation(0, "T002", ""));        // 비워도 고름은 그대로
+        Assert.True(BoxOf(draft, "T002") is { Included: false, Translation: null });
+        Assert.True(draft.SetTranslation(0, "T002", "새 간판"));   // 비웠다 다시 적은 것은 처음이 아님
+        Assert.False(BoxOf(draft, "T002").Included);
+    }
+
+    [Fact]
+    public void SetTranslation_Cleared_RemovesTheSavedOne()
+    {
+        using var dir = new TempDir();
+        var a = TypedPage(dir, r => r with { UserTranslations = [new("T001", "유료 소녀", At), new("T002", "간판", At)] });
+        var draft = SfxReviewDraft.Build([a]);
+        draft.SetAll(true);
+
+        Assert.True(draft.SetTranslation(0, "T001", " "));
+        var commit = draft.Commit();
+
+        Assert.Equal([new TextUserTranslation("T002", "간판", At)], TextOf(a).UserTranslations);   // 안 고친 것은 적은 때까지 그대로
+        Assert.Equal([null, "간판"], commit.Selected.Single().Texts!.Select(t => t.Translation));
+    }
+
+    [Fact]
+    public void SetTranslation_Edited_ReplacesTheSavedOne()
+    {
+        using var dir = new TempDir();
+        var a = TypedPage(dir, r => r with { UserTranslations = [new("T001", "옛 번역", At)] });
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.True(draft.SetTranslation(0, "T001", "새 번역"));
+        Assert.False(draft.SetTranslation(0, "T001", " 새 번역 "));   // 같은 글
+        Assert.True(BoxOf(draft, "T001").Included);                    // 있던 번역을 이 창에서 처음 고친 것도 한 번 고름
+        Assert.True(draft.Commit().Ok);
+
+        var saved = Assert.Single(TextOf(a).UserTranslations);
+        Assert.Equal(("T001", "새 번역"), (saved.RegionId, saved.Text));
+        Assert.NotEqual(At, saved.UpdatedAt);
+    }
+
+    [Fact]
+    public void SetTranslation_NewBoxAndMovedSfx_SavedUnderTheNewIds()
+    {
+        using var dir = new TempDir();
+        var a = TypedPage(dir);
+        var draft = SfxReviewDraft.Build([a]);
+        draft.AddKind = TextKind.Title;
+        var added = draft.AddBox(0, new SfxBox(500, 300, 60, 40))!;
+        draft.SetKind(0, "FX001", TextKind.Art);
+
+        Assert.True(draft.SetTranslation(0, added, "새 제목"));
+        Assert.True(draft.SetTranslation(0, "FX001", "쾅"));   // 글로 바꾼 효과음 상자는 받음
+        var commit = draft.Commit();
+
+        Assert.Equal([("TM001", "쾅"), ("TM002", "새 제목")], TextOf(a).UserTranslations.Select(u => (u.RegionId, u.Text)));
+        Assert.Equal([("TM001", "쾅"), ("TM002", "새 제목")], commit.Selected.Single().Texts!.Select(t => (t.RegionId, t.Translation)));
+        Assert.Equal(("쾅", "새 제목"), (BoxOf(draft, "TM001").Translation, BoxOf(draft, "TM002").Translation));   // 저장한 뒤의 초안도 받은 id로
+        string text = File.ReadAllText(TextSidecar.JsonPathFor(a.OutPath));
+        Assert.True(draft.Commit().Ok);                          // 다시 저장해도 안 고쳐 씀
+        Assert.Equal(text, File.ReadAllText(TextSidecar.JsonPathFor(a.OutPath)));
+    }
+
+    [Fact]
+    public void SetTranslation_DeletedOrMovedToSfx_NotSaved()
+    {
+        // 지운 후보·효과음으로 옮긴 후보의 번역 고침은 버림 (저장된 것은 그대로)
+        using var dir = new TempDir();
+        var a = TypedPage(dir, r => r with { UserTranslations = [new("T001", "옛 번역", At)] });
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.True(draft.SetTranslation(0, "T001", "새 번역"));
+        Assert.True(draft.SetTranslation(0, "T002", "간판"));
+        Assert.True(draft.Delete(0, "T001"));
+        draft.SetKind(0, "T002", SfxKind.Sfx);
+        Assert.True(draft.Commit().Ok);
+
+        Assert.Equal([new TextUserTranslation("T001", "옛 번역", At)], TextOf(a).UserTranslations);
+        Assert.Equal("옛 번역", BoxOf(draft, "T001").Translation);                                          // 저장한 뒤의 초안도 저장된 글로
+        Assert.DoesNotContain(draft.Pages[0].Boxes, b => b.Kind == SfxKind.Sfx && b.Translation != null);   // 효과음이 된 상자에는 안 남음
+    }
+
+    [Fact]
+    public void SetTranslation_TurnedBackIntoSfx_Forgotten()
+    {
+        // 글로 바꿔 번역을 적었다가 효과음으로 되돌린 상자는 번역을 안 남김
+        using var dir = new TempDir();
+        var a = TypedPage(dir);
+        var draft = SfxReviewDraft.Build([a]);
+        draft.SetKind(0, "FX001", TextKind.Title);
+        Assert.True(draft.SetTranslation(0, "FX001", "쾅"));
+        draft.SetKind(0, "FX001", SfxKind.Sfx);
+
+        Assert.Equal("효과음", SfxReviewDraft.TagText(BoxOf(draft, "FX001")));   // 효과음에는 표시가 없음
+        Assert.True(draft.Commit().Ok);
+
+        Assert.Empty(TextOf(a).UserTranslations);
+        Assert.Null(BoxOf(draft, "FX001").Translation);
+    }
+
+    [Fact]
+    public void RebuildPage_KeepsUnsavedTranslations_AndTakesSavedOnes()
+    {
+        using var dir = new TempDir();
+        var a = TypedPage(dir);
+        var draft = SfxReviewDraft.Build([a]);
+        Assert.True(draft.SetTranslation(0, "T001", "초안의 번역"));
+        // 창 밖에서 두 후보에 번역이 저장됨
+        TextSidecar.Write(a.OutPath, TextOf(a) with { UserTranslations = [new("T001", "디스크의 번역", At), new("T002", "간판", At)] });
+
+        Assert.True(draft.RebuildPage(0));
+
+        // 저장 안 한 고침은 얹고, 안 고친 상자는 디스크의 글
+        Assert.Equal(("초안의 번역", "간판"), (BoxOf(draft, "T001").Translation, BoxOf(draft, "T002").Translation));
+        Assert.True(draft.Commit().Ok);
+        Assert.Equal([("T001", "초안의 번역"), ("T002", "간판")], TextOf(a).UserTranslations.Select(u => (u.RegionId, u.Text)).OrderBy(u => u.RegionId));
+    }
+
+    [Fact]
+    public void Reset_KeepsTypedTranslations()
+    {
+        using var dir = new TempDir();
+        var draft = SfxReviewDraft.Build([TypedPage(dir)]);
+        Assert.True(draft.SetTranslation(0, "T001", "유료 소녀"));
+        Assert.True(draft.Delete(0, "T001"));
+
+        Assert.True(draft.RestoreDismissed().Ok);
+
+        Assert.True(BoxOf(draft, "T001") is { Deleted: false, Translation: "유료 소녀" });   // [초기화]는 고친 것을 남김
+    }
+
+    [Fact]
+    public void TagText_MarksATypedTranslation()
+    {
+        using var dir = new TempDir();
+        var a = TypedPage(dir, r => r with { UserTranslations = [new("T001", "유료 소녀", At)], ResolvedRegions = [new("T002", "txt-T002", false, At)] });
+        var draft = SfxReviewDraft.Build([a]);
+        string Tag(string id) => SfxReviewDraft.TagText(BoxOf(draft, id));
+
+        Assert.Equal(("제목 ✎ · 제외", "그림 속 글 · ✓"), (Tag("T001"), Tag("T002")));
+        Assert.True(draft.SetTranslation(0, "T002", "간판"));
+        draft.Toggle(0, "T001");
+        Assert.Equal(("제목 ✎", "그림 속 글 ✎ · 다시 보냄"), (Tag("T001"), Tag("T002")));   // 끝난 글에 적으면 골라져 다시 보냄
+    }
+
+    [Fact]
+    public void BoxTip_ShowsTheReadingAndTheTypedTranslation()
+    {
+        using var dir = new TempDir();
+        var a = TypedPage(dir, r => r with { UserTranslations = [new("T001", "유료 소녀", At), new("T002", "간판", At)] });
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.Equal("題名\n✎ 유료 소녀", SfxReviewDraft.BoxTip(BoxOf(draft, "T001")));
+        Assert.Equal("읽기 불확실\n✎ 간판", SfxReviewDraft.BoxTip(BoxOf(draft, "T002")));
+        Assert.Equal("읽기 불확실", SfxReviewDraft.BoxTip(BoxOf(draft, "FX001")));
+        Assert.True(draft.SetTranslation(0, "T001", ""));
+        Assert.Equal("題名", SfxReviewDraft.BoxTip(BoxOf(draft, "T001")));
+    }
+
+    [Fact]
+    public void Reset_DropsTheTranslationOfAWithdrawnBox()
+    {
+        // [초기화]가 거두는 글 손 상자(효과음에서 옮긴 것)의 손 번역도 같이 뺌 — 남기면 다음 손 상자가 같은 id로 그 번역을 물려받음
+        using var dir = new TempDir();
+        var a = TypedPage(dir);
+        var first = SfxReviewDraft.Build([a]);
+        first.SetKind(0, "FX001", TextKind.Title);
+        Assert.True(first.SetTranslation(0, "FX001", "쾅"));
+        Assert.True(first.SetTranslation(0, "T001", "유료 소녀"));
+        Assert.True(first.Commit().Ok);
+        Assert.Equal(["TM001", "T001"], TextOf(a).UserTranslations.Select(u => u.RegionId));
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.True(draft.RestoreDismissed().Ok);
+
+        Assert.Empty(TextOf(a).ManualRegions);
+        Assert.Equal(["T001"], TextOf(a).UserTranslations.Select(u => u.RegionId));   // 남는 후보의 것은 그대로
+    }
+
+    [Fact]
+    public void SetTranslation_PickedOnce_SurvivesARebuild()
+    {
+        // 한 번 골라 준 표시는 쪽을 다시 지어도 남음 (뺀 상자를 고쳐 적어도 다시 안 고름)
+        using var dir = new TempDir();
+        var draft = SfxReviewDraft.Build([TypedPage(dir)]);
+        Assert.True(draft.SetTranslation(0, "T002", "간판"));
+        draft.Toggle(0, "T002");
+
+        Assert.True(draft.RebuildPage(0));
+        Assert.True(draft.SetTranslation(0, "T002", "새 간판"));
+
+        Assert.True(BoxOf(draft, "T002") is { Included: false, Translation: "새 간판" });
+    }
+
+    [Fact]
+    public void SetTranslation_OnAFinishedBox_CommitResendsWithTheTypedText()
+    {
+        // 끝난 제목에 번역을 적으면 골라져 다시 보냄 — 꼬리표가 알림
+        using var dir = new TempDir();
+        var a = TypedPage(dir, r => r with { ResolvedRegions = [new("T001", "txt-T001", true, At)] });
+        var draft = SfxReviewDraft.Build([a]);
+        Assert.Equal("제목 · 자동 ✓", SfxReviewDraft.TagText(BoxOf(draft, "T001")));
+
+        Assert.True(draft.SetTranslation(0, "T001", "유료 소녀"));
+
+        Assert.Equal("제목 ✎ · 다시 보냄", SfxReviewDraft.TagText(BoxOf(draft, "T001")));
+        var commit = draft.Commit();
+        Assert.Equal([new TextTarget("T001", TextKind.Title, Spot(100), "題名", true, "유료 소녀")], commit.Selected.Single().Texts!);
+    }
+
+    [Fact]
+    public void TagText_FinishedBoxPickedAgain_SaysResend()
+    {
+        // 끝난 글을 골라 다시 보내려는 것은 '다시 보냄' (안 골랐으면 ✓·자동 ✓, 다른 언어로 끝난 것은 그대로)
+        using var dir = new TempDir();
+        var a = Page(dir, "a", null, r => r with
+        {
+            Regions = [Txt("T001", TextKind.Title, 100, auto: true), Txt("T002", TextKind.Art, 300), Txt("T003", TextKind.Title, 500)],
+            ResolvedRegions = [new("T001", "txt-T001", true, At, "en"), new("T002", "txt-T002", false, At, "en"), new("T003", "txt-T003", false, At, "ko")],
+        });
+        var draft = SfxReviewDraft.Build([a], target: "en");
+        string Tag(string id) => SfxReviewDraft.TagText(BoxOf(draft, id));
+        Assert.Equal(("제목 · 자동 ✓", "그림 속 글 · ✓", "제목 · 다른 언어"), (Tag("T001"), Tag("T002"), Tag("T003")));
+
+        draft.SetAll(false);
+        Assert.Equal("제목 · 다른 언어", Tag("T003"));   // 안 골라도 같은 글
+        foreach (var id in new[] { "T001", "T002", "T003" }) Assert.True(draft.Toggle(0, id));
+
+        Assert.True(draft.Pages[0].Boxes.All(b => b.Included));
+        Assert.Equal(("제목 · 다시 보냄", "그림 속 글 · 다시 보냄", "제목 · 다른 언어"), (Tag("T001"), Tag("T002"), Tag("T003")));
+    }
+
+    [Fact]
+    public void Reset_PageChangedOnDisk_KeepsTheUnsavedTranslation()
+    {
+        // [초기화]가 디스크에서 다시 짓는 쪽(되살릴 삭제가 있음)에도 저장 안 한 손 번역을 얹음
+        using var dir = new TempDir();
+        var a = TypedPage(dir, r => r with { DismissedRegionIds = ["T002"] });
+        var draft = SfxReviewDraft.Build([a]);
+        Assert.True(draft.SetTranslation(0, "T001", "유료 소녀"));
+
+        var restore = draft.RestoreDismissed();
+
+        Assert.True(restore.Ok);
+        Assert.Empty(TextOf(a).DismissedRegionIds);
+        Assert.Equal("유료 소녀", BoxOf(draft, "T001").Translation);
+        Assert.Empty(TextOf(a).UserTranslations);   // 저장은 [시작]·[검토 완료] 때
+        Assert.True(draft.Commit().Ok);
+        Assert.Equal("유료 소녀", TextOf(a).UserTranslations.Single().Text);
+    }
+
+    [Fact]
+    public void Reset_RevivesATextMovedToSfx_WithItsSavedTranslation()
+    {
+        // 효과음으로 옮겼던 글을 [초기화]로 되돌리면 적어 둔 번역도 같이 돌아옴
+        using var dir = new TempDir();
+        var a = TypedPage(dir, r => r with { UserTranslations = [new("T001", "유료 소녀", At)] });
+        var first = SfxReviewDraft.Build([a]);
+        first.SetKind(0, "T001", SfxKind.Sfx);
+        Assert.True(first.Commit().Ok);
+        Assert.Equal(["T001"], TextOf(a).DismissedRegionIds);
+        var draft = SfxReviewDraft.Build([a]);
+
+        Assert.True(draft.RestoreDismissed().Ok);
+
+        Assert.True(BoxOf(draft, "T001") is { Kind: TextKind.Title, Deleted: false, Translation: "유료 소녀" });
+        Assert.Equal([new TextUserTranslation("T001", "유료 소녀", At)], TextOf(a).UserTranslations);
+    }
+
+    [Fact]
+    public void SetTranslation_ClearingASavedOne_DoesNotPickTheBox()
+    {
+        // 적어 둔 번역을 비우는 것은 보내려는 것이 아님 — 안 고름
+        using var dir = new TempDir();
+        var draft = SfxReviewDraft.Build([TypedPage(dir, r => r with { UserTranslations = [new("T001", "유료 소녀", At)] })]);
+
+        Assert.True(draft.SetTranslation(0, "T001", ""));
+
+        Assert.True(BoxOf(draft, "T001") is { Included: false, Translation: null });
     }
 }

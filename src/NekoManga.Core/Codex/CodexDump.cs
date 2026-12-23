@@ -5,7 +5,7 @@ using OpenCvSharp;
 
 namespace NekoManga.Core.Codex;
 
-/// <summary>개발용 덤프 — NEKO_CODEX_DUMP=폴더면 지우기·그리기 턴마다 보낸 조각·마스크·받은 그림과 수치를, 글 번역 답마다 원문·번역을 남김 (쪽 전체 그림은 안 남김)</summary>
+/// <summary>개발용 덤프 — NEKO_CODEX_DUMP=폴더면 지우기·그리기 턴마다 보낸 조각·마스크·받은 그림과 수치를, 나누기·다시 읽기 턴마다 보낸 조각과 받은 답을, 글 번역 답마다 원문·번역을 남김 (쪽 전체 그림은 안 남김)</summary>
 /// <remarks>안 걸면 아무것도 안 함. 못 써도 작업은 그대로. 이름의 번호 = 프로세스 안 차례 + 짧은 실행 id (나란히 돈 실행끼리 안 덮음)</remarks>
 internal static class CodexDump
 {
@@ -209,6 +209,25 @@ internal static class CodexDump
                 ["read"] = read,
                 ["match"] = read == null ? null : TextReadback.Matches(read, expected),
             };
+            File.WriteAllText(Path.Combine(dir, $"{id}.json"), json.ToJsonString(Options));   // loc:none
+        }
+        catch (Exception)
+        {
+            // 덤프는 개발용 — 못 써도 작업은 그대로
+        }
+    }
+
+    /// <summary>나누기 턴 하나를 남김: plan-번호-sent.png(보낸 조각)·.json(요청 글·받은 답)</summary>
+    /// <param name="page">원고 경로 (이름만 적음)</param>
+    internal static void Plan(string page, string regionId, byte[] sent, string prompt, string answer)
+    {
+        if (Folder() is not { } dir) return;
+        try
+        {
+            string id = $"plan-{Next()}";   // loc:none
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, $"{id}-sent.png"), sent);   // loc:none
+            var json = new JsonObject { ["id"] = id, ["page"] = Path.GetFileName(page), ["regionId"] = regionId, ["prompt"] = prompt, ["answer"] = answer };
             File.WriteAllText(Path.Combine(dir, $"{id}.json"), json.ToJsonString(Options));   // loc:none
         }
         catch (Exception)

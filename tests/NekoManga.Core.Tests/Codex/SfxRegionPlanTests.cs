@@ -114,6 +114,48 @@ public class SfxRegionPlanTests
         public Task<byte[]> GenerateAsync(string prompt, IReadOnlyList<byte[]> pngs, CancellationToken ct) => Task.FromResult(Array.Empty<byte>());
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
+
+    // ── 조각마다의 자리와 글 (긴 제목의 그림 지시문에 씀) ──
+
+    private const string ThreeParts = "{\"regions\":["
+        + "{\"parentRegionId\":\"T001\",\"sourceText\":\"#有料少女\",\"translatedText\":\"#유료 소녀 \",\"sourceBbox\":{\"x\":300,\"y\":0,\"w\":700,\"h\":830},\"styleGroupId\":\"main\",\"styleDescription\":\"네온 붓글씨\"},"
+        + "{\"parentRegionId\":\"T001\",\"sourceText\":\"～付了钱～\",\"translatedText\":\"~돈을 내면~ \",\"sourceBbox\":{\"x\":40,\"y\":250,\"w\":160,\"h\":380},\"styleGroupId\":\"band\",\"styleDescription\":\"띠 위의 작은 글\"},"
+        + "{\"parentRegionId\":\"T001\",\"sourceText\":\"【完全版】\",\"translatedText\":\"【완전판】\",\"sourceBbox\":{\"x\":600,\"y\":830,\"w\":300,\"h\":170},\"styleGroupId\":\"band\",\"styleDescription\":\"띠 위의 작은 글\"}]}";
+
+    [Fact]
+    public void Read_ReturnsThePartsInOrder_WithTheirBoxesAndTexts()
+    {
+        var plan = SfxRegionPlan.Read(ThreeParts, "T001", "#유료 소녀 ~돈을 내면~ 【완전판】");
+
+        Assert.Null(plan.Style);   // 묶음이 둘이라 묶음 설명은 없음
+        Assert.Equal(
+        [
+            ("#有料少女", "#유료 소녀 ", new SfxBox(300, 0, 700, 830)),
+            ("～付了钱～", "~돈을 내면~ ", new SfxBox(40, 250, 160, 380)),
+            ("【完全版】", "【완전판】", new SfxBox(600, 830, 300, 170)),
+        ], plan.Parts.Select(p => (p.Source, p.Translated, p.Box)));
+    }
+
+    [Fact]
+    public void Read_OneGroup_HasItsStyle_AndStyleOfIsThatStyle()
+    {
+        const string answer = "{\"regions\":["
+            + "{\"parentRegionId\":\"T001\",\"sourceText\":\"タイ\",\"translatedText\":\"제\",\"sourceBbox\":{\"x\":0,\"y\":0,\"w\":500,\"h\":1000},\"styleGroupId\":\"g1\",\"styleDescription\":\"굵은 붓글씨\"},"
+            + "{\"parentRegionId\":\"T001\",\"sourceText\":\"トル\",\"translatedText\":\"목\",\"sourceBbox\":{\"x\":500,\"y\":0,\"w\":500,\"h\":1000},\"styleGroupId\":\"g1\",\"styleDescription\":\"다른 설명\"}]}";
+
+        var plan = SfxRegionPlan.Read(answer, "T001", "제목");
+
+        Assert.Equal("굵은 붓글씨", plan.Style);   // 첫 조각의 설명
+        Assert.Equal(2, plan.Parts.Count);
+        Assert.Equal(plan.Style, SfxRegionPlan.StyleOf(answer, "T001", "제목"));
+    }
+
+    [Fact]
+    public void Read_BadAnswers_ThrowLikeStyleOf()
+    {
+        Assert.Equal(Broken, Assert.Throws<SfxDrawException>(() => SfxRegionPlan.Read("not json", "T001", "제목")).Message);
+        Assert.Equal(Mismatch, Assert.Throws<SfxDrawException>(() => SfxRegionPlan.Read(ThreeParts, "T001", "#유료 소녀")).Message);
+    }
 }
 
 /// <summary>나누기 턴 — SfxCodexImage.InspectAsync가 그림 도구 없는 Carrot isolated 턴([그림, 글]·effort low·답 꼴 없음)으로 묻는지 (가짜 app-server)</summary>
