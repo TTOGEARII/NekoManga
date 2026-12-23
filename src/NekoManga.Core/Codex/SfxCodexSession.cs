@@ -154,10 +154,12 @@ public sealed class SfxCodexSession : ISfxPageTranslator
             var images = TextCodexImages.Build(mat, t.Box, mask);
             // 가린 자리에 닿는 힌트 글은 요청 글에 안 넣음 (가림이 없으면 그대로)
             var asked = mask == null ? t : t with { Hints = Unmasked(t.Hints, mask) };
+            // 원문 언어가 아닌 글은 언어를 못 박지 않고 물음
+            string source = t.AutoSource ? "auto" : _source;   // loc:none
             string answer;
             try
             {
-                answer = await RunTurnAsync(() => (TextInput(page, asked, images), null), ct);
+                answer = await RunTurnAsync(() => (TextInput(page, asked, images, source), null), ct, source);
             }
             // 시간 초과·전송 실패는 거절이 아님 — 까닭만 남기고 다음 대상으로 (만료·사용 한도는 던져서 부르는 쪽이 멈춤)
             catch (CodexException ex) when (!ex.AuthExpired && !ex.UsageLimit)
@@ -174,10 +176,10 @@ public sealed class SfxCodexSession : ISfxPageTranslator
     }
 
     /// <summary>입력: 쪽·대상·보낼 그림 / 반환: turn/start의 input — 조각·설명·쪽·설명·사용자 글 (Carrot 영역 번역)</summary>
-    private JsonArray TextInput(SfxCodexPage page, TextCodexTarget t, TextCodexImageSet images) => new(
+    private JsonArray TextInput(SfxCodexPage page, TextCodexTarget t, TextCodexImageSet images, string source) => new(
         Image(DataUrl(images.CropPng)), Text(TextCodexPrompt.Image1Note(images)),
         Image(DataUrl(images.PagePng)), Text(TextCodexPrompt.Image2Note(images)),
-        Text(TextCodexPrompt.UserPrompt(t, images, page.Context, _source, _target)));
+        Text(TextCodexPrompt.UserPrompt(t, images, page.Context, source, _target)));
 
     /// <summary>입력: 글자 읽기 힌트·가리기 마스크(쪽 크기) / 반환: 자리를 사방 DerivedGrow px 넓혀 쪽 안으로 자른 곳에 가린 픽셀이 없는 힌트 (그림의 가림 규칙과 같음)</summary>
     private static List<TextOcrHint> Unmasked(IReadOnlyList<TextOcrHint> hints, OpenCvSharp.Mat mask)
@@ -221,8 +223,9 @@ public sealed class SfxCodexSession : ISfxPageTranslator
 
     /// <summary>새 임시 스레드의 턴 하나를 돌림 (Carrot buildThreadStart·runTurnInThread·extractCompletedTurn)</summary>
     /// <param name="request">스레드를 연 뒤 부름 — turn/start의 input과 답 꼴 (없으면 null — 영역 번역은 안 붙임)</param>
+    /// <param name="source">시스템 글의 원문 언어, 없으면 설정 언어</param>
     /// <returns>최종 답 글 (앞뒤 공백 뗌)</returns>
-    private async Task<string> RunTurnAsync(Func<(JsonArray Input, JsonNode? Schema)> request, CancellationToken ct)
+    private async Task<string> RunTurnAsync(Func<(JsonArray Input, JsonNode? Schema)> request, CancellationToken ct, string? source = null)
     {
         var rpc = _server.Rpc;
         var thread = await rpc.RequestAsync("thread/start", new JsonObject
@@ -231,7 +234,7 @@ public sealed class SfxCodexSession : ISfxPageTranslator
             ["cwd"] = _server.WorkDir,
             ["approvalPolicy"] = "never",
             ["sandbox"] = "read-only",
-            ["baseInstructions"] = SfxCodexPrompt.SystemPrompt(_source, _target),
+            ["baseInstructions"] = SfxCodexPrompt.SystemPrompt(source ?? _source, _target),
             ["developerInstructions"] = DeveloperInstructions,
             ["personality"] = "none",
             ["ephemeral"] = true,

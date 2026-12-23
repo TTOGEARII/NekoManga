@@ -19,6 +19,9 @@ public interface ISfxImageClient : IAsyncDisposable
     /// <returns>최종 답 글 (앞뒤 공백 뗌)</returns>
     /// <exception cref="CodexException">턴 실패·만료·한도·빈 답·시간 초과</exception>
     Task<string> InspectAsync(string instructions, string prompt, byte[] png, CancellationToken ct) => throw new NotSupportedException();
+
+    /// <summary>InspectAsync와 같되 그 턴의 effort를 고름 (그린 글자 다시 읽기) — 안 구현한 대역은 effort 없이 물음</summary>
+    Task<string> InspectAsync(string instructions, string prompt, byte[] png, string effort, CancellationToken ct) => InspectAsync(instructions, prompt, png, ct);
 }
 
 /// <summary>그림 도구가 그림을 내지 않음</summary>
@@ -39,6 +42,9 @@ public sealed class SfxCodexImage : ISfxImageClient
     private const string Instructions = "Generate exactly one requested image using the built-in imagegen tool. Use the built-in imagegen tool only. Work only on supplied images. Do not read unrelated files, browse, or run shell commands.";   // loc:none
 
     private readonly CodexServer _server;
+    /// <summary>effort를 안 고른 물음의 effort (Carrot 나누기 요청)</summary>
+    private const string PlanEffort = "low";   // loc:none
+
     private readonly string _home, _model, _effort;
     private readonly CodexImageMode _mode;
 
@@ -124,7 +130,11 @@ public sealed class SfxCodexImage : ISfxImageClient
 
     /// <summary>입력: 지시문·사용자 글·그림(PNG) / 반환: 그림을 보고 쓴 최종 답 글 — 그림 도구를 끈 임시 스레드의 턴 하나 (Carrot isolated runEphemeralTurn — 나누기 단계)</summary>
     /// <exception cref="CodexException">턴 실패·만료·한도·빈 답·시간 초과</exception>
-    public async Task<string> InspectAsync(string instructions, string prompt, byte[] png, CancellationToken ct)
+    public Task<string> InspectAsync(string instructions, string prompt, byte[] png, CancellationToken ct) => InspectAsync(instructions, prompt, png, PlanEffort, ct);
+
+    /// <summary>InspectAsync와 같되 그 턴의 effort를 고름</summary>
+    /// <exception cref="CodexException">턴 실패·만료·한도·빈 답·시간 초과</exception>
+    public async Task<string> InspectAsync(string instructions, string prompt, byte[] png, string effort, CancellationToken ct)
     {
         var rpc = _server.Rpc;
         var thread = await rpc.RequestAsync("thread/start", new JsonObject
@@ -146,8 +156,7 @@ public sealed class SfxCodexImage : ISfxImageClient
             var input = new JsonArray(
                 new JsonObject { ["type"] = "image", ["url"] = "data:image/png;base64," + Convert.ToBase64String(png), ["detail"] = "original" },
                 new JsonObject { ["type"] = "text", ["text"] = prompt, ["text_elements"] = new JsonArray() });
-            // effort는 Carrot 나누기 요청의 low
-            var turn = await rpc.RequestAsync("turn/start", new JsonObject { ["threadId"] = threadId, ["input"] = input, ["model"] = _model, ["effort"] = "low" }, RpcWait, ct);
+            var turn = await rpc.RequestAsync("turn/start", new JsonObject { ["threadId"] = threadId, ["input"] = input, ["model"] = _model, ["effort"] = effort }, RpcWait, ct);
             var turnId = Nested(turn, "turn", "id") ?? throw new CodexException(Loc.T("Codex가 턴 id를 주지 않았다냥."), "turn/start");
             try
             {

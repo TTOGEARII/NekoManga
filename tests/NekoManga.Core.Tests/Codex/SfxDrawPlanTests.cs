@@ -178,4 +178,19 @@ public class SfxDrawPlanTests
         // 묶음 칸 없이 지은 요청(지금까지의 꼴)도 바이트까지 같음
         Assert.Equal(want, SfxDrawPlan.Prompt(r with { Group = null }));
     }
+
+    [Fact]
+    public void Prompt_WithDefects_PutsCarrotsObservedDefectsLineAfterTheDestination()
+    {
+        var plain = SfxDrawPlan.Prompt(Request()).Split('\n');
+        var again = SfxDrawPlan.Prompt(Request() with { Defects = "[{\"regionId\":\"FX003\"}]" }).Split('\n');
+
+        int at = Array.FindIndex(plain, l => l.StartsWith("Destination is ", StringComparison.Ordinal)) + 1;
+        Assert.Equal("", plain[at]);
+        Assert.Equal("Observed defects: [{\"regionId\":\"FX003\"}]", again[at]);
+        // 그 줄 말고는 같음
+        Assert.Equal(plain.Where((_, i) => i != at), again.Where((_, i) => i != at));
+        // 빈 결함은 줄 없음
+        Assert.Equal(plain, SfxDrawPlan.Prompt(Request() with { Defects = "" }).Split('\n'));
+    }
 }

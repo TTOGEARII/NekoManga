@@ -800,6 +800,32 @@ public class AppSettingsTests
         Assert.Equal(on, System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?[nameof(AppSettings.TitlePlaceUnfitted)]?.GetValue<bool>());
     }
 
+    // ── 그린 제목의 글자 수 확인 — 설정은 켬이 기본 ──
+
+    [Fact]
+    public void Defaults_TitleReadback_On()
+    {
+        // 기본으로 켬 — 이 칸이 없는 옛 설정 파일을 읽어도 켜진 채 (판을 안 올림)
+        using var t = new TempDir();
+        Assert.True(new AppSettings().TitleReadback);
+        Assert.True(LoadJson(t, "{\"TitleAutoTranslate\": false}").TitleReadback);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TitleReadback_SavedAndReadBack(bool on)
+    {
+        // 고른 값이 파일에 적히고 다음 실행에 그대로 읽힘
+        using var t = new TempDir();
+        var path = t.At("settings.json");
+
+        SaveTo(new AppSettings { TitleReadback = on }, path);
+
+        Assert.Equal(on, LoadFrom(path).TitleReadback);
+        Assert.Equal(on, System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?[nameof(AppSettings.TitleReadback)]?.GetValue<bool>());
+    }
+
     // ── 글자 지운 자리 다시 그리기(TextRegen, 2026-11-26) — 검열 재생성(Regen*)과 따로 두는 칸 ──
 
     [Fact]

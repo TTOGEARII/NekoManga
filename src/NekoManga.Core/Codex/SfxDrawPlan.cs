@@ -9,6 +9,9 @@ public sealed class SfxDrawException(string message) : Exception(message)
 {
     /// <summary>상자 하나의 원문 지우기를 건너뛴 까닭 (그림 도구가 낸 오류는 null)</summary>
     internal SfxEraseSkip? Skip { get; init; }
+
+    /// <summary>그린 글자가 번역과 달랐을 때 읽힌 글 (그 밖의 오류는 null)</summary>
+    internal string? ReadAs { get; init; }
 }
 
 /// <summary>한글 한 글자의 낱자</summary>
@@ -27,8 +30,9 @@ internal sealed record SfxCanvas(int W, int H, int Left, int Top, SfxBox Render,
 /// <param name="MatteChannel">단색 바탕의 채널 (0=R 1=G 2=B)</param>
 /// <param name="Excluded">조각에 흰색으로 지운 자리가 있는지</param>
 /// <param name="Group">나누기 단계가 본 모양 묶음 설명 (없으면 null — 지시문의 묶음 줄이 빔)</param>
+/// <param name="Defects">다시 그릴 때 앞 그림의 결함 목록 (JSON, 없으면 null — 지시문의 결함 줄이 빔)</param>
 internal sealed record SfxDrawRequest(string Id, string SourceText, string Translation, string Direction, OpenCvSharp.Rect Crop, int PageW, int PageH,
-    SfxCanvas Canvas, int MatteChannel, bool Excluded = false, string? Group = null);
+    SfxCanvas Canvas, int MatteChannel, bool Excluded = false, string? Group = null, string? Defects = null);
 
 /// <summary>효과음 그림 요청의 자리·크기·지시문 (Carrot codexImageSize·codexLetteringCanvas·letteringPrompt 그대로)</summary>
 internal static class SfxDrawPlan
@@ -165,7 +169,8 @@ internal static class SfxDrawPlan
             "",
             $"Place the asset on a perfectly uniform flat {MatteColor(r.MatteChannel)} chroma-key background, also in every empty gap and enclosed counter. This background must have no texture, gradient, shadow or checkerboard. Preserve texture and tonal variation INSIDE the lettering. Never use the matte color as part of the lettering. The app removes the matte locally to produce real alpha. Retain the reference's existing margins rather than adding padding that shifts or shrinks the lettering.",   // loc:none
             $"Destination is {r.Canvas.W} by {r.Canvas.H} ORIGINAL PAGE pixels. Match its aspect ratio and retain the source treatment when reduced to this size. The app applies 0 degrees of rotation separately; do not duplicate it.",   // loc:none
-            "",
+            // 다시 그릴 때만 앞 그림의 결함 줄 (Carrot — 없으면 빈 줄)
+            string.IsNullOrEmpty(r.Defects) ? "" : $"Observed defects: {r.Defects}",   // loc:none
             $"Output budget: native destination {r.Canvas.W}x{r.Canvas.H}px; desired detail {tw}x{th}px (1.1x each edge). Generate on a {rw}x{rh}px canvas, the supported size closest to that budget. Use the declared foreground canvas and retain its relative lettering placement. Do not add further padding or change the composition. Do not select high resolution or upscale beyond that minimum. Generate once only.",   // loc:none
         ];
         return string.Join("\n", lines);

@@ -807,6 +807,8 @@
                                               ToolTip="번역할 때 ChatGPT에 로그인되어 있으면 표지·화 제목 쪽의 제목을 원래 모양을 닮은 그림으로 다시 그려 넣는다냥.&#10;· 한 작업에 제목 6개까지, 제목 하나에 1~3분쯤 걸린다냥."/>
                                     <CheckBox x:Name="ChkTitlePlaceUnfitted" Content="지운 바탕이 원본과 어긋나도 제목 넣기" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
                                               ToolTip="Codex가 지운 바탕이 원본 경계와 조금 어긋나도 제목을 넣는다냥.&#10;· 글자 둘레에 이음새가 보일 수 있고, 🔊 창의 [원문으로 되돌리기]로 되돌릴 수 있다냥.&#10;· 끄면 그런 제목은 원문 그대로 두고 자동으로 다시 보내지 않는다냥 — 🔊 창에서 골라 다시 보낼 수 있다냥."/>
+                                    <CheckBox x:Name="ChkTitleReadback" Content="그린 제목의 글자 수 확인" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
+                                              ToolTip="제목·글을 그린 뒤 그 그림을 ChatGPT에 다시 읽혀 글자 수가 번역과 같은지 본다냥.&#10;· 글자가 더 그려지거나 빠졌으면 두 번까지 다시 그리고, 끝내 다르면 넣지 않고 알린다냥.&#10;· 제목마다 요청이 한 번 넘게 더 든다냥 — 바른 제목이 자꾸 안 들어가면 꺼 줘냥."/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

@@ -205,6 +205,26 @@ public class TextCodexSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task TranslateTexts_AutoSourceTarget_AsksWithoutAFixedSourceLanguage()
+    {
+        // 원문 언어가 아닌 글은 언어를 못 박지 않고 물음 — 다른 대상은 설정 언어 그대로
+        Script(Turn(Msg(Region(ko: "예"))), Turn(Msg(Region(ko: "마왕성"))));
+        await using var s = await SfxCodexSession.StartAsync(Settings(x => x.TranslateSource = "zh"), Ct);
+        var page = Page();
+        var auto = Target() with { RegionId = "T009", AutoSource = true };
+        var r = await s.TranslateTextsAsync(page, [auto, Target()], Ct);
+
+        Assert.Equal(2, r.Items.Count);
+        var threads = Requests("thread/start").ToList();
+        var turns = Requests("turn/start").ToList();
+        Assert.Equal(SfxCodexPrompt.SystemPrompt("auto", "ko"), Text(threads[0], "baseInstructions"));
+        Assert.Equal(TextCodexPrompt.UserPrompt(auto, ImagesOf(page, auto), Ctx, "auto", "ko"), Text(turns[0].GetProperty("input")[4], "text"));
+        Assert.Contains(SfxCodexPrompt.AutoSourceLine, Text(threads[0], "baseInstructions"));
+        Assert.Equal(SfxCodexPrompt.SystemPrompt("zh", "ko"), Text(threads[1], "baseInstructions"));
+        Assert.Equal(TextCodexPrompt.UserPrompt(Target(), ImagesOf(page, Target()), Ctx, "zh", "ko"), Text(turns[1].GetProperty("input")[4], "text"));
+    }
+
+    [Fact]
     public async Task TranslateTexts_JapaneseTarget_SkipsKanaCheck()
     {
         // 원문이 일본어가 아니고 번역이 일본어면 가나가 남은 게 아니라 번역 — 원문 언어로 검사하면 거절됨

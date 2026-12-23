@@ -32,15 +32,16 @@ public static class SfxImageRun
     /// <param name="matteChannel">단색 바탕 채널 (0=R 1=G 2=B) — null이면 효과음 기준, 주면 바탕을 걷은 뒤 섞인 가장자리도 다시 풂 (제목·그림 속 글)</param>
     /// <param name="group">같은 꼴로 그릴 묶음의 설명 — null이면 묶음 줄 없음</param>
     /// <param name="excluded">보내는 조각에 흰색으로 가린 자리가 있는지 — 있으면 지시문에 그 문장을 넣음</param>
+    /// <param name="defects">다시 그릴 때 앞 그림의 결함 목록 (JSON) — null이면 결함 줄 없음</param>
     /// <exception cref="SfxDrawException">조각·받은 그림이 쓸 수 없음</exception>
     internal static async Task<Drawn> DrawAsync(ISfxImageClient client, Mat page, SfxBox box, string id, string source, string translation, string direction,
-        Action<string, byte[]>? dump, CancellationToken ct, int? matteChannel = null, string? group = null, bool excluded = false)
+        Action<string, byte[]>? dump, CancellationToken ct, int? matteChannel = null, string? group = null, bool excluded = false, string? defects = null)
     {
         var rect = SfxDrawPlan.PixelRect(box, page.Width, page.Height);
         var canvas = SfxDrawPlan.Canvas(rect.Width, rect.Height, box, page.Width, page.Height);
         // 안 정하면 효과음 기준 — 검은 글·흰 테가 덜 쓰는 채널
         int matte = matteChannel ?? SfxDrawPlan.MatteChannel(Ink, Color.White);
-        var request = new SfxDrawRequest(id, source, translation, direction, rect, page.Width, page.Height, canvas, matte, Excluded: excluded, Group: group);
+        var request = new SfxDrawRequest(id, source, translation, direction, rect, page.Width, page.Height, canvas, matte, Excluded: excluded, Group: group, Defects: defects);
         string prompt = SfxDrawPlan.Prompt(request);
         var requested = SfxDrawPlan.ImageSize(canvas.W, canvas.H);
         byte[] reference;
@@ -65,7 +66,7 @@ public static class SfxImageRun
             outcome = ex.Message;
             throw;
         }
-        finally { CodexDump.Draw(raw, requested, (canvas.W, canvas.H), image.Empty() ? null : image.Size(), outcome); }
+        finally { CodexDump.Draw(reference, prompt, raw, requested, (canvas.W, canvas.H), image.Empty() ? null : image.Size(), outcome); }
     }
 
     /// <summary>보낼 참고 그림 — 넓힌 캔버스면 단색 바탕 가운데에 조각을 놓음</summary>

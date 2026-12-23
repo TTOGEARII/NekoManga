@@ -6,14 +6,16 @@ namespace NekoManga.Core.Codex;
 /// <summary>제목 지우기에 보낼 글자 자리 — OCR 줄 상자(빈 줄 끝을 늘린 것)와 같은 단 두 줄 사이의 틈을 여백만큼 넓혀 열고 나머지는 가림 (그림 거름이 볼 그림을 줄이고 글자만 바뀌게 — 사용자 결정)</summary>
 internal static class TitleZone
 {
-    private const int MinMargin = 12;
+    /// <summary>줄 상자 둘레 여백의 바닥 (px)</summary>
+    internal const int MinMargin = 12;
     private const double MarginShare = 0.15;
 
     /// <summary>입력: 줄 상자·제목 상자 (0~1000)·쪽 크기 / 반환: 쪽 크기 8UC1 가림 (255 = 가림, 0 = 글자 자리), 줄 상자가 없으면 null</summary>
-    internal static Mat? Mask(IReadOnlyList<SfxBox> hints, SfxBox box, int pageW, int pageH)
+    /// <param name="minMargin">둘레 여백의 바닥 (px)</param>
+    internal static Mat? Mask(IReadOnlyList<SfxBox> hints, SfxBox box, int pageW, int pageH, int minMargin = MinMargin)
     {
         if (hints.Count == 0) return null;
-        var parts = Parts(hints, box, pageW, pageH);
+        var parts = Parts(hints, box, pageW, pageH, minMargin);
         var mask = new Mat(pageH, pageW, MatType.CV_8UC1, Scalar.All(255));
         try { foreach (var r in parts) Cv2.Rectangle(mask, r, Scalar.All(0), -1); }
         catch { mask.Dispose(); throw; }
@@ -21,11 +23,12 @@ internal static class TitleZone
     }
 
     /// <summary>입력: 줄 상자·제목 상자 (0~1000)·쪽 크기 / 반환: 열린 글자 자리를 다 품는 쪽 픽셀 상자, 줄 상자가 없으면 null</summary>
-    internal static Rect? Bounds(IReadOnlyList<SfxBox> hints, SfxBox box, int pageW, int pageH) =>
-        hints.Count == 0 ? null : Parts(hints, box, pageW, pageH).Aggregate((a, b) => a | b);
+    /// <param name="minMargin">둘레 여백의 바닥 (px)</param>
+    internal static Rect? Bounds(IReadOnlyList<SfxBox> hints, SfxBox box, int pageW, int pageH, int minMargin = MinMargin) =>
+        hints.Count == 0 ? null : Parts(hints, box, pageW, pageH, minMargin).Aggregate((a, b) => a | b);
 
     /// <summary>입력: 줄 상자·제목 상자 (0~1000)·쪽 크기 / 반환: 열 네모들 — 줄 상자(빈 끝을 늘린 것)와 같은 단 두 줄 사이의 틈을 여백만큼 넓혀 쪽 안으로 자름</summary>
-    private static List<Rect> Parts(IReadOnlyList<SfxBox> hints, SfxBox box, int pageW, int pageH)
+    private static List<Rect> Parts(IReadOnlyList<SfxBox> hints, SfxBox box, int pageW, int pageH, int minMargin)
     {
         var lines = hints.Select(h => SfxDrawPlan.PixelRect(h, pageW, pageH)).ToList();
         // 줄들이 모인 꼴이 세로로 길면 세로쓰기
@@ -33,17 +36,17 @@ internal static class TitleZone
         bool vertical = all.Height > all.Width;
         var title = SfxDrawPlan.PixelRect(box, pageW, pageH);
         // 줄 상자가 놓친 줄 끝의 작은 표시까지 열게 빈 끝을 늘림 — 여백은 늘리기 전 줄 상자로 잼
-        var parts = lines.Select((r, i) => (Rect: Stretch(i, lines, vertical, title), Margin: Margin(r))).ToList();
+        var parts = lines.Select((r, i) => (Rect: Stretch(i, lines, vertical, title), Margin: Margin(r, minMargin))).ToList();
         // 두 줄씩 봐 같은 단의 틈을 메움 (OCR이 놓친 글자) — 늘리기 전 줄 상자로, 메움의 여백은 둘 가운데 큰 것
         for (int i = 0; i < lines.Count; i++)
             for (int j = i + 1; j < lines.Count; j++)
-                if (Filler(lines[i], lines[j], vertical) is { } gap) parts.Add((gap, Math.Max(Margin(lines[i]), Margin(lines[j]))));
+                if (Filler(lines[i], lines[j], vertical) is { } gap) parts.Add((gap, Math.Max(Margin(lines[i], minMargin), Margin(lines[j], minMargin))));
         var page = new Rect(0, 0, pageW, pageH);
         return [.. parts.Select(p => new Rect(p.Rect.X - p.Margin, p.Rect.Y - p.Margin, p.Rect.Width + 2 * p.Margin, p.Rect.Height + 2 * p.Margin) & page)];
     }
 
-    /// <summary>입력: 줄 상자 (픽셀) / 반환: 둘레 여백 — 짧은 변에 비례(올림), 바닥 있음</summary>
-    private static int Margin(Rect r) => Math.Max(MinMargin, (int)Math.Ceiling(Math.Min(r.Width, r.Height) * MarginShare));
+    /// <summary>입력: 줄 상자 (픽셀)·여백의 바닥 / 반환: 둘레 여백 — 짧은 변에 비례(올림), 바닥 있음</summary>
+    private static int Margin(Rect r, int minMargin) => Math.Max(minMargin, (int)Math.Ceiling(Math.Min(r.Width, r.Height) * MarginShare));
 
     /// <summary>입력: 두 줄 상자·세로쓰기인지 / 반환: 두 줄 사이 틈을 메울 네모 — 둘 다 읽는 방향으로 긴 줄이고 옆으로 좁은 줄 폭의 절반 이상 겹치고 틈이 굵은 줄 폭의 두 배 안일 때만, 아니면 null</summary>
     private static Rect? Filler(Rect a, Rect b, bool vertical)

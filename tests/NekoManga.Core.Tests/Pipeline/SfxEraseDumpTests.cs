@@ -477,6 +477,68 @@ public sealed class SfxEraseDumpTests : IDisposable
         Assert.Equal((0, 4, 200, 142), RectOf(r.GetProperty("rect")));
     }
 
+    /// <summary>덤프의 그 종류 기록을 번호 차례로 (이름에서 .json을 뗀 id와 내용)</summary>
+    private static List<(string Id, JsonElement Json)> Turns(string dir, string kind) =>
+        [.. Names(dir).Select(n => Regex.Match(n, "^(" + kind + @"-(\d+)-[0-9a-f]{6})\.json$")).Where(m => m.Success).OrderBy(m => int.Parse(m.Groups[2].Value))
+            .Select(m => (m.Groups[1].Value, JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(dir, m.Value)))))];
+
+    [Fact]
+    public async Task TextSend_DumpOn_EachReadbackRecordedWithTheImageThatWasRead_AndTheRedrawWithItsPrompt()
+    {
+        // 그린 글자 다시 읽기마다 readback-번호.json(쪽·후보 id·번역·받은 답·읽힌 글·같은지)과 읽힌 그림, 다시 그리기는 결함 줄이 든 지시문까지 draw 기록에
+        var dir = DumpOn();
+        var page = TextSendRunTests.Page(_t, 0);
+        string wrong = TextSendRunTests.FakeImages.Read("T001", "제목목");
+        var images = new TextSendRunTests.FakeImages { Readback = n => n <= 2 ? wrong : null };   // 첫 그림은 두 번 다 다르게 읽힘
+        var run = new TextSendRun
+        {
+            TranslatorOverride = (_, _) => Task.FromResult<ISfxPageTranslator>(new TextSendRunTests.FakeTexts()),
+            ImageOverride = (_, _) => Task.FromResult<ISfxImageClient>(images),
+        };
+
+        var outcome = await run.RunAsync(TextSendRunTests.Settings(_t), [page], TextSendRun.AutoSends([page]), new TextRunOptions(true, true), null, default);
+
+        Assert.Equal(1, outcome.Done);
+        string? Str(JsonElement r, string key) => r.GetProperty(key).GetString();
+        var reads = Turns(dir, "readback");
+        Assert.Equal(3, reads.Count);
+        Assert.Equal(("00.png", "T001", "제목", wrong, "제목목", false),
+            (Str(reads[0].Json, "page"), Str(reads[0].Json, "regionId"), Str(reads[0].Json, "expected"), Str(reads[0].Json, "answer"), Str(reads[0].Json, "read"), reads[0].Json.GetProperty("match").GetBoolean()));
+        Assert.Equal(("제목목", false), (Str(reads[1].Json, "read"), reads[1].Json.GetProperty("match").GetBoolean()));
+        Assert.Equal(("제목", true), (Str(reads[2].Json, "read"), reads[2].Json.GetProperty("match").GetBoolean()));
+        for (int i = 0; i < 3; i++) Assert.Equal(images.Readbacks[i].Png, File.ReadAllBytes(Path.Combine(dir, reads[i].Id + "-sent.png")));
+        var draws = Turns(dir, "draw");
+        Assert.Equal(2, draws.Count);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(images.Draws[i].Prompt, Str(draws[i].Json, "prompt"));
+            Assert.Equal(images.Draws[i].Png, File.ReadAllBytes(Path.Combine(dir, draws[i].Id + "-sent.png")));
+        }
+        Assert.DoesNotContain("Observed defects", Str(draws[0].Json, "prompt"));
+        Assert.Contains("Observed defects: [{", Str(draws[1].Json, "prompt"));
+    }
+
+    [Fact]
+    public async Task TextSend_DumpOn_UnusableReadbackAnswerRecordedAsIs()
+    {
+        // 못 쓰는 다시 읽기 답도 받은 그대로 남김 (읽힌 글·같은지는 비움)
+        var dir = DumpOn();
+        var page = TextSendRunTests.Page(_t, 0);
+        var images = new TextSendRunTests.FakeImages { Readback = _ => "not json" };
+        var run = new TextSendRun
+        {
+            TranslatorOverride = (_, _) => Task.FromResult<ISfxPageTranslator>(new TextSendRunTests.FakeTexts()),
+            ImageOverride = (_, _) => Task.FromResult<ISfxImageClient>(images),
+        };
+
+        var outcome = await run.RunAsync(TextSendRunTests.Settings(_t), [page], TextSendRun.AutoSends([page]), new TextRunOptions(true, true), null, default);
+
+        Assert.Equal(1, outcome.Done);
+        var read = Assert.Single(Turns(dir, "readback")).Json;
+        Assert.Equal("not json", read.GetProperty("answer").GetString());
+        Assert.Equal((JsonValueKind.Null, JsonValueKind.Null), (read.GetProperty("read").ValueKind, read.GetProperty("match").ValueKind));
+    }
+
     [Fact]
     public async Task TextSend_DumpOn_EachTranslationAndRefusalRecorded()
     {
@@ -823,10 +885,12 @@ public sealed class SfxEraseDumpTests : IDisposable
     private sealed class Drawer(byte[] reply) : ISfxImageClient
     {
         public readonly List<string> Prompts = [];
+        public readonly List<byte[]> References = [];
 
         public Task<byte[]> GenerateAsync(string prompt, IReadOnlyList<byte[]> pngs, CancellationToken ct)
         {
             Prompts.Add(prompt);
+            References.Add(pngs.Single());
             return Task.FromResult(reply);
         }
 
@@ -855,11 +919,14 @@ public sealed class SfxEraseDumpTests : IDisposable
         var names = Names(dir);
         var id = Assert.Single(names, n => n.EndsWith(".json"))[..^".json".Length];
         Assert.Matches(@"^draw-\d+-[0-9a-f]{6}$", id);
-        Assert.Equal([$"{id}-answer.png", $"{id}.json"], names);
+        Assert.Equal([$"{id}-answer.png", $"{id}-sent.png", $"{id}.json"], names);
         Assert.Equal(reply, File.ReadAllBytes(Path.Combine(dir, $"{id}-answer.png")));
+        // 보낸 참고 그림과 지시문도 그대로
+        Assert.Equal(Assert.Single(client.References), File.ReadAllBytes(Path.Combine(dir, $"{id}-sent.png")));
         AssertNoPageImage(dir);
         using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, $"{id}.json")));
         var r = json.RootElement;
+        Assert.Equal(Assert.Single(client.Prompts), r.GetProperty("prompt").GetString());
         Assert.Equal(Asked(Assert.Single(client.Prompts)), SizeOf(r.GetProperty("requestedSize")));
         Assert.Equal((64, 48), SizeOf(r.GetProperty("returnedSize")));
         Assert.Equal("ok", r.GetProperty("outcome").GetString());

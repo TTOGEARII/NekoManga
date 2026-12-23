@@ -106,6 +106,7 @@ public partial class SettingsWindow
         ChkSfxSendMask.IsChecked = s.SfxSendMask;
         ChkTitleAuto.IsChecked = s.TitleAutoTranslate;
         ChkTitlePlaceUnfitted.IsChecked = s.TitlePlaceUnfitted;
+        ChkTitleReadback.IsChecked = s.TitleReadback;
         TxtGlossary.Text = s.TranslateGlossary.Replace("\n", Environment.NewLine);
         ChkCarryContext.IsChecked = s.TranslateCarryContext;
         ChkKeepEdited.IsChecked = s.TranslateKeepEdited;
@@ -267,6 +268,7 @@ public partial class SettingsWindow
         s.SfxSendMask = ChkSfxSendMask.IsChecked == true;
         s.TitleAutoTranslate = ChkTitleAuto.IsChecked == true;
         s.TitlePlaceUnfitted = ChkTitlePlaceUnfitted.IsChecked == true;
+        s.TitleReadback = ChkTitleReadback.IsChecked == true;
         // Codex 모델·강도는 칸이 보일 때만 (로그인 전엔 저장값 그대로)
         if (PnlCodexModels.Visibility == Visibility.Visible)
         {

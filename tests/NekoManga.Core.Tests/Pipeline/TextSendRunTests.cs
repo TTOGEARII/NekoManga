@@ -67,15 +67,19 @@ public class TextSendRunTests
             new([], [new TextCodexMiss(t.RegionId, refused, reason)], [$"세션 경고 / {t.RegionId}: {reason}"]);
     }
 
-    /// <summary>그림 도구 대역 — 그림 청은 지시문이 말한 단색 바탕에 짙은 네모, 지우기 청은 허용한 자리를 흰색으로, 나누기는 정해 둔 답</summary>
+    /// <summary>그림 도구 대역 — 그림 청은 지시문이 말한 단색 바탕에 짙은 네모, 지우기 청은 허용한 자리를 흰색으로, 나누기는 정해 둔 답, 다시 읽기는 그리라고 한 글 그대로</summary>
     internal sealed class FakeImages : ISfxImageClient
     {
         public readonly List<(string Prompt, byte[] Png)> Draws = [];
         public readonly List<(string Prompt, byte[] Crop, byte[] Mask)> Erases = [];
         public readonly List<(string Instructions, string Prompt, byte[] Png)> Plans = [];
+        public readonly List<(string Instructions, string Prompt, byte[] Png, string? Effort)> Readbacks = [];
         public Func<int, Exception?>? DrawFails;
         public Func<byte[], byte[], byte[]>? Erased;
         public Func<string>? PlanAnswer;
+        /// <summary>n번째 다시 읽기의 답 — null이면 그리라고 한 글 그대로</summary>
+        public Func<int, string?>? Readback;
+        public Func<int, Exception?>? ReadbackFails;
         public Action<int>? OnDraw;
         public int Starts;
         public bool Disposed, AfterTranslator;
@@ -94,10 +98,35 @@ public class TextSendRunTests
             return Task.FromResult(Lettering(prompt));
         }
 
-        public Task<string> InspectAsync(string instructions, string prompt, byte[] png, CancellationToken ct)
+        public Task<string> InspectAsync(string instructions, string prompt, byte[] png, CancellationToken ct) => Inspect(instructions, prompt, png, null, ct);
+
+        public Task<string> InspectAsync(string instructions, string prompt, byte[] png, string effort, CancellationToken ct) => Inspect(instructions, prompt, png, effort, ct);
+
+        private Task<string> Inspect(string instructions, string prompt, byte[] png, string? effort, CancellationToken ct)
         {
+            if (prompt.StartsWith("Each supplied image shows only stylized lettering", StringComparison.Ordinal))
+            {
+                Readbacks.Add((instructions, prompt, png, effort));
+                ct.ThrowIfCancellationRequested();
+                if (ReadbackFails?.Invoke(Readbacks.Count) is { } ex) throw ex;
+                string id = prompt[(prompt.LastIndexOf("Image ID: ", StringComparison.Ordinal) + 10)..];
+                return Task.FromResult(Readback?.Invoke(Readbacks.Count) ?? Read(id, Asked(Draws[^1].Prompt)));
+            }
             Plans.Add((instructions, prompt, png));
             return Task.FromResult(PlanAnswer?.Invoke() ?? "not json");
+        }
+
+        /// <summary>입력: 그림 id·읽힌 글 / 반환: 다시 읽기의 답</summary>
+        public static string Read(string id, string text) => new JsonObject { ["regions"] = new JsonArray(new JsonObject { ["regionId"] = id, ["text"] = text }) }.ToJsonString();
+
+        /// <summary>입력: 그림 지시문 / 반환: 그리라고 한 글</summary>
+        private static string Asked(string drawPrompt)
+        {
+            const string head = "Render exactly ";
+            int at = drawPrompt.IndexOf(head, StringComparison.Ordinal) + head.Length;
+            var reader = new Utf8JsonReader(System.Text.Encoding.UTF8.GetBytes(drawPrompt[at..]));
+            reader.Read();
+            return reader.GetString()!;
         }
 
         public static byte[] WhiteWhereAllowed(byte[] crop, byte[] mask)
@@ -593,23 +622,32 @@ public class TextSendRunTests
     }
 
     [Theory]
-    [InlineData("moved", "제목", true)]
-    [InlineData("noHints", "제목", true)]
-    [InlineData("art", "그림 속 글", true)]
-    [InlineData("moved", "제목", false)]
-    [InlineData("noHints", "제목", false)]
-    [InlineData("art", "그림 속 글", false)]
-    public async Task Run_NoLetteringZone_PlaceUnfittedChangesNothing(string kind, string shown, bool place)
+    [InlineData("noHints", false, 0, 1, "00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 지운 바탕이 원본과 안 맞아 넣지 않았다냥 — ⚙ 설정의 '지운 바탕이 원본과 어긋나도 제목 넣기'를 켜면 넣는다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("noHints", true, 1, 0, SeamWarning)]
+    [InlineData("moved", false, 0, 1, "00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 지운 바탕이 원본과 안 맞아 넣지 않았다냥 — ⚙ 설정의 '지운 바탕이 원본과 어긋나도 제목 넣기'를 켜면 넣는다냥 — 🔊 창에서 다시 보낼 수 있다냥")]
+    [InlineData("moved", true, 1, 0, SeamWarning)]
+    public async Task Run_WholeBoxZoneTitleThatDoesNotFit_FollowsThePlacingChoice(string kind, bool place, int done, int refused, string warning)
     {
-        // 상자를 고친 제목·줄 상자 없는 제목·그림 속 글은 넣기 선택을 안 봄 — 같은 답이 그대로 못 맞춤으로 거절되고, 설정을 켜도 안 넣으니 설정 안내도 없음
+        // 줄 상자 없는 제목도 보낸 상자가 글자 자리라 넣기 선택을 따름 — 끄면 설정을 알리며 거절, 켜면 넣고 이음새를 알림
         using var t = new TempDir();
-        Func<TextSidecar, TextSidecar> fill = kind switch
-        {
-            "art" => r => r with { Regions = [r.Regions[0] with { Kind = TextKind.Art }] },
-            "noHints" => r => r with { Regions = [r.Regions[0] with { Hints = null }] },
-            _ => r => r with { RegionOverrides = [new SfxRegionOverride("T001", TitleBox, DateTime.UnixEpoch)] },
-        };
-        var a = Page(t, 0, fill);
+        var a = Page(t, 0, NoLines(kind));
+
+        var ran = await Run(t, [a], images: Dimmed(40), options: new TextRunOptions(true, true, PlaceUnfitted: place));
+
+        Assert.Equal((done, refused, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal([warning], ran.Outcome.Warnings);
+        Assert.Equal(done == 1, File.Exists(PatchPath(a)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Run_NoLetteringZone_PlaceUnfittedChangesNothing(bool place)
+    {
+        // 그림 속 글은 글자 자리가 없어 넣기 선택을 안 봄 — 같은 답이 그대로 못 맞춤으로 거절되고, 설정을 켜도 안 넣으니 설정 안내도 없음
+        using var t = new TempDir();
+        const string shown = "그림 속 글";
+        var a = Page(t, 0, NoLines("art"));
 
         var ran = await Run(t, [a], images: Unfittable(), options: new TextRunOptions(true, true, PlaceUnfitted: place));
 
@@ -631,6 +669,33 @@ public class TextSendRunTests
 
         Assert.Equal((false, true, place), (o.Image, o.EraseSource, o.PlaceUnfitted));
         Assert.Same(masks, o.Masks);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Options_FromSettings_CarryTheTitleReadbackChoice(bool read)
+    {
+        // 그린 글자 수 확인도 설정 값 — 손으로 지은 선택은 켬이 기본
+        var o = TextRunOptions.From(new AppSettings { TitleReadback = read }, image: true, eraseSource: true, null);
+
+        Assert.Equal(read, o.ReadBack);
+        Assert.True(new TextRunOptions(true, true).ReadBack);
+    }
+
+    [Fact]
+    public async Task Run_ReadBackTurnedOff_PlacedWithoutReading()
+    {
+        // 확인을 끈 실행은 그린 그림을 다시 읽히지 않고 그대로 넣음 (경고도 없음)
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var images = new FakeImages { Readback = _ => FakeImages.Read("T001", "제목목") };
+
+        var ran = await Run(t, [a], options: new TextRunOptions(true, true, ReadBack: false), images: images);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal((1, 0), (images.Draws.Count, images.Readbacks.Count));
+        Assert.Empty(ran.Outcome.Warnings);
     }
 
     [Fact]
@@ -776,26 +841,52 @@ public class TextSendRunTests
         Assert.Equal("지울 수 있는 자리가 없다냥.", Record(a).Refused.Single().Reason);
     }
 
+
+    /// <summary>글 기록을 줄 상자 없는 제목 꼴로 고침 (힌트 없음·빈 힌트 목록·고친 상자·손 상자), 그림 속 글은 art</summary>
+    /// <param name="box">제목 상자, 없으면 TitleBox</param>
+    private static Func<TextSidecar, TextSidecar> NoLines(string kind, SfxBox? box = null) => kind switch
+    {
+        "art" => r => r with { Regions = [r.Regions[0] with { Kind = TextKind.Art }] },
+        "noHints" => r => r with { Regions = [r.Regions[0] with { Box = box ?? TitleBox, Hints = null }] },
+        "emptyHints" => r => r with { Regions = [r.Regions[0] with { Box = box ?? TitleBox, Hints = [] }] },
+        "moved" => r => r with { RegionOverrides = [new SfxRegionOverride("T001", box ?? TitleBox, DateTime.UnixEpoch)] },
+        _ => r => r with { Regions = [], ManualRegions = [r.Regions[0] with { Id = "TM001", Box = box ?? TitleBox, Auto = false }] },
+    };
+
     [Theory]
-    [InlineData("art")]
     [InlineData("noHints")]
+    [InlineData("emptyHints")]
     [InlineData("moved")]
     [InlineData("manual")]
-    public async Task Run_NoHintZone_ErasesTheWholeWindowAsBefore(string kind)
+    public async Task Run_TitleWithoutLineHints_SendsOnlyItsBoxToErase(string kind)
     {
-        // 그림 속 글·줄 상자 없는 제목·상자를 고친 제목·손 상자는 지울 네모를 통째로 원고 그대로 보냄
+        // 줄 상자가 없는 제목(힌트 없음·고친 상자·손 상자)은 보낸 상자를 글자 자리로 — 그 밖의 그림은 흰색으로 가려 보냄
         using var t = new TempDir();
-        Func<TextSidecar, TextSidecar> fill = kind switch
-        {
-            "art" => r => r with { Regions = [r.Regions[0] with { Kind = TextKind.Art }] },
-            "noHints" => r => r with { Regions = [r.Regions[0] with { Hints = null }] },
-            "moved" => r => r with { RegionOverrides = [new SfxRegionOverride("T001", TitleBox, DateTime.UnixEpoch)] },
-            _ => r => r with { Regions = [], ManualRegions = [r.Regions[0] with { Id = "TM001", Auto = false }] },
-        };
-        var a = Page(t, 0, fill);
-        IReadOnlyList<TextSend>? sends = kind == "manual" ? [new TextSend(a, "TM001", TextKind.Title, TitleBox, null, false, false)] : null;
+        // 회색 쪽 (600×900)의 세로 제목 상자 — 쪽 픽셀 (240,90)–(360,720)
+        var tall = new SfxBox(400, 100, 200, 700);
+        var a = Page(t, 0, NoLines(kind, tall), paint: img => img.SetTo(Scalar.All(200)), size: new Size(600, 900));
+        IReadOnlyList<TextSend>? sends = kind == "manual" ? [new TextSend(a, "TM001", TextKind.Title, tall, null, false, false)] : null;
 
         var ran = await Run(t, [a], sends);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        using var sent = Cv2.ImDecode(ran.Images.Erases.Single().Crop, ImreadModes.Grayscale);
+        using var shown = new Mat();
+        Cv2.InRange(sent, new Scalar(200), new Scalar(200), shown);
+        int visible = Cv2.CountNonZero(shown);
+        // 보이는 그림은 상자와 그 둘레 여백(32px)까지, 나머지는 흰색 — 2:3 조각의 절반 넘게 가려짐
+        Assert.InRange(visible, 120 * 630, (120 + 2 * 32) * (630 + 2 * 32));
+        Assert.True(visible < sent.Width * sent.Height / 2, $"visible {visible} of {sent.Width}x{sent.Height}");
+    }
+
+    [Fact]
+    public async Task Run_ArtText_ErasesTheWholeWindowAsBefore()
+    {
+        // 그림 속 글은 지울 네모를 통째로 원고 그대로 보냄 (상자 밖 그림도 보임)
+        using var t = new TempDir();
+        var a = Page(t, 0, NoLines("art"));
+
+        var ran = await Run(t, [a]);
 
         Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
         var erase = ran.Images.Erases.Single();
@@ -1548,6 +1639,247 @@ public class TextSendRunTests
         Assert.NotEqual(WideBox, block.Box);
     }
 
+    [Theory]
+    [InlineData(ArtBlock.NotSource, false, true)]
+    [InlineData(ArtBlock.NotSource, true, true)]   // 종류를 제목으로 고쳐도 원문 언어가 아닌 글
+    [InlineData("seed", false, false)]
+    public async Task Run_CandidateNotInTheSourceLanguage_AskedWithAutoSource(string origin, bool asTitle, bool auto)
+    {
+        // 원문 언어가 아니라 남은 글(YES·다른 언어 안내문·작가 표기)은 언어를 못 박지 않고 물음
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with
+        {
+            Regions = [r.Regions[0] with { Kind = TextKind.Art, Origin = origin }],
+            KindOverrides = asTitle ? [new TextKindOverride("T001", TextKind.Title, DateTime.UnixEpoch)] : [],
+        });
+        string kind = asTitle ? TextKind.Title : TextKind.Art;
+
+        var ran = await Run(t, [a], [new TextSend(a, "T001", kind, TitleBox, "YES", false, false)]);
+
+        Assert.Equal(auto, ran.Texts.Calls.Single().Target.AutoSource);
+    }
+
+    [Fact]
+    public async Task Run_DrawnTextReadsAsTheTranslation_PlacedAfterOneDraw()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var images = new FakeImages();
+
+        var ran = await Run(t, [a], images: images);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Single(images.Draws);
+        var asked = Assert.Single(images.Readbacks);
+        // 가로 글은 줄마다 글자 하나씩 읽히고 effort는 high (low는 글자 수를 틀리게 셈)
+        Assert.Equal((SfxRegionPlan.Instructions, TextReadback.Prompt("Korean", "T001", vertical: false), "high"), (asked.Instructions, asked.Prompt, asked.Effort));
+        // 읽힐 그림은 그린 레이어를 회색에 얹은 것 (투명 없음)
+        using (var sent = Cv2.ImDecode(asked.Png, ImreadModes.Unchanged)) Assert.Equal(3, sent.Channels());
+        Assert.DoesNotContain("Observed defects", images.Draws[0].Prompt);
+        Assert.DoesNotContain(ran.Outcome.Warnings, w => w.Contains("그린 글자"));
+    }
+
+    [Fact]
+    public async Task Run_DrawnTextDiffers_RedrawnWithWhatWasRead_ThenPlaced()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var images = new FakeImages { Readback = n => n <= 2 ? FakeImages.Read("T001", "제목목") : null };
+
+        var ran = await Run(t, [a], images: images);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal((1, 2, 3), (images.Erases.Count, images.Draws.Count, images.Readbacks.Count));   // 지우기는 한 번만, 다르면 한 번 더 읽힘
+        Assert.DoesNotContain("Observed defects", images.Draws[0].Prompt);
+        Assert.Contains("\nObserved defects: " + TextReadback.Defect("T001", "제목목", "제목") + "\n", images.Draws[1].Prompt);
+        Assert.Contains("글자가 달라 다시 그리는 중이다냥 (1/1 · 2번째)", ran.Status);
+        Assert.True(File.Exists(LayerPath(a)));
+        Assert.Empty(Record(a).Refused);
+        Assert.DoesNotContain(ran.Outcome.Warnings, w => w.Contains("그린 글자"));
+    }
+
+    [Fact]
+    public async Task Run_FirstReadDiffersButTheSecondAgrees_PlacedWithoutRedrawing()
+    {
+        // 읽는 쪽이 가끔 글자 수를 틀리게 세므로 다르게 읽히면 한 번 더 읽힘 — 둘 중 하나라도 같으면 그 그림을 씀
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var images = new FakeImages { Readback = n => n == 1 ? FakeImages.Read("T001", "제목목") : null };
+
+        var ran = await Run(t, [a], images: images);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal((1, 1, 2), (images.Erases.Count, images.Draws.Count, images.Readbacks.Count));
+        Assert.DoesNotContain("Observed defects", images.Draws[0].Prompt);
+        Assert.Empty(ran.Outcome.Warnings);
+        Assert.DoesNotContain(ran.Status, x => x.Contains("다시 그리는"));
+    }
+
+    [Fact]
+    public async Task Run_FirstReadDiffersAndTheSecondReadFails_PlacedWithAWarning()
+    {
+        // 다시 읽기가 안 되면 다르다는 것을 확인 못 한 것 — 그림을 그대로 쓰고 알림
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var images = new FakeImages
+        {
+            Readback = _ => FakeImages.Read("T001", "제목목"),
+            ReadbackFails = n => n == 2 ? new CodexException("Codex 답을 기다리다 시간을 넘겼다냥.") : null,
+        };
+
+        var ran = await Run(t, [a], images: images);
+
+        Assert.Equal((1, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal((1, 2), (images.Draws.Count, images.Readbacks.Count));
+        Assert.Equal(["00.png: 제목 「タイトル」 — 그린 글자를 확인하지 못해 그대로 넣는다냥: Codex 답을 기다리다 시간을 넘겼다냥."], ran.Outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task Run_VerticalTitle_ReadBackColumnByColumn()
+    {
+        // 세로 글은 단마다 읽힘 (번역 답의 방향을 따름)
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var texts = new FakeTexts { Answer = (_, tg) => new([(tg.RegionId, FakeTexts.Item(direction: "vertical"))], [], []) };
+
+        var ran = await Run(t, [a], texts: texts);
+
+        Assert.Equal(1, ran.Outcome.Done);
+        Assert.Equal(TextReadback.Prompt("Korean", "T001", vertical: true), ran.Images.Readbacks.Single().Prompt);
+    }
+
+    [Fact]
+    public async Task Run_DrawnTextStillDiffersAfterTwoRedraws_OriginalKept_RefusedWithWhatWasRead()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var images = new FakeImages { Readback = _ => FakeImages.Read("T001", "제목목") };
+
+        var ran = await Run(t, [a], images: images);
+
+        Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal((1, 3, 6), (images.Erases.Count, images.Draws.Count, images.Readbacks.Count));   // 그림마다 두 번 읽힘
+        Assert.Equal(["00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 그린 글자가 번역과 달라 넣지 않았다냥 (읽힌 글: 제목목) — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
+        var saved = Record(a);
+        Assert.Equal((TitleBox, "그린 글자가 번역과 달랐다냥: 제목목"), (saved.Refused.Single().Box, saved.Refused.Single().Reason));
+        Assert.Empty(saved.Blocks);
+        Assert.Empty(saved.ErasePatches);
+        Assert.False(File.Exists(LayerPath(a)));
+        Assert.False(File.Exists(PatchPath(a)));
+        Assert.Equal(File.ReadAllBytes(a.Source), File.ReadAllBytes(a.OutPath));   // 결과물은 그대로
+    }
+
+    [Fact]
+    public async Task Run_NothingReadableInTheDrawnImage_RefusedWithADashForWhatWasRead()
+    {
+        // 그린 그림에서 글자가 하나도 안 읽히면 읽힌 글 자리에 줄표
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var images = new FakeImages { Readback = _ => FakeImages.Read("T001", " ") };
+
+        var ran = await Run(t, [a], images: images);
+
+        Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal(["00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 그린 글자가 번역과 달라 넣지 않았다냥 (읽힌 글: —) — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task Run_ReadbackAnswerUnusable_PlacedWithAWarning_AndNotAskedAgainThisRun()
+    {
+        using var t = new TempDir();
+        var pages = new[] { Page(t, 0), Page(t, 1) };
+        var images = new FakeImages { Readback = _ => "not json" };
+
+        var ran = await Run(t, pages, images: images);
+
+        Assert.Equal((2, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal((2, 1), (images.Draws.Count, images.Readbacks.Count));   // 둘째는 안 물음
+        Assert.Equal(["00.png: 제목 「タイトル」 — 그린 글자를 확인하지 못해 그대로 넣는다냥: 그린 글자를 읽은 답의 꼴이 틀렸다냥."], ran.Outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task Run_ReadbackTurnFails_PlacedWithAWarning_AndTheRunGoesOn()
+    {
+        using var t = new TempDir();
+        var pages = new[] { Page(t, 0), Page(t, 1), Page(t, 2) };
+        var images = new FakeImages { ReadbackFails = _ => new CodexException("Codex 답을 기다리다 시간을 넘겼다냥.") };
+
+        var ran = await Run(t, pages, images: images);
+
+        // 확인 실패는 잇단 실패로 안 세고 그 뒤로는 안 물음
+        Assert.Equal((3, 0, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal((3, 1), (images.Draws.Count, images.Readbacks.Count));
+        Assert.Equal(["00.png: 제목 「タイトル」 — 그린 글자를 확인하지 못해 그대로 넣는다냥: Codex 답을 기다리다 시간을 넘겼다냥."], ran.Outcome.Warnings);
+    }
+
+    [Fact]
+    public async Task Run_ReadbackHitsTheUsageLimit_StopsWithoutPlacing()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var b = Page(t, 1);
+        var before = Snapshot(t.Root);
+        var images = new FakeImages { ReadbackFails = _ => new CodexException("사용 한도에 걸렸다", usageLimit: true) };
+
+        var ran = await Run(t, [a, b], images: images);
+
+        Assert.Equal((0, 0, 0, true, "사용 한도에 걸렸다"), Counts(ran.Outcome));
+        Assert.Single(images.Draws);
+        Assert.Equal(before, Snapshot(t.Root));
+    }
+
+    [Fact]
+    public async Task Run_TranslationWithoutLettersOrDigits_NotReadBack()
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        var texts = new FakeTexts { Answer = (_, tg) => new([(tg.RegionId, FakeTexts.Item(ko: "…!?"))], [], []) };
+
+        var ran = await Run(t, [a], texts: texts);
+
+        Assert.Equal(1, ran.Outcome.Done);
+        Assert.Empty(ran.Images.Readbacks);
+    }
+
+    [Theory]
+    [InlineData("유료소녀녀", false)]
+    [InlineData("유료 소녀", true)]
+    public async Task ReadBackOne_ReadsTheLayerOnGray_AndComparesWithTheTranslation(string seen, bool same)
+    {
+        // 그린 레이어 하나만 다시 읽힘 (진단) — 회색에 얹은 그림과 Carrot 다시 읽기 글로 묻고 받은 답·읽힌 글·번역과 같은지를 돌려줌
+        using var t = new TempDir();
+        using var layer = new Mat(8, 8, MatType.CV_8UC4, new Scalar(0, 0, 0, 0));
+        layer.Rectangle(new Rect(2, 2, 4, 4), new Scalar(17, 17, 17, 255), -1);
+        Cv2.ImEncode(".png", layer, out var png);
+        string answer = FakeImages.Read("T001", seen);
+        var images = new FakeImages { Readback = _ => answer };
+        var run = new TextSendRun { ImageOverride = (_, _) => Task.FromResult<ISfxImageClient>(images) };
+
+        var probe = await run.ReadBackOneAsync(Settings(t), png, "T001", "유료소녀", vertical: true, default);
+
+        Assert.Equal((answer, seen, same), (probe.Answer, probe.Read, probe.Matches));
+        var asked = images.Readbacks.Single();
+        Assert.Equal((SfxRegionPlan.Instructions, TextReadback.Prompt("Korean", "T001", vertical: true), "high"), (asked.Instructions, asked.Prompt, asked.Effort));
+        Assert.Equal(TextReadback.Flatten(png), asked.Png);
+        Assert.Equal(asked.Png, probe.Sent);
+        Assert.True(images.Disposed);
+    }
+
+    [Fact]
+    public async Task ReadBackOne_UnusableAnswer_ReturnedAsIs()
+    {
+        // 못 쓰는 답은 받은 그대로 돌려주고 읽힌 글은 비움
+        using var t = new TempDir();
+        using var layer = new Mat(8, 8, MatType.CV_8UC4, new Scalar(0, 0, 0, 255));
+        Cv2.ImEncode(".png", layer, out var png);
+        var images = new FakeImages { Readback = _ => "not json" };
+        var run = new TextSendRun { ImageOverride = (_, _) => Task.FromResult<ISfxImageClient>(images) };
+
+        var probe = await run.ReadBackOneAsync(Settings(t), png, "T001", "제목", vertical: false, default);
+
+        Assert.Equal(("not json", null, false), (probe.Answer, probe.Read, probe.Matches));
+    }
+
     [Fact]
     public async Task Run_ColorTitle_MatteFromItsOwnCrop()
     {
@@ -1770,6 +2102,26 @@ public class TextSendRunTests
         Assert.Empty(saved.ErasePatches);
         Assert.False(File.Exists(LayerPath(a)));
         Assert.False(File.Exists(PatchPath(a)));
+    }
+
+    [Fact]
+    public async Task Run_RedoThatFails_KeepsTheEarlierResult_AndSaysSo()
+    {
+        // 끝난 제목을 다시 보냈는데 그린 글자가 끝내 다르면 앞 결과가 그대로 남음 — 경고도 원문이 아니라 앞 결과를 뒀다고 함
+        using var t = new TempDir();
+        var a = Page(t, 0);
+        await Run(t, [a]);   // 자동으로 끝남 — 그림·지운 조각
+        byte[] layer = File.ReadAllBytes(LayerPath(a)), patch = File.ReadAllBytes(PatchPath(a)), result = File.ReadAllBytes(a.OutPath);
+        var images = new FakeImages { Readback = _ => FakeImages.Read("T001", "제목목") };
+
+        var ran = await Run(t, [a], [Window(a, redo: true)], images: images);
+
+        Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
+        Assert.Equal(["00.png: 제목 「タイトル」 — 앞 결과를 그대로 뒀다냥: 그린 글자가 번역과 달라 넣지 않았다냥 (읽힌 글: 제목목) — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
+        Assert.Equal("txt-T001", Record(a).Blocks.Single().Id);
+        Assert.Equal(layer, File.ReadAllBytes(LayerPath(a)));
+        Assert.Equal(patch, File.ReadAllBytes(PatchPath(a)));
+        Assert.Equal(result, File.ReadAllBytes(a.OutPath));
     }
 
     [Fact]

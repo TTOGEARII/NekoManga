@@ -92,6 +92,22 @@ public class SfxRegionPlanTests
         await Assert.ThrowsAsync<NotSupportedException>(() => old.InspectAsync(SfxRegionPlan.Instructions, "plan", [1], Ct));
     }
 
+    [Fact]
+    public async Task Interface_DefaultInspectWithEffort_AsksWithoutIt()
+    {
+        // effort를 고르는 물음을 안 구현한 대역은 effort 없이 물은 답을 돌려줌
+        ISfxImageClient plain = new PlainInspector();
+        Assert.Equal("read|1", await plain.InspectAsync(SfxRegionPlan.Instructions, "read", [1], "high", Ct));
+    }
+
+    /// <summary>effort 없는 물음만 구현한 그림 대역</summary>
+    private sealed class PlainInspector : ISfxImageClient
+    {
+        public Task<byte[]> GenerateAsync(string prompt, IReadOnlyList<byte[]> pngs, CancellationToken ct) => Task.FromResult(Array.Empty<byte>());
+        public Task<string> InspectAsync(string instructions, string prompt, byte[] png, CancellationToken ct) => Task.FromResult($"{prompt}|{png.Length}");
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     /// <summary>묻기를 안 구현한 그림 대역</summary>
     private sealed class OldImages : ISfxImageClient
     {
@@ -214,6 +230,18 @@ public class SfxRegionPlanInspectTests : IDisposable
 
         await Until(() => Requests("thread/delete").Any());
         Assert.Equal("th1", Text(Requests("thread/delete").Single(), "threadId"));
+    }
+
+    [Fact]
+    public async Task Inspect_WithEffort_SendsThatEffort()
+    {
+        // 그린 글자 다시 읽기는 나누기(low)보다 높은 effort로 물음
+        OnTurn(Done(new JsonObject { ["status"] = "completed", ["items"] = new JsonArray(new JsonObject { ["type"] = "agentMessage", ["id"] = "m", ["text"] = "ok", ["phase"] = "final_answer" }) }));
+        await using var client = await ClientAsync();
+
+        Assert.Equal("ok", await client.InspectAsync(SfxRegionPlan.Instructions, "read", [1], "high", Ct));
+
+        Assert.Equal("high", Text(Requests("turn/start").Single(), "effort"));
     }
 
     [Fact]

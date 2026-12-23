@@ -15,7 +15,8 @@ public sealed record TextOcrHint(Rect Box, string Text);
 /// <param name="Kind">종류 (제목·그림 속 글)</param>
 /// <param name="Box">쪽 안 자리 (0~1000)</param>
 /// <param name="Hints">쪽의 글자 읽기 힌트 (쪽 픽셀 — 조각에 든 것만 요청 글에 들어감)</param>
-public sealed record TextCodexTarget(string RegionId, string Kind, SfxBox Box, IReadOnlyList<TextOcrHint> Hints);
+/// <param name="AutoSource">원문 언어를 못 박지 않고 물을지 (원문 언어가 아니라 남은 글)</param>
+public sealed record TextCodexTarget(string RegionId, string Kind, SfxBox Box, IReadOnlyList<TextOcrHint> Hints, bool AutoSource = false);
 
 /// <summary>제목·그림 속 글 Codex 번역 요청의 글 — Carrot 영역 번역 원문 그대로 (overlay-prompt buildRegionOverlayPrompt·task-sections·coordinates·work-context·region-ocr-hints·ocr-text·localization, 2a1a92ae)</summary>
 /// <remarks>시스템 글은 효과음과 같은 regionCropMode 글(SfxCodexPrompt.SystemPrompt)</remarks>

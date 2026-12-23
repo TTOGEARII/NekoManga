@@ -167,15 +167,34 @@ public static class Program
         //   --text-run <최대 수> <원고…>   번역이 끝난 쪽들의 자동 제목 후보를 진짜 Codex로 번역·그림 (작업 끝 제목 걸음 그대로, 창 없이 — 보낼 것 앞에서부터 최대 수까지)
         //   → <첫 원고>.textrun.json(끝 상태·경고·보낸 것·끝난 블록)·진행 줄 .textrun.log + 블록마다 결과물의 그 자리 조각 <원고>.<블록 id>.result.png (창 없음·설정 저장 없음)
         //   자동 후보는 먼저 `--title-auto --run`으로 글 기록에 남겨 둠. 보낼 것이 없으면 실행 없이, 실행이 던져도 JSON은 씀 (진짜 계정 — 먼저 묻기)
+        //   --ids <파일 이름:후보 id,…>를 주면 자동 후보 대신 그 후보를 🔊 창에서 보내듯 보냄 (거절된 것도, 끝난 것은 다시 보내기)
         var textRunIdx = Array.IndexOf(args, "--text-run");
         if (textRunIdx >= 0 && textRunIdx + 2 < args.Length)
         {
             int limit = int.Parse(args[textRunIdx + 1]);
-            // 같은 쪽을 두 번 넘겨도 한 번만 (같은 제목을 두 번 보내지 않게)
-            var files = args.Skip(textRunIdx + 2).Where(a => !a.StartsWith("--")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            int idsIdx = Array.IndexOf(args, "--ids");
+            var ids = idsIdx >= 0 && idsIdx + 1 < args.Length
+                ? args[idsIdx + 1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
+            // 같은 쪽을 두 번 넘겨도 한 번만 (같은 제목을 두 번 보내지 않게) — --ids의 값은 파일이 아님
+            var files = args.Skip(textRunIdx + 2).Where((a, i) => !a.StartsWith("--") && textRunIdx + 2 + i != idsIdx + 1).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var s = NekoManga.Core.AppSettings.Load();
             var pages = files.Select((f, i) => new NekoManga.Core.Pipeline.SfxPageRef(NekoManga.Core.Pipeline.PipelineRunner.OutputPathFor(s, f), f, i)).ToList();
-            var pending = NekoManga.Core.Pipeline.TextSendRun.AutoSends(pages);
+            IReadOnlyList<NekoManga.Core.Pipeline.TextSend> pending;
+            if (ids == null) pending = NekoManga.Core.Pipeline.TextSendRun.AutoSends(pages);
+            else
+            {
+                // 창처럼: 고른 후보를 자동 아님으로, 끝난 것은 다시 보내기로 (대사 상자는 안 넘김 — 제목·끝난 후보는 늘 보임)
+                var picked = new List<NekoManga.Core.Pipeline.TextSend>();
+                foreach (var pg in pages)
+                {
+                    var record = NekoManga.Core.Pipeline.TextSidecar.Load(pg.OutPath, pg.Source);
+                    if (record == null) continue;
+                    foreach (var c in NekoManga.Core.Pipeline.TextPending.Of(record, []))
+                        if (ids.Contains($"{Path.GetFileName(pg.Source)}:{c.RegionId}"))
+                            picked.Add(new NekoManga.Core.Pipeline.TextSend(pg, c.RegionId, c.Kind, c.Box, c.RecognizedText, false, c.Done));
+                }
+                pending = picked;
+            }
             var sends = pending.Take(limit).ToList();
             var sw = System.Diagnostics.Stopwatch.StartNew();
             // 진행 줄은 <첫 원고>.textrun.log에 바로 씀 (멈춘 실행도 남게)
@@ -254,6 +273,33 @@ public static class Program
             }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             Line("TEXT RUN OK");
             lock (log) log.Dispose();
+            return;
+        }
+        //   --text-readback <레이어.png> <후보 id> <번역 | @번역이 든 UTF-8 파일>   그린 레이어 하나를 진짜 Codex로 다시 읽혀 번역과 글자 수를 견줌 — 세로로 긴 그림은 세로쓰기로 (사용량이 듦 — 먼저 묻기)
+        //   → <레이어>.readback.sent.png(읽힌 그림)·.readback.json(받은 답·읽힌 글·같은지)
+        var readbackIdx = Array.IndexOf(args, "--text-readback");
+        if (readbackIdx >= 0 && readbackIdx + 3 < args.Length)
+        {
+            var s = NekoManga.Core.AppSettings.Load();
+            string file = args[readbackIdx + 1], id = args[readbackIdx + 2], expected = args[readbackIdx + 3];
+            // 셸이 한글 인자를 깨뜨릴 수 있어 파일로도 받음
+            if (expected.StartsWith('@')) expected = File.ReadAllText(expected[1..], System.Text.Encoding.UTF8).Trim();
+            var report = new Dictionary<string, object?> { ["regionId"] = id, ["expected"] = expected };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                byte[] layer = File.ReadAllBytes(file);
+                // 세로로 긴 그림은 세로쓰기로 읽힘
+                bool vertical;
+                using (var shape = OpenCvSharp.Cv2.ImDecode(layer, OpenCvSharp.ImreadModes.Unchanged)) vertical = shape.Height > shape.Width;
+                report["vertical"] = vertical;
+                var probe = new NekoManga.Core.Pipeline.TextSendRun().ReadBackOneAsync(s, layer, id, expected, vertical, CancellationToken.None).GetAwaiter().GetResult();
+                File.WriteAllBytes(file + ".readback.sent.png", probe.Sent);
+                report["ok"] = true; report["answer"] = probe.Answer; report["read"] = probe.Read; report["matches"] = probe.Matches;
+            }
+            catch (Exception ex) { report["ok"] = false; report["error"] = ex.GetType().Name + ": " + ex.Message; }
+            report["seconds"] = sw.Elapsed.TotalSeconds;
+            File.WriteAllText(file + ".readback.json", System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             return;
         }
         //   --sfx-image <safe|carrot> <원고> <x,y,w,h (0~1000)> <원문> <번역>   진짜 Codex 그림 도구로 효과음 그림 하나 (사용량이 듦 — 먼저 묻기)

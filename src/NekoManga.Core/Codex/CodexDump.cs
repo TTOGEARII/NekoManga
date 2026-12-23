@@ -120,22 +120,26 @@ internal static class CodexDump
         ["boundaryWorst"] = f.Registration.Boundary.Worst,
     };
 
-    /// <summary>그리기 턴을 남김: draw-번호-answer.png·.json</summary>
+    /// <summary>그리기 턴을 남김: draw-번호-sent.png(보낸 참고 그림)·-answer.png·.json(지시문 포함)</summary>
+    /// <param name="reference">보낸 참고 그림</param>
+    /// <param name="prompt">보낸 지시문</param>
     /// <param name="requested">지시문이 청한 캔버스 크기</param>
     /// <param name="sent">보낸 참고 그림 크기</param>
     /// <param name="returned">받은 그림 크기, 못 읽었으면 null</param>
     /// <param name="outcome">ok · 바탕 걷기를 못 한 까닭</param>
-    internal static void Draw(byte[] answer, (int W, int H) requested, (int W, int H) sent, Size? returned, string outcome)
+    internal static void Draw(byte[] reference, string prompt, byte[] answer, (int W, int H) requested, (int W, int H) sent, Size? returned, string outcome)
     {
         if (Folder() is not { } dir) return;
         try
         {
             string id = $"draw-{Next()}";   // loc:none
             Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, $"{id}-sent.png"), reference);   // loc:none
             File.WriteAllBytes(Path.Combine(dir, $"{id}-answer.png"), answer);   // loc:none
             var json = new JsonObject
             {
                 ["id"] = id,
+                ["prompt"] = prompt,
                 ["requestedSize"] = SizeJson(requested.W, requested.H),
                 ["sentSize"] = SizeJson(sent.W, sent.H),
                 ["returnedSize"] = returned is { } r ? SizeJson(r.Width, r.Height) : null,
@@ -173,6 +177,37 @@ internal static class CodexDump
                 ["translation"] = item?.Translation,
                 ["direction"] = item?.Direction,
                 ["reason"] = refusal,
+            };
+            File.WriteAllText(Path.Combine(dir, $"{id}.json"), json.ToJsonString(Options));   // loc:none
+        }
+        catch (Exception)
+        {
+            // 덤프는 개발용 — 못 써도 작업은 그대로
+        }
+    }
+
+    /// <summary>그린 글자 다시 읽기 한 번을 남김: readback-번호-sent.png(읽힌 그림)·.json(그리라고 한 글·받은 답·읽힌 글·같은지)</summary>
+    /// <param name="page">원고 경로 (이름만 적음)</param>
+    /// <param name="sent">읽힌 그림</param>
+    /// <param name="answer">받은 답 그대로</param>
+    /// <param name="read">답에서 읽은 글, 답을 못 썼으면 null (같은지도 비움)</param>
+    internal static void Readback(string page, string regionId, string expected, byte[] sent, string answer, string? read)
+    {
+        if (Folder() is not { } dir) return;
+        try
+        {
+            string id = $"readback-{Next()}";   // loc:none
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, $"{id}-sent.png"), sent);   // loc:none
+            var json = new JsonObject
+            {
+                ["id"] = id,
+                ["page"] = Path.GetFileName(page),
+                ["regionId"] = regionId,
+                ["expected"] = expected,
+                ["answer"] = answer,
+                ["read"] = read,
+                ["match"] = read == null ? null : TextReadback.Matches(read, expected),
             };
             File.WriteAllText(Path.Combine(dir, $"{id}.json"), json.ToJsonString(Options));   // loc:none
         }

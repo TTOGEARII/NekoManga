@@ -380,4 +380,19 @@ public class TitleZoneTests
         Assert.Equal(new Rect(30, 1682, 1086, 362), plan.Crop);
         Assert.Equal(new Rect(51, 1772, 1043, 182), plan.Window);
     }
+
+    [Fact]
+    public void Mask_WithAWiderMarginFloor_OpensThatMuchAroundASmallBox()
+    {
+        // 보낸 상자를 통째로 글자 자리로 쓸 때 — 작은 상자(60×30px)도 바닥만큼 둘레를 엶
+        var box = new SfxBox(300, 300, 300, 100);   // 200×300 쪽의 (60,90)–(120,120)
+
+        using var narrow = TitleZone.Mask([box], box, 200, 300)!;
+        using var wide = TitleZone.Mask([box], box, 200, 300, 32)!;
+
+        Assert.Equal((60 + 2 * 12) * (30 + 2 * 12), 200 * 300 - Cv2.CountNonZero(narrow));
+        Assert.Equal((60 + 2 * 32) * (30 + 2 * 32), 200 * 300 - Cv2.CountNonZero(wide));
+        Assert.Equal(new Rect(28, 58, 124, 94), TitleZone.Bounds([box], box, 200, 300, 32));
+        Assert.Equal(new Rect(48, 78, 84, 54), TitleZone.Bounds([box], box, 200, 300));
+    }
 }
