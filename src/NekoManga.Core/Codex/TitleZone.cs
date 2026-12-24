@@ -22,6 +22,23 @@ internal static class TitleZone
         return mask;
     }
 
+    /// <summary>입력: 가림 (쪽 크기 8UC1 — 고침)·제목 상자 (0~1000)·쪽 크기·띠 폭 (px) / 기능: 제목 상자 둘레의 띠를 엶 (견줄 둘레 — 지울 네모는 상자에서 몇 px만 나가니 띠의 바깥쪽은 안 바뀜) / 반환: 띠를 품는 쪽 픽셀 상자</summary>
+    /// <remarks>줄 상자가 상자 끝의 작은 글자뿐이면 여백이 좁아 받은 그림을 원본에 맞춰 볼 둘레가 모자람</remarks>
+    internal static Rect OpenRing(Mat mask, SfxBox box, int pageW, int pageH, int width)
+    {
+        var r = SfxDrawPlan.PixelRect(box, pageW, pageH);
+        var outer = new Rect(r.X - width, r.Y - width, r.Width + 2 * width, r.Height + 2 * width) & new Rect(0, 0, pageW, pageH);
+        // 상자 위·아래·왼쪽·오른쪽 띠
+        Rect[] strips =
+        [
+            new(outer.X, outer.Y, outer.Width, r.Y - outer.Y), new(outer.X, r.Bottom, outer.Width, outer.Bottom - r.Bottom),
+            new(outer.X, r.Y, r.X - outer.X, r.Height), new(r.Right, r.Y, outer.Right - r.Right, r.Height),
+        ];
+        foreach (var s in strips)
+            if (s.Width > 0 && s.Height > 0) Cv2.Rectangle(mask, s, Scalar.All(0), -1);
+        return outer;
+    }
+
     /// <summary>입력: 줄 상자·제목 상자 (0~1000)·쪽 크기 / 반환: 열린 글자 자리를 다 품는 쪽 픽셀 상자, 줄 상자가 없으면 null</summary>
     /// <param name="minMargin">둘레 여백의 바닥 (px)</param>
     internal static Rect? Bounds(IReadOnlyList<SfxBox> hints, SfxBox box, int pageW, int pageH, int minMargin = MinMargin) =>

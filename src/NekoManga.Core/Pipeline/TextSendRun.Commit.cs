@@ -19,10 +19,13 @@ public sealed partial class TextSendRun
     /// <param name="piece">지운 조각, 안 지웠으면 null</param>
     /// <param name="baseSize">지운 조각을 만든 식자 전 원고의 크기</param>
     /// <param name="warnings">마무리 경고를 더할 곳</param>
+    /// <param name="over">결과가 덮는 상자 (0~1000 — 숨길 대사·뺄 효과음 후보를 이 상자로 봄), 보낸 상자 전체면 null</param>
     /// <exception cref="Exception">못 넣음 (쪽의 파일은 전 그대로)</exception>
-    private void Commit(AppSettings s, TextSend send, TextCodexItem item, SfxImageRun.Drawn? drawn, ErasedPiece? piece, Size baseSize, List<string> warnings)
+    private void Commit(AppSettings s, TextSend send, TextCodexItem item, SfxImageRun.Drawn? drawn, ErasedPiece? piece, Size baseSize, List<string> warnings,
+        SfxBox? over = null)
     {
         var page = send.Page;
+        var spot = over ?? send.Box;
         var files = SfxFiles.ForOut(page.OutPath, TextSidecar.FilesKind);
         string id = BlockHead + send.RegionId, letterJson = LetterSidecar.JsonPathFor(page.OutPath);
         var undo = new Stack<Action>();
@@ -57,15 +60,15 @@ public sealed partial class TextSendRun
                 blocks = Unhide(letter, old, out var matched);
                 unhid = matched.Count > 0;
                 // 식자 정보에서 못 찾은 옛 숨김은 새 상자가 그 자리를 여전히 덮을 때만 남김 (다음 번역이 다시 숨기게)
-                stillOver = [.. old.Where(h => !matched.Contains(h) && SfxPending.Hides(send.Box, h.Box))];
+                stillOver = [.. old.Where(h => !matched.Contains(h) && SfxPending.Hides(spot, h.Box))];
             }
             // 창에서 보낸 것만 겹친 대사를 숨김 (지우지 않음 — 되돌리면 되살림)
-            List<int> hide = send.Auto ? [] : Overlapped(blocks, letter, send.Box);
+            List<int> hide = send.Auto ? [] : Overlapped(blocks, letter, spot);
             var hidden = stillOver.Concat(hide.Select(i => new TextHiddenDialogue(id, DialogueBox(blocks[i], letter), blocks[i].SourceText ?? ""))).ToList();
             // 숨기거나 되살리기 전에 쪽 공통 글자 크기를 붙듦 (가운뎃값이 바뀌어 손대지 않은 풍선 크기가 바뀌지 않게) — 둘 다 없으면 식자 정보 그대로
             var shown = hide.Count == 0 && !unhid ? letter : letter.PinCommon(s) with { Blocks = [.. blocks.Select((b, i) => hide.Contains(i) ? b with { Hidden = true } : b)] };
             Keep(files.Json, undo);
-            WriteText(page.OutPath, Committed(record, send, item, drawn?.Render, patch, hidden, s.TranslateTarget));
+            WriteText(page.OutPath, Committed(record, send, item, drawn?.Render, patch, hidden, s.TranslateTarget, over));
             shown.SaveAndRender(page.OutPath, s);
         }
         catch
@@ -80,7 +83,7 @@ public sealed partial class TextSendRun
         if (drawn == null) TryDelete(files.Layer(id));
         if (piece == null) TryDelete(files.Erase(id));
         if (LetterSidecar.FinishLayers(page.OutPath, page.Source, asIs) is { } owner) warnings.Add(owner);
-        DismissSfx(page, send.Box, warnings);
+        DismissSfx(page, spot, warnings);
     }
 
     /// <summary>입력: 글 기록·보낸 것·답·그림이 놓일 상자·지운 조각·숨긴 대사·목표 언어 / 반환: 결과를 넣은 기록</summary>
@@ -88,11 +91,12 @@ public sealed partial class TextSendRun
     /// 같은 후보의 옛 결과와 그것이 숨긴 대사 기록을 갈아 끼우고, 보낸 상자와 겹친 거절 기록은 지우고, 꺼 둔 기록은 켬. 제 언어가 없는 옛 결과에는 기록의 언어를 적음</remarks>
     /// <param name="render">그림이 놓일 상자, 글꼴 글이면 null</param>
     /// <param name="target">결과를 번역한 목표 언어 (그 결과와 기록의 언어로 적음)</param>
+    /// <param name="over">결과가 덮는 상자 (일부 줄만 번역됐으면 그 줄의 상자 — 글꼴 글을 이 상자에 씀), 보낸 상자 전체면 null</param>
     private static TextSidecar Committed(TextSidecar r, TextSend send, TextCodexItem item, SfxBox? render, SfxErasePatch? patch, IReadOnlyList<TextHiddenDialogue> hidden,
-        string target)
+        string target, SfxBox? over = null)
     {
         string id = BlockHead + send.RegionId;
-        var box = render ?? send.Box;
+        var box = render ?? over ?? send.Box;
         var block = new SfxBlock(id, send.RegionId, box, item.Source, item.Translation, render == null ? null : new SfxLayer(true, item.Source, item.Translation),
             item.TextRole, item.Confidence ?? 1, item.Direction, box == send.Box ? null : send.Box);
         var patches = r.ErasePatches.Where(p => p.Id != id).ToList();

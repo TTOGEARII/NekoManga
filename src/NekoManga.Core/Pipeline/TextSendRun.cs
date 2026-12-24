@@ -100,12 +100,19 @@ public sealed partial class TextSendRun
     /// <summary>번역을 마친 것 하나</summary>
     /// <param name="Strokes">보낸 가림 획 (가리기를 안 쓰면 null)</param>
     /// <param name="ZoneHints">제목 지우기가 글자 자리를 지을 줄 상자 (0~1000), 안 쓰면 null</param>
-    private sealed record Translated(TextSend Send, TextCodexItem Item, IReadOnlyList<SfxMaskStroke>? Strokes, Zone? ZoneHints);
+    /// <param name="Work">ChatGPT가 일부 줄만 번역했으면 번역된 줄의 상자 (0~1000 — 지우기·그림·숨길 대사를 이 상자로), 아니면 null</param>
+    /// <param name="Spare">일부 줄만 번역했을 때 원문으로 남길 줄의 상자 (0~1000 — 지울 자리에서 뺌), 아니면 null</param>
+    private sealed record Translated(TextSend Send, TextCodexItem Item, IReadOnlyList<SfxMaskStroke>? Strokes, Zone? ZoneHints, SfxBox? Work = null,
+        IReadOnlyList<SfxBox>? Spare = null);
 
     /// <summary>제목 지우기의 글자 자리</summary>
     /// <param name="Lines">글자 자리를 지을 상자 (0~1000)</param>
     /// <param name="MinMargin">둘레 여백의 바닥 (px)</param>
-    private sealed record Zone(IReadOnlyList<SfxBox> Lines, int MinMargin);
+    /// <param name="Texts">줄 상자마다 읽은 글 (상자 없는 글자 덩어리는 빈 글), 줄 상자가 아니면 (보낸 상자 하나) null</param>
+    /// <param name="PageW">원고 폭 (px — 줄 상자를 픽셀로 볼 때)</param>
+    /// <param name="PageH">원고 높이 (px)</param>
+    /// <param name="Ring">보낸 상자 둘레에 견줄 띠를 열지 (상자 없는 글자 덩어리가 낀 제목·일부 줄만 번역된 제목 — 줄 여백만으로는 둘레가 모자람)</param>
+    private sealed record Zone(IReadOnlyList<SfxBox> Lines, int MinMargin, IReadOnlyList<string>? Texts = null, int PageW = 0, int PageH = 0, bool Ring = false);
 
     /// <summary>한 쪽에서 보낼 것 하나</summary>
     /// <param name="Hints">글자 읽기 힌트 (쪽 픽셀)</param>
@@ -239,8 +246,11 @@ public sealed partial class TextSendRun
                     if (item != null)
                     {
                         CodexDump.Text(page.Source, send.RegionId, send.Kind, item, null);
-                        done.Add(new Translated(send, item, strokes, zoneHints));
                         tally.PlainInRow = 0;
+                        // ChatGPT가 번역하지 않은 줄은 지우지도 덮지도 않음 — 번역된 줄만 떼어 낼 수 없으면 원문 그대로 (사용자 결정)
+                        var (zone, work, spare, blocked) = Partial(item, zoneHints);
+                        if (blocked) Refuse(send, Loc.T("ChatGPT가 제목의 일부만 번역했는데 그 줄만 떼어 넣을 수 없었다냥"), tally, null, item.Source);
+                        else done.Add(new Translated(send, item, strokes, zone, work, spare));
                     }
                     // 글 없음·쓸 수 없는 답은 거절로 남김 (답은 온 것)
                     else if (miss is { Refused: true })
@@ -329,7 +339,7 @@ public sealed partial class TextSendRun
                     tally.Failed++;
                     continue;
                 }
-                var zoneHints = ZoneHints(record, send);
+                var zoneHints = ZoneHints(record, send, size);
                 // 그림 + Codex 지우기에서 늘 못 지울 상자는 번역을 묻기 전에 거절로 남김
                 if (options.Image && options.EraseSource && EraseSkip(send, strokes, zoneHints, sends) is { } skip)
                 {
@@ -502,7 +512,9 @@ public sealed partial class TextSendRun
     private async Task<bool> OneAsync(AppSettings s, IReadOnlyList<TextSend> sends, Translated it, TextRunOptions options, ISfxImageClient? client, ISfxEraser? eraser,
         Tally tally, Action<int>? redrawing, CancellationToken ct)
     {
-        var (send, item, strokes, zoneHints) = it;
+        var (send, item, strokes, zoneHints, work, spare) = it;
+        // 일부 줄만 번역된 제목은 번역된 줄의 상자로 지우고 그림 (기록의 보낸 상자는 그대로)
+        var at = work == null ? send : send with { Box = work };
         SfxImageRun.Drawn? drawn = null;
         ErasedPiece? piece = null;
         Size baseSize = default;
@@ -511,15 +523,15 @@ public sealed partial class TextSendRun
         {
             bool excluded = false;
             // 그림·Codex 지우기는 가린 원고로
-            using var sheet = client != null ? Masked(send.Page.Source, strokes, send.Box, out excluded) : null;
+            using var sheet = client != null ? Masked(send.Page.Source, strokes, at.Box, out excluded) : null;
             // 지우기를 먼저 함 — 못 지우면 나누기·그림 요청을 안 씀 (두 걸음은 서로의 결과를 안 씀)
-            if (options.EraseSource) (piece, baseSize) = await EraseAsync(send, item, strokes, zoneHints, sheet, client, eraser, sends, options.PlaceUnfitted, ct);
+            if (options.EraseSource) (piece, baseSize) = await EraseAsync(at, item, strokes, zoneHints, sheet, client, eraser, sends, options.PlaceUnfitted, ct, spare);
             try
             {
                 if (sheet != null)
                 {
                     drawing = true;
-                    drawn = await DrawAsync(s, client!, sheet, send, item, excluded, tally, redrawing, ct);
+                    drawn = await DrawAsync(s, client!, sheet, at, item, excluded, tally, redrawing, ct);
                 }
             }
             catch
@@ -558,7 +570,7 @@ public sealed partial class TextSendRun
         }
         using (piece)
         {
-            try { Commit(s, send, item, drawn, piece, baseSize, tally.Warnings); }
+            try { Commit(s, send, item, drawn, piece, baseSize, tally.Warnings, work); }
             catch (Exception ex)
             {
                 Unsent(send, ex.Message, tally, item.Source);
@@ -691,13 +703,16 @@ public sealed partial class TextSendRun
     /// <param name="zoneHints">제목 지우기가 글자 자리를 지을 줄 상자 (0~1000), 안 쓰면 null</param>
     /// <param name="sheet">가린 원고 (그림 도구가 있을 때), 아니면 null</param>
     /// <param name="placeUnfitted">글자 자리가 있는 제목의 Codex 지우기가 안 맞아도 넣을지</param>
+    /// <param name="spare">원문으로 남길 줄의 상자 (ChatGPT가 번역하지 않은 줄 — 지울 자리에서 뺌), 없으면 null</param>
     /// <returns>조각과 그것을 만든 식자 전 원고의 크기</returns>
     /// <exception cref="SfxDrawException">못 지움 (지울 자리 없음·안 지워짐·글자를 못 찾음 등)</exception>
     private static async Task<(ErasedPiece Piece, Size Base)> EraseAsync(TextSend send, TextCodexItem item, IReadOnlyList<SfxMaskStroke>? strokes, Zone? zoneHints,
-        Mat? sheet, ISfxImageClient? client, ISfxEraser? eraser, IReadOnlyList<TextSend> sends, bool placeUnfitted, CancellationToken ct)
+        Mat? sheet, ISfxImageClient? client, ISfxEraser? eraser, IReadOnlyList<TextSend> sends, bool placeUnfitted, CancellationToken ct,
+        IReadOnlyList<SfxBox>? spare = null)
     {
         using var baseBgr = ReadBase(send.Page);
         var keep = KeepBoxes(send, sends);
+        if (spare != null) keep.AddRange(spare);
         // 글꼴 글은 내장 지우기
         if (client == null)
         {
@@ -790,14 +805,59 @@ public sealed partial class TextSendRun
     }
 
     /// <summary>입력: 글 기록·보낼 것 / 반환: 제목 지우기가 글자 자리를 지을 상자 (0~1000) — 찾은 그대로의 제목은 줄 상자, 고친 상자·손 상자·줄 상자 없는 제목은 보낸 상자 하나, 그림 속 글은 null</summary>
-    private static Zone? ZoneHints(TextSidecar record, TextSend send)
+    private static Zone? ZoneHints(TextSidecar record, TextSend send, (int W, int H) size)
     {
         // 그림 속 글은 상자를 통째로 보냄
         if (send.Kind != TextKind.Title) return null;
         // 고친 상자·손 상자는 줄 상자가 그 상자의 글을 다 덮는지 모름
         var hints = record.RegionOverrides.Any(o => o.RegionId == send.RegionId) ? null : record.Regions.FirstOrDefault(g => g.Id == send.RegionId)?.Hints;
         // 쓸 줄 상자가 없으면 보낸 상자 하나를 글자 자리로 (상자 밖 그림은 가려 보냄)
-        return hints is { Count: > 0 } ? new Zone([.. hints.Select(h => h.Box)], TitleZone.MinMargin) : new Zone([send.Box], WholeBoxMargin);
+        return hints is { Count: > 0 }
+            ? new Zone([.. hints.Select(h => h.Box)], TitleZone.MinMargin, [.. hints.Select(h => h.Text)], size.W, size.H, hints.Any(h => string.IsNullOrWhiteSpace(h.Text)))
+            : new Zone([send.Box], WholeBoxMargin);
+    }
+
+    /// <summary>입력: 번역 답·글자 자리 / 반환: 번역된 줄만 남긴 글자 자리·그 줄들의 상자·원문으로 남길 줄 (다 번역됐거나 가릴 수 없으면 받은 그대로·null·null), 번역된 줄만 떼어 낼 수 없으면 Blocked</summary>
+    /// <remarks>줄 상자의 글을 아는 제목만 가림 — 그림 속 글·손 상자·고친 상자·손으로 넣은 번역은 전처럼 (<see cref="TextCoverage"/>).
+    /// 번역된 줄의 상자는 줄에 바짝 붙어 견줄 둘레가 모자라니 그 상자 둘레에 띠를 엶</remarks>
+    private static (Zone? Zone, SfxBox? Work, IReadOnlyList<SfxBox>? Spare, bool Blocked) Partial(TextCodexItem item, Zone? zone)
+    {
+        if (zone?.Texts is not { } texts) return (zone, null, null, false);
+        var boxes = zone.Lines.Select(b => SfxDrawPlan.PixelRect(b, zone.PageW, zone.PageH)).ToList();
+        var got = TextCoverage.Of(boxes, texts, item.Source);
+        if (got.Kind == TextCoverage.Kind.All) return (zone, null, null, false);
+        if (got.Kind == TextCoverage.Kind.None) return (zone, null, null, true);
+        var work = SfxBox.FromPixels(got.Box.X, got.Box.Y, got.Box.Right, got.Box.Bottom, zone.PageW, zone.PageH);
+        var read = zone with { Lines = [.. got.Lines.Select(i => zone.Lines[i])], Texts = [.. got.Lines.Select(i => texts[i])], Ring = true };
+        // 원문으로 남길 자리 = 안 번역된 줄의 상자에서 번역된 줄의 상자를 뺀 것 (넓은 상자가 번역된 줄에 걸쳐도 그 글자는 지움)
+        var taken = got.Lines.Select(i => boxes[i]).ToList();
+        var spare = Enumerable.Range(0, boxes.Count).Where(i => !got.Lines.Contains(i)).SelectMany(i => Minus(boxes[i], taken))
+            .Select(r => SfxBox.FromPixels(r.X, r.Y, r.Right, r.Bottom, zone.PageW, zone.PageH)).ToList();
+        return (read, work, spare, false);
+    }
+
+    /// <summary>입력: 상자·뺄 상자들 / 반환: 상자에서 뺄 상자들과 겹친 자리를 뺀 네모들 (안 겹치면 상자 그대로)</summary>
+    internal static List<Rect> Minus(Rect box, IReadOnlyList<Rect> cuts)
+    {
+        var left = new List<Rect> { box };
+        foreach (var cut in cuts)
+        {
+            var next = new List<Rect>();
+            foreach (var p in left)
+            {
+                var both = p & cut;
+                if (both.Width <= 0 || both.Height <= 0) { next.Add(p); continue; }
+                // 겹친 자리의 위·아래 띠와 그 사이의 왼쪽·오른쪽 조각
+                Rect[] parts =
+                [
+                    new(p.X, p.Y, p.Width, both.Y - p.Y), new(p.X, both.Bottom, p.Width, p.Bottom - both.Bottom),
+                    new(p.X, both.Y, both.X - p.X, both.Height), new(both.Right, both.Y, p.Right - both.Right, both.Height),
+                ];
+                next.AddRange(parts.Where(q => q.Width > 0 && q.Height > 0));
+            }
+            left = next;
+        }
+        return left;
     }
 
     /// <summary>제목 지우기에 넘길 가림과 글자 자리 상자 — 글자 자리 밖에 사용자 가림을 더함 (식자 전 원고 크기 8UC1)</summary>
@@ -810,6 +870,12 @@ public sealed partial class TextSendRun
     {
         bounds = zoneHints == null ? null : TitleZone.Bounds(zoneHints.Lines, box, baseSize.Width, baseSize.Height, zoneHints.MinMargin);
         var mask = zoneHints == null ? null : TitleZone.Mask(zoneHints.Lines, box, baseSize.Width, baseSize.Height, zoneHints.MinMargin);
+        // 줄 여백만으로 견줄 둘레가 모자란 제목은 상자 둘레의 띠도 보임 (사용자 가림은 그 위에도 얹힘)
+        if (mask != null && zoneHints!.Ring)
+        {
+            var ring = TitleZone.OpenRing(mask, box, baseSize.Width, baseSize.Height, WholeBoxMargin);
+            bounds = bounds is { } lines ? lines | ring : ring;
+        }
         if (mask == null || user == null) return mask;
         try { Cv2.BitwiseOr(mask, user, mask); }
         catch { mask.Dispose(); throw; }

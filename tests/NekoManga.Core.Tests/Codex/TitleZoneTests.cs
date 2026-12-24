@@ -395,4 +395,31 @@ public class TitleZoneTests
         Assert.Equal(new Rect(28, 58, 124, 94), TitleZone.Bounds([box], box, 200, 300, 32));
         Assert.Equal(new Rect(48, 78, 84, 54), TitleZone.Bounds([box], box, 200, 300));
     }
+
+    [Fact]
+    public void OpenRing_OpensABandAroundTheBox_AndNothingElse()
+    {
+        // 다 가린 200×300 쪽에서 상자 (60,90)–(120,120) 둘레 10px 띠만 엶 (모서리까지) — 상자 안과 띠 밖은 그대로
+        var box = new SfxBox(300, 300, 300, 100);
+        using var mask = new Mat(300, 200, MatType.CV_8UC1, Scalar.All(255));
+
+        var outer = TitleZone.OpenRing(mask, box, 200, 300, 10);
+
+        Assert.Equal(new Rect(50, 80, 80, 50), outer);
+        Assert.Equal(80 * 50 - 60 * 30, 200 * 300 - Cv2.CountNonZero(mask));
+        // 네 변과 네 모서리
+        Assert.All(new[] { (55, 100), (125, 100), (90, 85), (90, 125), (52, 82), (128, 82), (52, 128), (128, 128) }, p => Assert.True(Open(mask, p.Item1, p.Item2), $"{p}"));
+        // 상자 안·띠 밖
+        Assert.All(new[] { (60, 90), (119, 119), (90, 105), (49, 100), (130, 100), (90, 79), (90, 130) }, p => Assert.False(Open(mask, p.Item1, p.Item2), $"{p}"));
+    }
+
+    [Fact]
+    public void OpenRing_AtThePageCorner_ClampedToThePage()
+    {
+        var box = new SfxBox(0, 0, 300, 100);   // 200×300 쪽의 (0,0)–(60,30)
+        using var mask = new Mat(300, 200, MatType.CV_8UC1, Scalar.All(255));
+
+        Assert.Equal(new Rect(0, 0, 70, 40), TitleZone.OpenRing(mask, box, 200, 300, 10));
+        Assert.Equal(70 * 40 - 60 * 30, 200 * 300 - Cv2.CountNonZero(mask));
+    }
 }

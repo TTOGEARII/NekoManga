@@ -1751,6 +1751,7 @@
   "가림·다른 결과를 빼면 지울 자리가 없었다냥": "Nothing was left to erase once the masking and other results were left out",
   "{0} — 🔊 창에서 다시 보낼 수 있다냥": "{0} — you can send it again from the 🔊 window",
   "{0}: {1} — 원본과 잘 맞지 않지만 넣었다냥 — 글자 둘레에 이음새가 보일 수 있다냥.": "{0}: {1} — doesn't match the original well but was placed anyway — seams may show around the lettering.",
+  "ChatGPT가 제목의 일부만 번역했는데 그 줄만 떼어 넣을 수 없었다냥": "ChatGPT translated only part of the title, and that part could not be placed on its own",
   "ChatGPT 답이 잇달아 오지 않아 남은 제목·글은 보내지 않았다냥.": "Got no answer from ChatGPT several times in a row, so the remaining titles and in-art text were not sent.",
   "되돌림": "Reverted",
   "{0}: 겹친 효과음 후보를 빼지 못했다냥 — 효과음 창에서 빼 줘냥: {1}": "{0}: could not remove the overlapping sound-effect candidates — remove them in the sound-effect window: {1}",

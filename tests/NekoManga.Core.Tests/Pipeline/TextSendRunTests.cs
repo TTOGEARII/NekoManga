@@ -924,6 +924,254 @@ public class TextSendRunTests
         Assert.NotEqual(ran.Images.Erases[1].Mask, ran.Images.Erases[0].Mask);
     }
 
+    [Fact]
+    public async Task Run_TitleWithUnboxedInk_ShowsARingAroundTheBoxToCompare()
+    {
+        // 상자 없는 글자 덩어리(빈 글 힌트)가 낀 제목은 상자 둘레의 띠도 보이게 보냄 (견줄 둘레 — 바꿀 자리는 아님), 상자 안의 글자 자리 밖은 그대로 가림. 글 있는 힌트뿐이면 띠도 가림
+        // 답은 덩어리의 글자까지 읽은 것 (제목 줄만 읽은 답이면 덩어리를 빼고 보냄 — 아래 '줄에 안 이어지는 덩어리' 시험)
+        using var t = new TempDir();
+        var inRing = new Point(100, 15);   // 제목 상자 위쪽 띠 안 (줄 상자의 글자 자리 밖)
+        Action<Mat> paint = img =>
+        {
+            img.Rectangle(new Rect(inRing.X - 2, inRing.Y - 2, 6, 6), Scalar.All(128), -1);
+            img.Rectangle(new Rect(BelowZone.X - 2, BelowZone.Y - 2, 6, 6), Scalar.All(128), -1);
+        };
+        var ink = Page(t, 0, r => r with { Regions = [r.Regions[0] with { Hints = [.. r.Regions[0].Hints!, new TextRegionHint(new SfxBox(200, 400.0 / 3, 100, 50), "")] }] }, paint: paint);
+        var plain = Page(t, 1, paint: paint);
+
+        var ran = await Run(t, [ink, plain], texts: Reads(_ => "タイトル副題"));
+
+        Assert.Equal((2, 0, 0, false, null), Counts(ran.Outcome));
+        var (ringed, masked) = (ran.Images.Erases[0], ran.Images.Erases[1]);
+        Assert.Equal((128, 255), (At(ringed.Crop, inRing), At(masked.Crop, inRing)));
+        Assert.Equal((255, 255), (At(ringed.Crop, BelowZone), At(masked.Crop, BelowZone)));
+        Assert.Equal((0, 0), (At(ringed.Mask, inRing), At(ringed.Mask, BelowZone)));
+    }
+
+    // ── ChatGPT가 번역하지 않은 줄은 지우지도 덮지도 않음 ──
+
+    /// <summary>제목 줄(획 자리 — 쪽 픽셀 (40,40,120,30))과 그 아래 부제 줄((40,105,120,15)) — 한 줄로 안 이어지게 띄움</summary>
+    private static readonly SfxBox LineA = new(200, 400.0 / 3, 600, 100), LineB = new(200, 350, 600, 50);
+    /// <summary>부제 줄의 획 (쪽 픽셀)</summary>
+    private static readonly Rect SubInk = new(60, 108, 80, 9);
+
+    /// <summary>제목 줄과 부제 줄을 줄 상자로 둔 쪽</summary>
+    private static SfxPageRef TwoLines(TempDir t, int index, bool auto = true, TextBlockInfo[]? blocks = null) => Page(t, index,
+        r => r with { Regions = [r.Regions[0] with { Auto = auto, Hints = [new TextRegionHint(LineA, "タイトル"), new TextRegionHint(LineB, "ふくだい")] }] },
+        blocks: blocks, paint: img => img.Rectangle(SubInk, Scalar.All(Ink), -1));
+
+    /// <summary>입력: 답의 원문 / 반환: 그 원문을 읽었다고 답하는 번역 대역</summary>
+    private static FakeTexts Reads(Func<SfxCodexPage, string> source) =>
+        new() { Answer = (page, x) => new([(x.RegionId, FakeTexts.Item() with { Source = source(page) })], [], []) };
+
+    /// <summary>그림에서 획(짙은 회색) 픽셀 수</summary>
+    private static int InkPixels(byte[] png)
+    {
+        using var m = Cv2.ImDecode(png, ImreadModes.Grayscale);
+        using var dark = new Mat();
+        Cv2.Threshold(m, dark, Ink + 10, 255, ThresholdTypes.BinaryInv);
+        return Cv2.CountNonZero(dark);
+    }
+
+    [Fact]
+    public async Task Run_TitlePartlyTranslated_ErasesOnlyTheTranslatedLine()
+    {
+        // ChatGPT가 큰 글자만 번역함 — 부제 줄은 보내는 조각에서 가리고 원문으로 남김, 두 줄 다 번역한 답은 둘 다 지움
+        using var t = new TempDir();
+        var (a, b) = (TwoLines(t, 0), TwoLines(t, 1));
+
+        var ran = await Run(t, [a, b], texts: Reads(page => page.PageIndex == 0 ? "タイトル" : "タイトルふくだい"));
+
+        Assert.Equal((2, 0, 0, false, null), Counts(ran.Outcome));
+        var (part, whole) = (ran.Images.Erases[0], ran.Images.Erases[1]);
+        Assert.Equal(Strokes.Width * Strokes.Height, InkPixels(part.Crop));
+        Assert.Equal(Strokes.Width * Strokes.Height + SubInk.Width * SubInk.Height, InkPixels(whole.Crop));
+        // 지우기 조각도 번역된 줄의 상자로 자름 (보낸 상자 전체보다 작음)
+        using (Mat partCrop = Cv2.ImDecode(part.Crop, ImreadModes.Color), wholeCrop = Cv2.ImDecode(whole.Crop, ImreadModes.Color))
+            Assert.True(partCrop.Height < wholeCrop.Height, $"{partCrop.Size()} vs {wholeCrop.Size()}");
+        // 결과물: 부제 획은 일부만 번역된 쪽에만 남음
+        Assert.Equal((Ink, 255), (Blue(a.OutPath, 65, 115), Blue(b.OutPath, 65, 115)));
+        // 일부만 넣었다고 따로 알리지 않음 (사용자 결정 — 그냥 원문으로 둠)
+        Assert.DoesNotContain(ran.Outcome.Warnings, w => w.Contains("원문 그대로"));
+        // 기록의 보낸 상자는 후보 상자 그대로 (끝난 자리·다음 고르기가 전과 같게)
+        Assert.Equal([TitleBox, TitleBox], new[] { a, b }.Select(p => Record(p).Blocks.Single().SourceBox));
+    }
+
+    [Fact]
+    public async Task Run_TitleWithUnboxedInkApart_NotInTheAnswer_IsLeftAsItIs()
+    {
+        // 제목 줄만 읽은 답 — 줄에 안 이어지는 상자 없는 덩어리(아랫줄 부제)는 조각에서 가리고 원문으로 남김, 답이 그 글자도 읽었으면 전처럼 둘 다 지움
+        using var t = new TempDir();
+        SfxPageRef InkBelow(int index) => Page(t, index,
+            r => r with { Regions = [r.Regions[0] with { Hints = [new TextRegionHint(LineA, "タイトル"), new TextRegionHint(LineB, "")] }] },
+            paint: img => img.Rectangle(SubInk, Scalar.All(Ink), -1));
+        var (a, b) = (InkBelow(0), InkBelow(1));
+
+        var ran = await Run(t, [a, b], texts: Reads(page => page.PageIndex == 0 ? "タイトル" : "タイトルふくだいです"));
+
+        Assert.Equal((2, 0, 0, false, null), Counts(ran.Outcome));
+        var (part, whole) = (ran.Images.Erases[0], ran.Images.Erases[1]);
+        Assert.Equal(Strokes.Width * Strokes.Height, InkPixels(part.Crop));
+        Assert.Equal(Strokes.Width * Strokes.Height + SubInk.Width * SubInk.Height, InkPixels(whole.Crop));
+        // 결과물: 부제 획은 제목 줄만 읽은 쪽에만 남음
+        Assert.Equal((Ink, 255), (Blue(a.OutPath, 65, 115), Blue(b.OutPath, 65, 115)));
+    }
+
+    [Fact]
+    public async Task Run_TitlePartlyTranslated_UnreadBoxOverTheReadLine_DoesNotKeepItsLetters()
+    {
+        // 안 번역된 힌트 상자(무늬를 읽은 넓은 상자)가 번역된 줄에 걸쳐 있어도 그 줄의 글자는 지움 — 원문으로 남길 자리에서 번역된 줄의 상자는 뺌
+        using var t = new TempDir();
+        var wide = new TextRegionHint(new SfxBox(100, 100, 250, 250.0 / 3), "かきくけこ");   // 쪽 픽셀 (20,30,50,25) — 제목 줄의 왼쪽 위에 걸침
+        // 넓은 상자에만 든 획 — 지울 네모(제목 줄 +2px) 안이지만 안 번역된 글
+        var a = Page(t, 0, r => r with { Regions = [r.Regions[0] with { Hints = [new TextRegionHint(LineA, "タイトル"), wide] }] },
+            paint: img => img.Rectangle(new Rect(44, 38, 22, 2), Scalar.All(Ink), -1));
+
+        var ran = await Run(t, [a], texts: Reads(_ => "タイトル"));
+
+        Assert.Equal(1, ran.Outcome.Done);
+        // 두 상자가 겹친 자리의 획은 지워지고 (그린 글자 자리 밖), 넓은 상자에만 든 획은 원문으로 남음
+        Assert.Equal((255, Ink), (Blue(a.OutPath, 50, 48), Blue(a.OutPath, 50, 38)));
+    }
+
+    [Fact]
+    public async Task Run_FontTextPartlyTranslated_PlacesTheTextOnTheTranslatedLineOnly()
+    {
+        // 글꼴 글로 넣을 때도 일부만 번역된 제목의 글은 번역된 줄의 상자에 — 보낸 상자 전체에 쓰면 원문으로 남긴 줄을 덮음. 내장 지우기도 그 줄만
+        using var t = new TempDir();
+        var a = TwoLines(t, 0);
+
+        var ran = await Run(t, [a], options: new TextRunOptions(false, true), texts: Reads(_ => "タイトル"), eraser: new FakeEraser(Strokes, SubInk));
+
+        Assert.Equal(1, ran.Outcome.Done);
+        var block = Record(a).Blocks.Single();
+        Assert.Equal((LineA.X, LineA.Y, LineA.W, LineA.H), (block.Box.X, block.Box.Y, block.Box.W, block.Box.H), new BoxNear());
+        Assert.Equal(TitleBox, block.SourceBox);
+        Assert.Equal(Ink, Blue(a.OutPath, 65, 115));
+    }
+
+    [Fact]
+    public async Task Run_TitlePartlyTranslated_DrawsOnTheTranslatedLineOnly()
+    {
+        // 그림도 번역된 줄의 상자로 청함 — 보낸 상자 전체에 그리면 원문으로 남긴 줄을 덮음
+        using var t = new TempDir();
+        var a = TwoLines(t, 0);
+
+        var ran = await Run(t, [a], texts: Reads(_ => "タイトル"));
+
+        Assert.Equal(1, ran.Outcome.Done);
+        var box = Record(a).Blocks.Single().Box;
+        var lettered = Lettered(LineA);
+        Assert.Equal((lettered.X, lettered.Y, lettered.W, lettered.H), (box.X, box.Y, box.W, box.H), new BoxNear());
+    }
+
+    [Fact]
+    public async Task Run_TitlePartlyTranslated_DismissesOnlySfxUnderTheTranslatedLine()
+    {
+        // 겹친 효과음 후보도 번역된 줄의 상자로 봄 — 원문으로 남는 줄 위의 후보는 그대로 둠
+        using var t = new TempDir();
+        var a = TwoLines(t, 0);
+        SfxSidecar.Write(a.OutPath, SfxSidecar.For(a.Source) with
+        {
+            Regions = [new SfxRegion("FX001", new SfxBox(250, 150, 200, 60), 0.9), new SfxRegion("FX002", new SfxBox(250, 355, 200, 40), 0.9)],
+        });
+
+        var ran = await Run(t, [a], texts: Reads(_ => "タイトル"));
+
+        Assert.Equal(1, ran.Outcome.Done);
+        Assert.Equal(["FX001"], SfxSidecar.Load(a.OutPath, a.Source)!.DismissedRegionIds);
+    }
+
+    [Fact]
+    public async Task Run_RedoPartlyTranslated_KeepsAGoneHiddenDialogueOnlyUnderTheTranslatedLine()
+    {
+        // 다시 보낸 제목이 일부만 번역되면 식자 정보에서 사라진 옛 숨김도 번역된 줄이 덮을 때만 남김 — 원문으로 남는 줄 위의 것은 버림
+        using var t = new TempDir();
+        var onSub = new TextBlockInfo(45, 104, 155, 119, "い", "대사2", 12, false, "#000000");
+        var a = TwoLines(t, 0, auto: false, blocks: [onSub]);
+        // 다 번역돼 부제 위의 대사를 숨김
+        await Run(t, [a], sends: [new TextSend(a, "T001", TextKind.Title, TitleBox, "タイトル", Auto: false, Redo: false)], texts: Reads(_ => "タイトルふくだい"));
+        Assert.Single(Record(a).HiddenDialogue);
+        (LetterSidecar.Load(a.OutPath)! with { Blocks = [] }).Save(a.OutPath);   // 숨긴 대사가 식자 정보에서 사라짐
+
+        var ran = await Run(t, [a], sends: [new TextSend(a, "T001", TextKind.Title, TitleBox, "タイトル", Auto: false, Redo: true)], texts: Reads(_ => "タイトル"));
+
+        Assert.Equal(1, ran.Outcome.Done);
+        Assert.Empty(Record(a).HiddenDialogue);
+    }
+
+    [Fact]
+    public async Task Run_TitlePartlyTranslated_DrawNotToldAboutBlankingOutsideTheTranslatedLine()
+    {
+        // 가림이 원문으로 남는 줄에만 걸리면 그림 지시문에 가림 문장을 안 넣음 — 그리는 조각(번역된 줄)에는 가린 자리가 없음
+        using var t = new TempDir();
+        var a = TwoLines(t, 0);
+        var s = Settings(t);
+        s.SfxSendMask = true;
+        IReadOnlyList<SfxMaskStroke> strokes = [new SfxMaskStroke(SfxMask.Rectangle, [new SfxMaskPoint(60, 107), new SfxMaskPoint(140, 118)])];
+        var masks = new Dictionary<string, SfxApprovedMask> { [a.Source] = new(SfxMaskStore.Fingerprint(a.Source), strokes) };
+
+        var ran = await Run(t, [a], options: new TextRunOptions(true, true, masks), settings: s, texts: Reads(_ => "タイトル"));
+
+        Assert.Equal(1, ran.Outcome.Done);
+        Assert.DoesNotContain("User-excluded reference pixels have been blanked white.", ran.Images.Draws.Single().Prompt);
+    }
+
+    [Fact]
+    public void Minus_CutsTheOverlapOut_LeavingTheFourSides()
+    {
+        // 겹친 자리의 위·아래 띠와 그 사이의 왼쪽·오른쪽 조각
+        Assert.Equal([new Rect(0, 0, 10, 4), new Rect(0, 7, 10, 3), new Rect(0, 4, 3, 3), new Rect(5, 4, 5, 3)], TextSendRun.Minus(new Rect(0, 0, 10, 10), [new Rect(3, 4, 2, 3)]));
+        // 안 겹치면 그대로, 다 덮이면 없음, 걸치면 남은 쪽만
+        Assert.Equal([new Rect(0, 0, 10, 10)], TextSendRun.Minus(new Rect(0, 0, 10, 10), [new Rect(20, 20, 5, 5)]));
+        Assert.Empty(TextSendRun.Minus(new Rect(0, 0, 10, 10), [new Rect(-1, -1, 12, 12)]));
+        Assert.Equal([new Rect(0, 6, 10, 4), new Rect(6, 0, 4, 6)], TextSendRun.Minus(new Rect(0, 0, 10, 10), [new Rect(-5, -5, 11, 11)]));
+        // 여럿은 차례로 뺌
+        Assert.Equal([new Rect(0, 4, 10, 2)], TextSendRun.Minus(new Rect(0, 0, 10, 10), [new Rect(0, 0, 10, 4), new Rect(0, 6, 10, 4)]));
+    }
+
+    /// <summary>상자 값을 0.5 안에서 같게 봄 (픽셀 ↔ 0~1000 반올림)</summary>
+    private sealed class BoxNear : IEqualityComparer<(double, double, double, double)>
+    {
+        public bool Equals((double, double, double, double) a, (double, double, double, double) b) =>
+            Math.Abs(a.Item1 - b.Item1) < 0.5 && Math.Abs(a.Item2 - b.Item2) < 0.5 && Math.Abs(a.Item3 - b.Item3) < 0.5 && Math.Abs(a.Item4 - b.Item4) < 0.5;
+        public int GetHashCode((double, double, double, double) v) => 0;
+    }
+
+    [Fact]
+    public async Task Run_TitlePartlyTranslated_LinesNotSeparable_LeftAsOriginal()
+    {
+        // 번역된 두 줄 사이에 안 번역된 줄이 낌 — 그 줄만 남길 수 없어 지우기·그림 요청 없이 원문 그대로, 거절로 기억
+        using var t = new TempDir();
+        SfxBox top = new(200, 350.0 / 3, 600, 100.0 / 3), mid = new(200, 700.0 / 3, 600, 100.0 / 3), bottom = new(200, 350, 600, 100.0 / 3);
+        var a = Page(t, 0, r => r with { Regions = [r.Regions[0] with { Hints = [new TextRegionHint(top, "タイトル"), new TextRegionHint(mid, "ふくだい"), new TextRegionHint(bottom, "かんぜん")] }] });
+        var before = Sha(a.OutPath);
+
+        var ran = await Run(t, [a], texts: Reads(_ => "タイトルかんぜん"));
+
+        Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
+        Assert.Empty(ran.Images.Erases);
+        Assert.Empty(ran.Images.Draws);
+        Assert.Equal(before, Sha(a.OutPath));
+        Assert.Single(Record(a).Refused);
+        Assert.Contains("그 줄만 떼어 넣을 수 없었다냥", Assert.Single(ran.Outcome.Warnings));
+    }
+
+    [Fact]
+    public async Task Run_WindowSendPartlyTranslated_HidesOnlyDialogueUnderTheTranslatedLine()
+    {
+        // 창에서 보낸 제목이 일부만 번역되면 번역된 줄에 덮인 대사만 숨김 — 원문으로 남는 줄 위의 대사는 그대로
+        using var t = new TempDir();
+        var onTitle = new TextBlockInfo(45, 42, 155, 68, "あ", "대사", 12, false, "#000000");
+        var onSub = new TextBlockInfo(45, 104, 155, 119, "い", "대사2", 12, false, "#000000");
+        var a = TwoLines(t, 0, auto: false, blocks: [onTitle, onSub]);
+
+        var ran = await Run(t, [a], sends: [new TextSend(a, "T001", TextKind.Title, TitleBox, "タイトル", Auto: false, Redo: false)], texts: Reads(_ => "タイトル"));
+
+        Assert.Equal(1, ran.Outcome.Done);
+        Assert.Equal([true, false], LetterSidecar.Load(a.OutPath)!.Blocks.Select(b => b.Hidden));
+    }
+
     // ── 줄 상자가 있는 제목도 2:3·3:2 조각으로 지움 ──
 
     /// <summary>쪽 가운데 세로 상자 안의 세로 줄 상자</summary>

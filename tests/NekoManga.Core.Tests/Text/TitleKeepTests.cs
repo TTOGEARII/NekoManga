@@ -140,6 +140,21 @@ public class TitleKeepTests
     }
 
     [Fact]
+    public void TextsOf_Art_SkipsPatternReadAsText()
+    {
+        // 무늬를 가릴 때 무늬를 글로 읽은 블록은 그대로 둔 글이어도, 원문 언어가 아니라 빠진 글이어도 후보가 아님
+        (DetectedBlock Box, string Text)[] read = [B(1000, 100, 1300, 350, "★米･氷X米X米*♡X*丈"), B(800, 1500, 900, 1700, "変態")];
+        (DetectedBlock Box, string Text)[] rejected = [B(200, 100, 500, 350, "X米*氷★A丈")];
+        BlockFate[] fates = [BlockFate.AsDrawn, BlockFate.AsDrawn];
+
+        var texts = EmbeddedTranslator.TextsOf(NoGroup, TitleKeep.None, read, fates, rejected, patterns: true);
+
+        Assert.Equal([new ArtBlock(new Rect(800, 1500, 100, 200), "変態", "title-kept")], texts.Art);
+        // 안 가릴 때(일본어 원고)는 전과 같이 셋 다 후보
+        Assert.Equal(3, EmbeddedTranslator.TextsOf(NoGroup, TitleKeep.None, read, fates, rejected).Art.Count);
+    }
+
+    [Fact]
     public void TextsOf_NotSource_NeedsLetters()
     {
         // 원문 언어가 아니라 빠진 글 중 글자 없는 잡음(말줄임·하트·쪽 번호)은 큰 상자여도 후보가 아님 — 영어 글·가나 작가 표기는 남음

@@ -228,16 +228,35 @@ public class SfxCodexSessionTests : IDisposable
         Assert.Equal("th1", Text(Requests("thread/delete").Single(), "threadId"));
     }
 
-    [Fact]
-    public async Task Translate_UsesSettingsLanguages()
+    [Theory]
+    // 일본어 책은 받은 값 그대로 (요청이 안 바뀜)
+    [InlineData("ja", "ja")]
+    [InlineData("ja-JP", "ja-JP")]
+    [InlineData("jpn", "jpn")]
+    // 그 밖의 책은 글자를 보고 가리게 함
+    [InlineData("zh", "auto")]
+    [InlineData("zh-Hant", "auto")]
+    [InlineData("en", "auto")]
+    [InlineData("", "auto")]
+    [InlineData(null, "auto")]
+    public void RequestSource_KeepsJapanese_AutoForTheRest(string? book, string expected)
     {
+        Assert.Equal(expected, SfxCodexSession.RequestSource(book));
+    }
+
+    [Fact]
+    public async Task Translate_ChineseBook_AsksWithoutAFixedSourceLanguage()
+    {
+        // 일본어가 아닌 책의 효과음은 언어를 못 박지 않고 물음 (번역판에 남은 일본어 효과음 — 답의 원문이 가나여도 받음), 번역 언어는 설정 그대로
         Script(Turn(Msg(Answer(tr: "BANG"))));
         await using var s = await SfxCodexSession.StartAsync(Settings(x => { x.TranslateSource = "zh"; x.TranslateTarget = "en"; }), Ct);
         var r = await s.TranslatePageAsync(Page(), [Fx()], Ct);
 
-        Assert.Equal("BANG", Assert.Single(r.Items).Translation);
-        Assert.Equal(SfxCodexPrompt.SystemPrompt("zh", "en"), Text(Requests("thread/start").Single(), "baseInstructions"));
-        Assert.Equal(SfxCodexPrompt.UserPrompt(Fx(), Ctx, "zh", "en", 1, null), Text(Requests("turn/start").Single().GetProperty("input")[4], "text"));
+        Assert.Equal(("ドン", "BANG"), (Assert.Single(r.Items).ConfirmedSource, r.Items[0].Translation));
+        var system = Text(Requests("thread/start").Single(), "baseInstructions");
+        Assert.Equal(SfxCodexPrompt.SystemPrompt("auto", "en"), system);
+        Assert.Contains(SfxCodexPrompt.AutoSourceLine, system);
+        Assert.Equal(SfxCodexPrompt.UserPrompt(Fx(), Ctx, "auto", "en", 1, null), Text(Requests("turn/start").Single().GetProperty("input")[4], "text"));
     }
 
     [Fact]

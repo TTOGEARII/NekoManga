@@ -16,7 +16,9 @@ public sealed record TitlePart(Rect Box, string Text);
 /// <param name="Parts">든 블록의 상자·글 (읽는 차례)</param>
 /// <param name="Text">든 블록의 글을 읽는 차례로 공백으로 이은 것</param>
 /// <param name="TitlePage">제목 쪽인지 (쪽의 묶음이 다 같은 값)</param>
-public sealed record TitleGroup(int Id, Rect Box, IReadOnlyList<int> Members, IReadOnlyList<int> Extras, IReadOnlyList<TitlePart> Parts, string Text, bool TitlePage);
+/// <param name="Ink">붙은 상자 없는 글자 덩어리의 상자 (글자 감지가 마스크에만 잡은 글자 — Parts 끝에 같은 차례로 빈 글로 들어 있음), 없으면 null</param>
+public sealed record TitleGroup(int Id, Rect Box, IReadOnlyList<int> Members, IReadOnlyList<int> Extras, IReadOnlyList<TitlePart> Parts, string Text, bool TitlePage,
+    IReadOnlyList<Rect>? Ink = null);
 
 /// <summary>한 쪽의 제목 묶음들</summary>
 public sealed record PageTitles(int Width, int Height, IReadOnlyList<TitleGroup> Groups);
@@ -138,11 +140,12 @@ internal static partial class TitleGroups
         }
     }
 
-    /// <summary>입력: 읽은 블록·빠진 블록 (원문 언어가 아니라 뺀 것, 글과 함께)·쪽 크기·풍선 안 판정 / 반환: 제목 묶음과 제목 쪽 판정</summary>
+    /// <summary>입력: 읽은 블록·빠진 블록 (원문 언어가 아니라 뺀 것, 글과 함께)·쪽 크기·풍선 안 판정·상자 없는 글자 덩어리를 찾는 함수 / 반환: 제목 묶음과 제목 쪽 판정</summary>
     /// <remarks>한자 씨앗 줄은 KeepAsDrawn의 제목 줄 그대로 (번역기의 제목 설정과 상관없이). 가나 씨앗은 한자 씨앗이 없고 제목 쪽일 때만.
-    /// 풍선 판정은 필요한 블록만 한 번씩</remarks>
+    /// 풍선 판정은 필요한 블록만 한 번씩. 덩어리는 제목 쪽일 때만 찾고 제목 쪽 판정에는 안 낌 (다른 쪽의 큰 글자 둘레에는 손글씨 효과음 덩어리가 많음)</remarks>
+    /// <param name="ink">상자 없는 글자 덩어리의 상자들 (<see cref="TitleInk.Blobs"/>), 안 붙이면 null</param>
     internal static PageTitles Find(IReadOnlyList<(DetectedBlock Box, string Text)> read, IReadOnlyList<(DetectedBlock Box, string Text)> rejected,
-        int width, int height, Func<DetectedBlock, bool> inBubble)
+        int width, int height, Func<DetectedBlock, bool> inBubble, Func<IReadOnlyList<Rect>>? ink = null)
     {
         var page = new Page(read, rejected, width, height, inBubble);
         var lines = new KanjiLines(read, width, height);
@@ -158,8 +161,13 @@ internal static partial class TitleGroups
             var kana = page.Grow(page.KanaLines());
             if (page.Others(kana) <= TitlePageOthersMax) (groups, titlePage) = (kana, true);
         }
+        // 제목 쪽이면 감지기가 상자를 안 낸 제목 글자를 붙이고 넓어진 상자에 블록을 한 번 더 붙임 (제목 쪽 판정은 위에서 끝남)
+        if (titlePage && groups.Count > 0 && ink != null && page.AttachInk(groups, ink())) page.Grow(groups);
         return new PageTitles(width, height, groups.Select((g, id) => page.Group(g, id, titlePage)).ToList());
     }
+
+    /// <summary>입력: 조각들 / 반환: 글이 있는 조각의 글을 공백으로 이은 것</summary>
+    private static string JoinText(IEnumerable<TitlePart> parts) => string.Join(" ", parts.Select(p => p.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
 
     /// <summary>입력: 조각 상자들 / 반환: 읽는 차례의 번호</summary>
     /// <remarks>줄 나누기는 EmbeddedTranslator.ReadingOrder와 같음 (위 → 아래). 세로 기둥이 든 줄은 오른쪽부터, 아니면 왼쪽부터 (가로쓰기)</remarks>
@@ -185,6 +193,8 @@ internal static partial class TitleGroups
     private sealed class Cluster
     {
         internal readonly List<int> Units = [];
+        /// <summary>붙은 상자 없는 글자 덩어리</summary>
+        internal readonly List<Rect> Ink = [];
         internal int X1 = int.MaxValue, Y1 = int.MaxValue, X2 = int.MinValue, Y2 = int.MinValue;
         internal double MaxGlyph;
 
@@ -200,8 +210,16 @@ internal static partial class TitleGroups
         internal void Absorb(Cluster o)
         {
             Units.AddRange(o.Units);
+            Ink.AddRange(o.Ink);
             Take(o.X1, o.Y1, o.X2, o.Y2);
             MaxGlyph = Math.Max(MaxGlyph, o.MaxGlyph);
+        }
+
+        /// <summary>입력: 덩어리 상자 / 기능: 덩어리를 넣고 상자를 넓힘 (글자 크기는 모르니 안 바꿈)</summary>
+        internal void AddInk(Rect r)
+        {
+            Ink.Add(r);
+            Take(r.X, r.Y, r.Right, r.Bottom);
         }
 
         private void Take(int x1, int y1, int x2, int y2) => (X1, Y1, X2, Y2) = (Math.Min(X1, x1), Math.Min(Y1, y1), Math.Max(X2, x2), Math.Max(Y2, y2));
@@ -259,14 +277,16 @@ internal static partial class TitleGroups
 
         /// <summary>입력: 씨앗 줄들 / 반환: 묶음들 — 맞닿은 묶음끼리 합치고 가까운 풍선 밖 글을 붙임 (바뀌지 않을 때까지)</summary>
         /// <remarks>틈 한도 = max(묶음의 가장 큰 글자, 짧은 변 3%), 작가 표기는 두 배. 합친 상자가 쪽 넓이의 절반을 넘으면 안 합침</remarks>
-        internal List<Cluster> Grow(List<List<int>> seeds)
+        internal List<Cluster> Grow(List<List<int>> seeds) => Grow(seeds.Select(line =>
         {
-            var groups = seeds.Select(line =>
-            {
-                var c = new Cluster();
-                foreach (int u in line) c.Add(u, Box(u), _glyph[u]);
-                return c;
-            }).ToList();
+            var c = new Cluster();
+            foreach (int u in line) c.Add(u, Box(u), _glyph[u]);
+            return c;
+        }).ToList());
+
+        /// <summary>입력: 묶음들 / 반환: 같은 목록 — 맞닿은 묶음끼리 합치고 가까운 풍선 밖 글을 붙임 (바뀌지 않을 때까지)</summary>
+        internal List<Cluster> Grow(List<Cluster> groups)
+        {
             // 붙을 수 있는 블록 = 묶음 밖·글 있음·지어낸 글 아님 (풍선 밖인지는 닿을 때 봄)
             var free = Enumerable.Range(0, _glyph.Length).Where(u => !groups.Any(g => g.Units.Contains(u))
                 && _glyph[u] >= EmbeddedTranslator.MisreadMaxPx && !string.IsNullOrWhiteSpace(Text(u))).ToList();
@@ -299,6 +319,28 @@ internal static partial class TitleGroups
             return groups;
         }
 
+        /// <summary>입력: 묶음들·상자 없는 글자 덩어리 / 기능: 덩어리를 가까운 묶음에 붙임 / 반환: 하나라도 붙였는지</summary>
+        /// <remarks>틈은 블록으로 된 묶음 상자에서 잼 — 붙은 덩어리를 타고 번지지 않게. 한도는 블록과 같음 (가장 큰 글자·짧은 변 3%·쪽의 절반).
+        /// 풍선 판정은 안 함 — 그림 위의 제목 글자·검은 띠의 부제를 풍선 안으로 보는 일이 잦음</remarks>
+        internal bool AttachInk(List<Cluster> groups, IReadOnlyList<Rect> ink)
+        {
+            var blocks = groups.Select(g => new Rect(g.X1, g.Y1, g.X2 - g.X1, g.Y2 - g.Y1)).ToList();
+            bool any = false;
+            foreach (var r in ink)
+            {
+                int k = Enumerable.Range(0, groups.Count).FirstOrDefault(i => Gap(blocks[i], r) <= Math.Max(groups[i].MaxGlyph, _floor)
+                    && groups[i].Area(r.X, r.Y, r.Right, r.Bottom) <= _areaMax, -1);
+                if (k < 0) continue;
+                groups[k].AddInk(r);
+                any = true;
+            }
+            return any;
+        }
+
+        /// <summary>입력: 두 상자 / 반환: 틈 (가로·세로로 떨어진 거리 중 큰 쪽, 겹치면 0)</summary>
+        private static int Gap(Rect a, Rect b) =>
+            Math.Max(Math.Max(0, Math.Max(b.X - a.Right, a.X - b.Right)), Math.Max(0, Math.Max(b.Y - a.Bottom, a.Y - b.Bottom)));
+
         /// <summary>입력: 묶음들 / 반환: 어느 묶음에도 안 든 읽은 블록 수 (지어낸 글은 안 셈)</summary>
         internal int Others(List<Cluster> groups) =>
             Enumerable.Range(0, _read.Count).Count(i => _glyph[i] >= EmbeddedTranslator.MisreadMaxPx && !groups.Any(g => g.Units.Contains(i)));
@@ -308,10 +350,13 @@ internal static partial class TitleGroups
         {
             var parts = ReadOrder(c.Units.Select(Box).ToList()).Select(k => c.Units[k])
                 .Select(u => new TitlePart(new Rect(Box(u).X1, Box(u).Y1, Box(u).X2 - Box(u).X1, Box(u).Y2 - Box(u).Y1), Text(u))).ToList();
+            // 덩어리는 블록 조각 뒤에 빈 글로 (위 → 아래)
+            var ink = c.Ink.OrderBy(r => r.Y).ThenBy(r => r.X).ToList();
+            parts.AddRange(ink.Select(r => new TitlePart(r, "")));
             var members = c.Units.Where(u => u < _read.Count).Order().ToList();
             var extras = c.Units.Where(u => u >= _read.Count).Select(u => u - _read.Count).Order().ToList();
             return new TitleGroup(id, new Rect(c.X1, c.Y1, c.X2 - c.X1, c.Y2 - c.Y1), members, extras, parts,
-                string.Join(" ", parts.Select(p => p.Text)), titlePage);
+                JoinText(parts), titlePage, ink.Count == 0 ? null : ink);
         }
     }
 }

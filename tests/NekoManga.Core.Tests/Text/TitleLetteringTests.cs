@@ -15,6 +15,45 @@ public class TitleLetteringTests
     private static bool[] Keep(int w, int h, bool titles, params (DetectedBlock Box, string Text)[] blocks) =>
         EmbeddedTranslator.KeepAsDrawn(blocks, w, h, titles);
 
+    [Theory]
+    // 소품의 되풀이 무늬를 읽은 글 — 한자가 한두 글자 토막으로 흩어지고 꾸밈 기호 두 가지가 낌
+    [InlineData("★米･氷X米X米*♡X*丈", true)]
+    [InlineData("米★氷＊丈", true)]
+    // 꾸밈 기호 한 가지 + 낱 라틴 글자
+    [InlineData("米X氷*丈", true)]
+    // 가나 토막도 글자 토막
+    [InlineData("ア★イ＊ウ", true)]
+    // 토막이 둘뿐이거나 세 글자 토막·라틴 낱말이 든 글은 무늬가 아님
+    [InlineData("祝★開店☆", false)]
+    [InlineData("米★氷＊大丈夫", false)]
+    [InlineData("米OK氷*丈", false)]
+    // 대사: 토막이 길거나, 가린 글자 표시 한 가지뿐이거나, 하트·점·숫자·괄호뿐
+    [InlineData("不要過來！", false)]
+    [InlineData("【完全版】", false)]
+    [InlineData("嗯…啊…啊♡", false)]
+    [InlineData("啊♡啊♡啊♡", false)]
+    [InlineData("操＊的＊＊她", false)]
+    [InlineData("A級、B級、C級", false)]
+    [InlineData("1個2個3個", false)]
+    [InlineData("★本日限定★特別版★", false)]
+    [InlineData("あ…あ…あっ", false)]
+    [InlineData("", false)]
+    public void LooksLikePattern_SymbolSoupOnly(string text, bool pattern)
+    {
+        Assert.Equal(pattern, EmbeddedTranslator.LooksLikePattern(text));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void KeepAsDrawn_PatternReadAsText_KeptWhenAsked(bool patterns, bool kept)
+    {
+        // 무늬를 글로 읽은 블록은 번역도 지우기도 안 함 — 보라고 한 작업에서만 (일본어 원고는 안 봄)
+        var keep = EmbeddedTranslator.KeepAsDrawn([B(1028, 0, 1340, 255, "★米･氷X米X米*♡X*丈"), B(300, 900, 380, 1100, "不要過來")], 1443, 2047, true, patterns: patterns);
+
+        Assert.Equal([kept, false], keep);
+    }
+
     /// <summary>풍선 판정을 주고 고름 (inBubble = 블록 차례 → 풍선 안인지)</summary>
     private static bool[] KeepJudged(int w, int h, Func<int, bool> inBubble, params (DetectedBlock Box, string Text)[] blocks) =>
         EmbeddedTranslator.KeepAsDrawn(blocks, w, h, true, inBubble);

@@ -194,24 +194,27 @@ public class TextCodexSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task TranslateTexts_UsesSettingsLanguages()
+    public async Task TranslateTexts_ChineseBook_AsksWithoutAFixedSourceLanguage()
     {
+        // 일본어가 아닌 책의 제목·글은 표시가 없어도 언어를 못 박지 않고 물음 (번역판에 남은 일본어 로고), 번역 언어는 설정 그대로
         Script(Turn(Msg(Region(ko: "Demon Castle"))));
         await using var s = await SfxCodexSession.StartAsync(Settings(x => { x.TranslateSource = "zh"; x.TranslateTarget = "en"; }), Ct);
         var page = Page();
         var r = await s.TranslateTextsAsync(page, [Target()], Ct);
 
         Assert.Equal("Demon Castle", Assert.Single(r.Items).Item.Translation);
-        Assert.Equal(SfxCodexPrompt.SystemPrompt("zh", "en"), Text(Requests("thread/start").Single(), "baseInstructions"));
-        Assert.Equal(TextCodexPrompt.UserPrompt(Target(), ImagesOf(page, Target()), Ctx, "zh", "en"), Text(Requests("turn/start").Single().GetProperty("input")[4], "text"));
+        var system = Text(Requests("thread/start").Single(), "baseInstructions");
+        Assert.Equal(SfxCodexPrompt.SystemPrompt("auto", "en"), system);
+        Assert.Contains(SfxCodexPrompt.AutoSourceLine, system);
+        Assert.Equal(TextCodexPrompt.UserPrompt(Target(), ImagesOf(page, Target()), Ctx, "auto", "en"), Text(Requests("turn/start").Single().GetProperty("input")[4], "text"));
     }
 
     [Fact]
     public async Task TranslateTexts_AutoSourceTarget_AsksWithoutAFixedSourceLanguage()
     {
-        // 원문 언어가 아닌 글은 언어를 못 박지 않고 물음 — 다른 대상은 설정 언어 그대로
+        // 일본어 책에서 원문 언어가 아닌 글은 언어를 못 박지 않고 물음 — 다른 대상은 일본어 그대로
         Script(Turn(Msg(Region(ko: "예"))), Turn(Msg(Region(ko: "마왕성"))));
-        await using var s = await SfxCodexSession.StartAsync(Settings(x => x.TranslateSource = "zh"), Ct);
+        await using var s = await SfxCodexSession.StartAsync(Settings(), Ct);
         var page = Page();
         var auto = Target() with { RegionId = "T009", AutoSource = true };
         var r = await s.TranslateTextsAsync(page, [auto, Target()], Ct);
@@ -222,8 +225,8 @@ public class TextCodexSessionTests : IDisposable
         Assert.Equal(SfxCodexPrompt.SystemPrompt("auto", "ko"), Text(threads[0], "baseInstructions"));
         Assert.Equal(TextCodexPrompt.UserPrompt(auto, ImagesOf(page, auto), Ctx, "auto", "ko"), Text(turns[0].GetProperty("input")[4], "text"));
         Assert.Contains(SfxCodexPrompt.AutoSourceLine, Text(threads[0], "baseInstructions"));
-        Assert.Equal(SfxCodexPrompt.SystemPrompt("zh", "ko"), Text(threads[1], "baseInstructions"));
-        Assert.Equal(TextCodexPrompt.UserPrompt(Target(), ImagesOf(page, Target()), Ctx, "zh", "ko"), Text(turns[1].GetProperty("input")[4], "text"));
+        Assert.Equal(SfxCodexPrompt.SystemPrompt("ja", "ko"), Text(threads[1], "baseInstructions"));
+        Assert.Equal(TextCodexPrompt.UserPrompt(Target(), ImagesOf(page, Target()), Ctx, "ja", "ko"), Text(turns[1].GetProperty("input")[4], "text"));
     }
 
     [Fact]

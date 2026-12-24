@@ -10,8 +10,13 @@ public class TitleGroupsTests
         (new DetectedBlock(x1, y1, x2, y2, 0.9f, true, hand), text);
 
     private static PageTitles Find(int w, int h, (DetectedBlock Box, string Text)[] read,
-        (DetectedBlock Box, string Text)[]? rejected = null, Func<DetectedBlock, bool>? inBubble = null) =>
-        TitleGroups.Find(read, rejected ?? [], w, h, inBubble ?? (_ => false));
+        (DetectedBlock Box, string Text)[]? rejected = null, Func<DetectedBlock, bool>? inBubble = null, Rect[]? ink = null) =>
+        TitleGroups.Find(read, rejected ?? [], w, h, inBubble ?? (_ => false), ink == null ? null : () => ink);
+
+    /// <summary>1443×2047 쪽의 세로 로고 — 글자 감지가 세 글자까지만 상자를 냄 (넷째 글자·부제 판은 마스크에만 있음), 아래에 판 표시</summary>
+    private static readonly (DetectedBlock Box, string Text)[] CutLogo =
+        [B(97, 163, 277, 335, "有"), B(105, 439, 277, 605, "料"), B(111, 707, 277, 865, "少"), B(164, 1185, 209, 1407, "【完全版】")];
+    private static readonly Rect Fourth = new(71, 975, 222, 153), Plate = new(45, 395, 56, 534);
 
     /// <summary>1400×2000 쪽 위쪽의 한자 로고 (아주 큰 글자 — 씨앗)</summary>
     private static readonly (DetectedBlock Box, string Text) Logo = B(400, 200, 1000, 350, "有料少女");
@@ -33,6 +38,101 @@ public class TitleGroupsTests
         Assert.Equal(new Rect(200, 100, 780, 400), g.Box);
         Assert.Equal("~付了錢就能讓我〇〇的女孩子~ #有料 少女 [完全版] presented by どじろー", g.Text);
         Assert.Equal(new TitlePart(new Rect(500, 470, 450, 30), "presented by どじろー"), g.Parts[^1]);
+    }
+
+    [Fact]
+    public void Find_UnboxedInkByTheTitle_JoinsTheGroup()
+    {
+        // 상자 없는 글자 덩어리는 묶음에 붙고, 넓어진 상자에 판 표시 블록이 이어 붙음 — 먼 덩어리는 안 붙음
+        var far = new Rect(900, 1500, 200, 200);
+        var titles = Find(1443, 2047, CutLogo, ink: [far, Fourth, Plate]);
+
+        var g = Assert.Single(titles.Groups);
+        Assert.Equal([0, 1, 2, 3], g.Members);
+        Assert.Equal([Plate, Fourth], g.Ink);
+        Assert.Equal(new Rect(45, 163, 248, 1244), g.Box);
+        Assert.True(g.TitlePage);
+        // 조각은 블록(읽는 차례) 뒤에 덩어리(글 없음)
+        Assert.Equal(["有", "料", "少", "【完全版】", "", ""], g.Parts.Select(p => p.Text));
+        Assert.Equal([Plate, Fourth], g.Parts.Skip(4).Select(p => p.Box));
+        Assert.Equal("有 料 少 【完全版】", g.Text);
+    }
+
+    [Fact]
+    public void Find_InkBetweenTwoGroups_TheMergedGroupKeepsIt()
+    {
+        // 아래 큰 글자 묶음에만 닿는 덩어리가 그 묶음을 넓혀 위 묶음과 닿으면 합침 — 뒤 묶음이 가진 덩어리도 합친 묶음에 남음
+        var between = new Rect(100, 620, 200, 200);
+        (DetectedBlock Box, string Text)[] read = [B(100, 100, 250, 250, "有"), B(100, 270, 250, 420, "料"), B(100, 1000, 360, 1260, "少"), B(100, 1280, 360, 1540, "女")];
+        Assert.Equal(2, Find(1443, 2047, read).Groups.Count);
+
+        var g = Assert.Single(Find(1443, 2047, read, ink: [between]).Groups);
+
+        Assert.Equal([0, 1, 2, 3], g.Members);
+        Assert.Equal([between], g.Ink);
+    }
+
+    [Fact]
+    public void Find_WithoutInk_TheCutLogoStaysCut()
+    {
+        // 덩어리를 안 주면 전과 같음 — 판 표시는 틈이 넓어 안 붙음
+        var g = Assert.Single(Find(1443, 2047, CutLogo).Groups);
+
+        Assert.Equal([0, 1, 2], g.Members);
+        Assert.Null(g.Ink);
+        Assert.Equal(new Rect(97, 163, 180, 702), g.Box);
+    }
+
+    [Fact]
+    public void Find_InkBeyondTheBlocksReach_DoesNotChain()
+    {
+        // 덩어리는 블록으로 된 묶음 상자에서 잰 틈으로만 붙음 — 붙은 덩어리를 타고 더 먼 덩어리로 번지지 않음
+        var next = new Rect(71, 1200, 222, 150);
+        var g = Assert.Single(Find(1443, 2047, CutLogo[..3], ink: [Fourth, next]).Groups);
+
+        Assert.Equal([Fourth], g.Ink);
+    }
+
+    [Fact]
+    public void Find_Ink_IsNotAskedAboutBubbles()
+    {
+        // 덩어리는 풍선 판정을 안 함 — 그림 위의 제목 글자를 풍선 안으로 보는 일이 잦음
+        var asked = new List<DetectedBlock>();
+        var g = Assert.Single(Find(1443, 2047, CutLogo[..3], inBubble: b => { asked.Add(b); return b.Y1 >= 900; }, ink: [Fourth]).Groups);
+
+        Assert.Equal([Fourth], g.Ink);
+        Assert.DoesNotContain(asked, b => b.Y1 == Fourth.Y);
+    }
+
+    [Fact]
+    public void Find_InkPastHalfThePage_DoesNotJoin()
+    {
+        // 붙이면 묶음 상자가 쪽의 절반을 넘는 덩어리는 안 붙음
+        var g = Assert.Single(Find(1443, 2047, CutLogo[..3], ink: [new Rect(280, 200, 1100, 1700)]).Groups);
+
+        Assert.Null(g.Ink);
+    }
+
+    [Fact]
+    public void Find_NotATitlePage_DoesNotTakeInk()
+    {
+        // 덩어리는 제목 쪽의 묶음에만 — 제목 쪽 판정은 붙이기 전의 블록으로 하고 (묶음 밖 글 다섯), 아닌 쪽은 마스크를 훑지도 않음
+        var read = CutLogo.Concat(Enumerable.Range(0, 4).Select(k => B(700 + k % 2 * 300, 300 + k / 2 * 600, 760 + k % 2 * 300, 540 + k / 2 * 600, "不要過來"))).ToArray();
+        var titles = TitleGroups.Find(read, [], 1443, 2047, b => b.X1 >= 600, () => throw new InvalidOperationException("asked"));
+
+        var g = Assert.Single(titles.Groups);
+        Assert.Equal([0, 1, 2], g.Members);
+        Assert.Null(g.Ink);
+        Assert.False(g.TitlePage);
+    }
+
+    [Fact]
+    public void Find_NoGroups_DoesNotLookForInk()
+    {
+        // 묶음이 없는 쪽은 덩어리를 찾지 않음 (마스크를 안 훑음)
+        var titles = TitleGroups.Find([B(100, 1700, 200, 1900, "大好き")], [], 1400, 2000, _ => false, () => throw new InvalidOperationException("asked"));
+
+        Assert.Empty(titles.Groups);
     }
 
     [Fact]
@@ -171,6 +271,21 @@ public class TitleGroupsTests
         var titles = Find(1400, 2000, [B(300, 300, 300 + glyph * text.Length, 300 + glyph, text, hand)]);
 
         Assert.Equal(seed, titles.Groups.Count == 1);
+    }
+
+    [Theory]
+    [InlineData("ザクッ")]
+    [InlineData("ふたりぐらし")]
+    [InlineData("恋するオトメ")]
+    public void Find_BigKanaLeftInATranslatedEdition_NotSeed(string text)
+    {
+        // 번역판에 원문으로 남은 큰 가나 글(빠진 블록)은 한산한 쪽에서도 씨앗이 아님 — 효과음과 제목을 못 가름 (그림 속 글 후보로 남음)
+        var big = B(300, 300, 300 + 170 * text.Length, 470, text);
+        var titles = Find(1400, 2000, [B(900, 1500, 960, 1740, "不要")], [big], b => b.Y1 >= 1400);
+
+        Assert.Empty(titles.Groups);
+        // 같은 블록이 읽은 블록이면 씨앗 (크기·글자 수·자리는 씨앗 조건을 채움)
+        Assert.Single(Find(1400, 2000, [B(900, 1500, 960, 1740, "不要"), big], inBubble: b => b.Y1 >= 1400).Groups);
     }
 
     [Fact]

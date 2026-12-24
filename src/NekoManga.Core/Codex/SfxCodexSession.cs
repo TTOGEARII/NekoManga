@@ -57,6 +57,8 @@ public sealed class SfxCodexSession : ISfxPageTranslator
     internal const string DeveloperInstructions = "Process only the supplied text and images. Do not inspect files, call tools, browse, or modify the environment. Return only the requested final answer.";
     private readonly CodexServer _server;
     private readonly string _model, _effort, _source, _target;
+    /// <summary>원문 언어를 못 박지 않는 요청의 언어 코드</summary>
+    private const string Auto = "auto";
 
     /// <summary>시작할 때의 경고 (고른 모델이 계정 목록에 없음 등)</summary>
     public IReadOnlyList<string> StartWarnings { get; }
@@ -64,9 +66,13 @@ public sealed class SfxCodexSession : ISfxPageTranslator
     private SfxCodexSession(CodexServer server, AppSettings s, IReadOnlyList<string> warnings)
     {
         _server = server;
-        (_model, _effort, _source, _target) = (s.SfxCodexModel, s.SfxCodexEffort, s.TranslateSource, s.TranslateTarget);
+        (_model, _effort, _source, _target) = (s.SfxCodexModel, s.SfxCodexEffort, RequestSource(s.TranslateSource), s.TranslateTarget);
         StartWarnings = warnings;
     }
+
+    /// <summary>입력: 책의 원문 언어 (설정) / 반환: 요청(효과음·제목·그림 속 글)에 적을 원문 언어</summary>
+    /// <remarks>일본어 책은 받은 값 그대로 (요청이 안 바뀜). 그 밖의 책은 글자를 보고 가리게 함 — 번역판에 일본어 글이 원문으로 남음 (사용자 결정)</remarks>
+    internal static string RequestSource(string? book) => Engine.LangCode.IsJapanese(book) ? book! : Auto;
 
     /// <summary>문을 잡고 서버를 띄워 계정·모델을 확인함 — 실행 파일이 없으면 먼저 조용히 받음</summary>
     /// <returns>세션 (다 쓰면 DisposeAsync)</returns>
@@ -155,7 +161,7 @@ public sealed class SfxCodexSession : ISfxPageTranslator
             // 가린 자리에 닿는 힌트 글은 요청 글에 안 넣음 (가림이 없으면 그대로)
             var asked = mask == null ? t : t with { Hints = Unmasked(t.Hints, mask) };
             // 원문 언어가 아닌 글은 언어를 못 박지 않고 물음
-            string source = t.AutoSource ? "auto" : _source;   // loc:none
+            string source = t.AutoSource ? Auto : _source;
             string answer;
             try
             {
@@ -223,7 +229,7 @@ public sealed class SfxCodexSession : ISfxPageTranslator
 
     /// <summary>새 임시 스레드의 턴 하나를 돌림 (Carrot buildThreadStart·runTurnInThread·extractCompletedTurn)</summary>
     /// <param name="request">스레드를 연 뒤 부름 — turn/start의 input과 답 꼴 (없으면 null — 영역 번역은 안 붙임)</param>
-    /// <param name="source">시스템 글의 원문 언어, 없으면 설정 언어</param>
+    /// <param name="source">시스템 글의 원문 언어, 없으면 요청 언어 (<see cref="RequestSource"/>)</param>
     /// <returns>최종 답 글 (앞뒤 공백 뗌)</returns>
     private async Task<string> RunTurnAsync(Func<(JsonArray Input, JsonNode? Schema)> request, CancellationToken ct, string? source = null)
     {
