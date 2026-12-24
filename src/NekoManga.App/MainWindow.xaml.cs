@@ -489,6 +489,8 @@ public partial class MainWindow
         using var work = NekoManga.Core.Runtime.MemoryTrim.App.Hold();
         using var runner = new PipelineRunner(s);
         _runner = runner;
+        // 원본 언어 자동은 목록 전체에서 가림 (이어서 하는 작업이 남은 쪽만으로 다시 가리지 않게)
+        runner.SourceBook = _rows.Select(r => r.Path).ToList();
         // 새로 뽑은 표지 색 태그를 살아 있는 설정에 적음 (다음 작업이 안 뽑게), 표지가 바뀌었거나 태그가 있으면 그대로
         runner.ColorRefTagsCached = tags => Dispatcher.BeginInvoke(() =>
         {
@@ -550,6 +552,8 @@ public partial class MainWindow
                 : Loc.F($"완료 — 성공 {_rows.Count - failed}장 / 실패 {failed}장") + (untranslated > 0 ? Loc.F($" · 그 가운데 {untranslated}장은 번역에 실패해 검열 제거만 저장했다냥") : "");
             // 무료 돌려쓰기가 쓴 서비스·빠진 서비스
             if (runner.TranslatorNote is { } rotated) done += " · " + rotated;
+            // 원본 언어가 자동이면 이번 작업이 가린 언어
+            if (runner.SourceNote is { } sourceSeen) done += " · " + sourceSeen;
             TxtStatus.Text = done;
             // 화 전체 검수 (설정에서 켰을 때만): 끝난 장 전부를 한 화로 봄, [멈추기]로 그만두면 아래 catch로 감
             if (s.EnableTranslate && s.TranslateChapterReview && !s.UsesTranslatedEdition)   // 번역본 가져오기는 번역기 글이 없음

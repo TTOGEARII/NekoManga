@@ -470,13 +470,15 @@ public partial class SettingsWindow
         => UpdateTranslatorPanels();
 
 
-    /// <summary>원본 언어에 맞춰 OCR 엔진 칸을 맞춤 (중국어면 막고 알림)</summary>
+    /// <summary>원본 언어에 맞춰 OCR 엔진 칸을 맞춤 (중국어면 막고 알림, 자동이면 켜 둔 채 가리는 법을 알림)</summary>
     private void CmbSource_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (CmbOcrEngine == null || TxtOcrEngineNote == null) return;   // InitializeComponent 전 호출 방지
-        bool chinese = ComboTag(CmbSource, "ja") == "zh";
+        if (CmbOcrEngine == null || TxtOcrEngineNote == null || TxtSourceAutoNote == null) return;   // InitializeComponent 전 호출 방지
+        string source = ComboTag(CmbSource, "ja");
+        bool chinese = source == "zh";
         CmbOcrEngine.IsEnabled = !chinese;
         TxtOcrEngineNote.Visibility = chinese ? Visibility.Visible : Visibility.Collapsed;
+        TxtSourceAutoNote.Visibility = source == "auto" ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>고른 번역 방식의 카드만, 유료 카드에서는 고른 번역기의 키 입력란만 보임</summary>

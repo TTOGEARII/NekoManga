@@ -926,6 +926,80 @@ public class SeparateStagesTests
         Assert.NotNull(LetterSidecar.Load(outPath));
     }
 
+    // ── 원본 언어 '자동': 글을 다시 지울 때는 그 장을 읽었던 언어로 (식자 정보의 원문으로 가림) ──
+
+    [Theory]
+    [InlineData("auto", "你在干什么啊", "zh")]
+    [InlineData("auto", "なにしてるの", "ja")]
+    [InlineData("auto", "ABC", null)]            // 못 가리면 그대로 (엔진이 일본어로 읽음)
+    [InlineData("zh", "你在干什么啊", null)]     // 직접 고른 설정은 전과 같음
+    public async Task Redo_AutoSource_ErasesAgainInTheLanguageThePageWasReadIn(string source, string read, string? expected)
+    {
+        using var t = new TempDir();
+        using var probe = new Probe();
+        var s = Settings(t, translate: true);
+        s.TranslateSource = source;
+        var src = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        using var page = ImgIo.Read(src);
+        using var erased = ErasedPage(src);
+        var outPath = Result(s, src, pre: page, baseImg: erased, skip: true, blocks: Lettered() with { SourceText = read });
+
+        using (var runner = Runner(s, t, probe))
+            await runner.RedoPageAsync(src, new ProgressLog(), CancellationToken.None, outPath, DecensorOnly);
+
+        var call = Assert.Single(probe.Translated).Call;
+        Assert.True(call.EraseOnly);
+        Assert.Equal(expected, call.Source);
+    }
+
+    [Fact]
+    public async Task Redo_AutoSource_NeedsTheModelsOfTheLanguageThePageWasReadIn()
+    {
+        // 일본어 엔진의 모델만 있는 PC에서 중국어로 읽었던 장: 일본어 엔진으로 조용히 지우지 않고 검열을 지우기 전에 멈춤
+        using var t = new TempDir();
+        using var probe = new Probe();
+        var s = Settings(t, translate: true);
+        s.TranslateSource = "auto";
+        foreach (var file in new[] { NekoManga.Core.Engine.TextDetector.ModelFile, LamaInpainter.ModelFile }.Concat(NarOcr.Files))
+            WriteBytesFile(Path.Combine(s.RuntimeRoot, "models", file), 64);
+        var src = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        using var page = ImgIo.Read(src);
+        using var erased = ErasedPage(src);
+        var outPath = Result(s, src, pre: page, baseImg: erased, blocks: Lettered() with { SourceText = "你在干什么啊" });
+
+        using (var runner = Runner(s, t, probe))
+        {
+            runner.TranslatePageOverride = null;
+            var ex = await Assert.ThrowsAsync<FileNotFoundException>(() =>
+                runner.RedoPageAsync(src, new ProgressLog(), CancellationToken.None, outPath, DecensorOnly));
+            Assert.Equal(PipelineRunner.EraseAgainNeedsModels, ex.Message);
+        }
+
+        Assert.Empty(probe.Removed);
+    }
+
+    [Fact]
+    public async Task Redo_AutoSource_ErasesWithTheEngineOfTheLanguageThePageWasReadIn()
+    {
+        // 중국어로 읽었던 장: 중국어용 엔진의 모델만 있으면 다시 지우러 감 (고른 일본어 엔진의 모델이 없어도) — 가짜 모델이라 지우다 실패함
+        using var t = new TempDir();
+        using var probe = new Probe();
+        var s = Settings(t, translate: true);
+        s.TranslateSource = "auto";
+        foreach (var file in new[] { NekoManga.Core.Engine.TextDetector.ModelFile, LamaInpainter.ModelFile }.Concat(PpOcr.Files))
+            WriteBytesFile(Path.Combine(s.RuntimeRoot, "models", file), 64);
+        var src = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        using var page = ImgIo.Read(src);
+        using var erased = ErasedPage(src);
+        var outPath = Result(s, src, pre: page, baseImg: erased, skip: true, blocks: Lettered() with { SourceText = "你在干什么啊" });
+
+        using var runner = Runner(s, t, probe);
+        runner.TranslatePageOverride = null;
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => runner.RedoPageAsync(src, new ProgressLog(), CancellationToken.None, outPath, DecensorOnly));
+
+        Assert.IsNotType<FileNotFoundException>(ex);
+    }
+
     [Fact]
     public async Task Redo_WarnsWhenLetteredTextWasNotFoundToErase()
     {

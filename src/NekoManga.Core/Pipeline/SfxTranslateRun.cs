@@ -72,6 +72,8 @@ public sealed class SfxTranslateRun
                 ct.ThrowIfCancellationRequested();
                 // 가리기를 켰는데 확인 없이 온 작업은 아무것도 안 보냄
                 if (s.SfxSendMask && options.Masks == null) throw new InvalidOperationException(Loc.T("그림을 보내기 전에 가릴 곳을 먼저 확인해야 한다냥 — 다시 시작해 줘냥."));
+                // 원본 언어가 자동이면 이 화를 읽었던 언어로 요청함 (식자 정보의 원문으로 가림 — 못 가리면 ChatGPT가 글자를 보고 가림)
+                s = SourceLanguage.Pin(s, chapter.Select(p => p.OutPath));
                 await using var translator = await (TranslatorOverride?.Invoke(s, ct) ?? StartSession(s, ct));
                 warnings.AddRange(translator.StartWarnings);
                 var sources = chapter.Select(p => p.Source).ToList();

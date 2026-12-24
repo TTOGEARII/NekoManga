@@ -291,7 +291,7 @@ public static class ChapterReview
     public static async Task<Outcome> RunAsync(IChatModel model, IReadOnlyList<Line> lines, AppSettings s, CancellationToken ct)
     {
         var guide = new TranslateGuide(s.TranslateHonorifics, s.TranslateTone, s.TranslateNotes.Trim(), TranslateGuide.ParseCharacters(s.TranslateCharacters));
-        var system = BuildSystemPrompt(LlmTranslator.LangName(s.TranslateSource), LlmTranslator.LangName(s.TranslateTarget), guide, Glossary.Parse(s.TranslateGlossary),
+        var system = BuildSystemPrompt(LlmTranslator.LangName(s.TranslateSourceInUse), LlmTranslator.LangName(s.TranslateTarget), guide, Glossary.Parse(s.TranslateGlossary),
             unknownLines: lines.Any(l => l.Unknown));
         var changes = new List<Change>();
         int asked = 0, rejected = 0;
@@ -339,7 +339,9 @@ public static class ChapterReview
             if (sc.Target.Length > 0 && !string.Equals(sc.Target, s.TranslateTarget, StringComparison.OrdinalIgnoreCase)) { skipped++; continue; }
             pages.Add((outPath, sc));
         }
-        var lines = LinesOf(pages.Select(p => (IReadOnlyList<TextBlockInfo>)p.Sidecar.Blocks).ToList(), LangCode.ReadsRightToLeft(s.TranslateSource));
+        // 원본 언어가 자동이면 이 화를 읽었던 언어를 식자 정보의 원문으로 가림 (못 가리면 일본어로 봄)
+        s = SourceLanguage.Pin(s, pages.SelectMany(p => p.Sidecar.Blocks));
+        var lines = LinesOf(pages.Select(p => (IReadOnlyList<TextBlockInfo>)p.Sidecar.Blocks).ToList(), LangCode.ReadsRightToLeft(s.TranslateSourceInUse));
         int open = lines.Count(l => !l.Locked);
         // 고칠 줄이 없으면 묻지 않음
         if (open == 0) return new Report(pages.Count, lines.Count, 0, 0, 0, false, false, skipped, [], Unreadable: unreadable);

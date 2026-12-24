@@ -59,7 +59,8 @@ To fix a result, open **🔍 View & edit**:
 To take bubbles from a translated edition, add your pages (the uncensored edition) to the list, pick the translated edition's folder with **📚** on the **💬 Translation** card, and start.
 Censor marks in the translated edition are found with the censor detector and left out. This can't be combined with colorization.
 
-To translate into English, open **⚙ Settings → 💬 Translation** and set **Translation language** to English. **Source language** can be Japanese or Chinese (Chinese editions of Japanese manga). Choose the interface language (Korean, English, 日本語) under **⚙ Settings → ℹ About**.
+To translate into English, open **⚙ Settings → 💬 Translation** and set **Translation language** to English. **Source language** can be Japanese, Chinese (Chinese editions of Japanese manga), or Auto-detect. Choose the interface language (Korean, English, 日本語) under **⚙ Settings → ℹ About**.
+With Auto-detect, each job first reads a few pages to tell Japanese from Chinese.
 
 ## For ComfyUI users
 
@@ -70,7 +71,7 @@ Workflows saved with **Export (API)** can be plugged into censorship removal or 
 
 - Text recognition: [manga-ocr-nar-small](https://huggingface.co/muscgab/manga-ocr-nar-small). **Its weights are licensed under CC BY-NC-SA 4.0 (non-commercial).** NekoManga is a non-commercial personal project and redistributes them unmodified, with the license and notice, in its model release.
   For commercial use, choose [Hayai OCR](https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova) (Apache-2.0) under **⚙ Settings → 💬 Translation → Text recognition engine**.
-- Chinese text recognition: [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga) (Apache-2.0). Choose Chinese as the source language, then download it under **⚙ Settings → 📦 Components** (22 MB).
+- Chinese text recognition: [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga) (Apache-2.0). Choose Chinese or Auto-detect as the source language, then download it under **⚙ Settings → 📦 Components** (22 MB).
 - Censorship detection and basic restoration: a C# port of the [Aletheia Lens](https://github.com/Cec1c/Aletheia-Lens) (GPL-3.0) pipeline, using the models that project publishes.
   Thanks also to [hent-AI](https://github.com/natethegreate/hent-AI), [DeepCreamPy](https://github.com/cookieY/DeepCreamPy), and [Mask R-CNN](https://github.com/matterport/Mask_RCNN).
 - Erasing text on patterns: a C# port of the shift-map inpainting in the xphoto module of [OpenCV](https://github.com/opencv/opencv_contrib) (3-clause BSD).

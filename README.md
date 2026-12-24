@@ -59,7 +59,8 @@
 번역본의 말풍선을 옮기려면 원고(무검열판)를 목록에 올리고 **💬 번역** 카드의 **📚**에서 번역본 폴더를 고른 뒤 시작해요.
 번역본의 검열 자국은 검열 감지기로 찾아 빼고 가져와요. 채색과는 같이 못 써요.
 
-원본 언어(일본어·중국어)·번역 언어(한국어·영어)·번역기·글꼴은 **⚙ 설정**에서, 화면 언어(한국어·English·日本語)는 **⚙ 설정 → ℹ 정보**에서 골라요.
+원본 언어(일본어·중국어·자동)·번역 언어(한국어·영어)·번역기·글꼴은 **⚙ 설정**에서, 화면 언어(한국어·English·日本語)는 **⚙ 설정 → ℹ 정보**에서 골라요.
+원본 언어를 자동으로 두면 작업을 시작할 때 원고를 몇 쪽 읽어 일본어인지 중국어인지 가려요.
 
 ## ComfyUI를 쓰는 분께
 
@@ -70,7 +71,7 @@
 
 - 글자 읽기: [manga-ocr-nar-small](https://huggingface.co/muscgab/manga-ocr-nar-small) — **모델 가중치는 CC BY-NC-SA 4.0(비영리)** 이에요. NekoManga는 비영리 개인 프로젝트라 그 조건대로 바꾸지 않고 모델 릴리스에 다시 올려 두었어요(라이선스·고지 포함).
   상업적으로 쓰려면 **⚙ 설정 → 💬 번역 → 글자 읽기 엔진**에서 [Hayai OCR](https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova)(Apache-2.0)을 고르세요.
-- 중국어 글자 읽기: [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga)(Apache-2.0) — 원본 언어를 중국어로 고른 뒤 **⚙ 설정 → 📦 구성요소**에서 받아요(22MB).
+- 중국어 글자 읽기: [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga)(Apache-2.0) — 원본 언어를 중국어나 자동으로 고른 뒤 **⚙ 설정 → 📦 구성요소**에서 받아요(22MB).
 - 검열 감지·기본 복원: [Aletheia Lens](https://github.com/Cec1c/Aletheia-Lens)(GPL-3.0)의 처리 과정을 C#으로 옮기고 그 모델을 받아 써요.
   바탕이 된 [hent-AI](https://github.com/natethegreate/hent-AI) · [DeepCreamPy](https://github.com/cookieY/DeepCreamPy) · [Mask R-CNN](https://github.com/matterport/Mask_RCNN)에도 감사드려요.
 - 무늬 위 글자 지우기: [OpenCV](https://github.com/opencv/opencv_contrib) xphoto 모듈의 shift-map 인페인팅을 C#으로 옮겨 써요(3-clause BSD).

@@ -70,8 +70,8 @@ public class ComponentInstaller(AppSettings settings)
         : ComponentCatalog.All.Where(c => c.HasDeps && File.Exists(Resolve(c.Probe)) && !File.Exists(DepsMarker(c))).ToList();
 
     /// <summary>받을 대상인지 봄</summary>
-    /// <returns>채색 전용은 채색을 켰을 때만, OCR 모델은 쓰는 엔진 것만, 효과음 자리 찾기 모델은 Carrot 방식일 때만 true</returns>
-    public bool IsWanted(Component c) => (!c.ColorOnly || settings.InstallColor) && (c.Ocr == null || c.Ocr == settings.OcrEngineInUse) && (!c.SfxOnly || settings.SfxFlowInUse);
+    /// <returns>채색 전용은 채색을 켰을 때만, OCR 모델은 쓰는 엔진 것만 (원본 언어가 자동이면 중국어용도), 효과음 자리 찾기 모델은 Carrot 방식일 때만 true</returns>
+    public bool IsWanted(Component c) => (!c.ColorOnly || settings.InstallColor) && (c.Ocr == null || settings.UsesOcr(c.Ocr)) && (!c.SfxOnly || settings.SfxFlowInUse);
 
     /// <summary>설치 안 된 구성요소 전부</summary>
     public IReadOnlyList<Component> Missing() =>

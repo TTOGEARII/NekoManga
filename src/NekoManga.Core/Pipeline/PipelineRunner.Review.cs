@@ -241,7 +241,8 @@ public partial class PipelineRunner
             // 채색 뒤 그림(base)에서 시작하는 장은 그 그림이 이미 글을 지운 것이고, 식자한 글이 없는 장은 지운 글도 없다
             eraseAgain = !colorized && lsc is { Blocks.Count: > 0 } && PreHoldsSourceText(workPath, file);
             // 글을 다시 지울 모델(글자 감지·읽기·LaMa)이 없으면 여기서 멈춘다 — 검열을 지우기 전에(재생성은 장마다 몇 분이다. 묶음이면 장 수만큼 헛돈다). 못 지운 채 식자하면 원문 위에 번역이 겹친다
-            if (eraseAgain && TranslatePageOverride == null && !new EmbeddedTranslator(settings, _onnx).IsReady) throw new FileNotFoundException(EraseAgainNeedsModels);
+            // 원본 언어가 자동이면 그 장을 읽었던 언어의 엔진을 봄 (EraseAgainAsync와 같은 가리기)
+            if (eraseAgain && TranslatePageOverride == null && !new EmbeddedTranslator(SourceLanguage.Pin(settings, lsc?.Blocks ?? []), _onnx).IsReady) throw new FileNotFoundException(EraseAgainNeedsModels);
         }
         catch { mask?.Dispose(); throw; }
         RunContext cx;

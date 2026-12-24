@@ -726,11 +726,12 @@
                                     <UniformGrid Columns="2" Rows="1">
                                         <DockPanel Style="{StaticResource SetRow}">
                                             <TextBlock Text="원본 언어" Style="{StaticResource SetLabel}"/>
-                                            <!-- 중국어면 전용 OCR 엔진(PpOcr)으로 바뀜 -->
+                                            <!-- 중국어면 전용 OCR 엔진(PpOcr)으로 바뀜, 자동이면 작업마다 원고를 읽어 둘 가운데 하나로 가림 -->
                                             <ComboBox x:Name="CmbSource" MinWidth="150" HorizontalAlignment="Left" SelectionChanged="CmbSource_Changed"
-                                                      ToolTip="만화에 적힌 글의 언어다냥. 중국어는 일본 만화의 중국어 번역본에 맞췄고, 전용 글자 읽기 모델(22MB)을 받아야 한다냥(설정 → 구성요소).">
+                                                      ToolTip="만화에 적힌 글의 언어다냥. 중국어는 일본 만화의 중국어 번역본에 맞췄고, 전용 글자 읽기 모델(22MB)을 받아야 한다냥(설정 → 구성요소).&#10;· 자동은 작업마다 원고를 조금 읽어 일본어·중국어를 가린다냥(전용 모델도 쓴다냥).">
                                                 <ComboBoxItem Content="일본어" Tag="ja"/>
                                                 <ComboBoxItem Content="중국어" Tag="zh"/>
+                                                <ComboBoxItem Content="자동 (일본어·중국어)" Tag="auto"/>
                                             </ComboBox>
                                         </DockPanel>
                                         <DockPanel Style="{StaticResource SetRow}">
@@ -753,6 +754,9 @@
                                     <!-- 원본 언어가 중국어일 때만 보임 -->
                                     <TextBlock x:Name="TxtOcrEngineNote" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,12,3" Visibility="Collapsed"
                                                Text="중국어 원고는 전용 엔진(PP-OCRv6 manga)으로 읽는다냥 — 위 엔진은 일본어 원고에만 쓰인다냥."/>
+                                    <!-- 원본 언어가 자동일 때만 보임 -->
+                                    <TextBlock x:Name="TxtSourceAutoNote" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,12,3" Visibility="Collapsed"
+                                               Text="자동은 작업을 시작할 때 원고를 몇 쪽 읽어 일본어 책인지 중국어 책인지 가린다냥 — 일본어 책은 위 엔진, 중국어 책은 전용 엔진(PP-OCRv6 manga, 모델 22MB)으로 읽는다냥."/>
                                     <!-- 풍선 밖 효과음 (시험 기능): Keep/Replace는 SfxMode, Dialogue는 TranslateBubbleOnly=false (전부 대사로) -->
                                     <DockPanel Style="{StaticResource SetRow}" Margin="0,6,12,3">
                                         <TextBlock Text="풍선 밖 효과음" Style="{StaticResource SetLabel}"/>

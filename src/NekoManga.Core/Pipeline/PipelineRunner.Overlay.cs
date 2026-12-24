@@ -252,7 +252,7 @@ public partial class PipelineRunner
         try
         {
             tr = TranslatePageOverride != null
-                ? TranslatePageOverride(new TranslateCall(done.Path, cx.WorkDir, pg.WorkKey, null, null, false, Only: whole ? null : done.At, Fill: true))
+                ? TranslatePageOverride(new TranslateCall(done.Path, cx.WorkDir, pg.WorkKey, null, null, false, Only: whole ? null : done.At, Fill: true, Source: cx.Source))
                 : await cx.Translator!.TranslatePageAsync(done.Path, cx.WorkDir, status, cx.Ct, pg.WorkKey + ".fill", only: whole ? null : done.At);   // loc:none
         }
         catch (OperationCanceledException) when (cx.Ct.IsCancellationRequested) { throw; }

@@ -230,6 +230,8 @@ internal enum EraseKind { Solid, Texture, Lama }
 public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
 {
     private readonly TextDetector _detector = new(env);
+    // 원문 언어: 만들 때 정함 (원본 언어를 못 가린 '자동'은 일본어로 읽음 — 번역기·글 판정에 '자동'이 안 넘어가게)
+    private readonly string _source = settings.TranslateSourceInUse;
     // 쓰는 엔진 하나만 씀 (모델이 없어도 다른 엔진으로 안 넘어감)
     private readonly ITextRecognizer _ocr = settings.OcrEngineInUse switch
     {
@@ -326,8 +328,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                     if (crops.Count > 0)
                     {
                         status?.Report(Loc.F($"글자 읽는 중이다냥 ({crops.Count}개 말풍선)"));
-                        var texts = await Task.Run(() => ReadTexts(_ocr, crops, settings.TranslateSource), ct);
-                        (blocks, rejected) = SplitRead(readable, texts, settings.TranslateSource);
+                        var texts = await Task.Run(() => ReadTexts(_ocr, crops, _source), ct);
+                        (blocks, rejected) = SplitRead(readable, texts, _source);
                     }
                 }
                 finally
@@ -388,6 +390,14 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         var textMask = page.TextMask;
         return await Task.Run(() => FindTitles(page, page.Blocks,
             d => BubbleSolver.IsInBubble(img, textMask, new Rect(d.X1, d.Y1, d.X2 - d.X1, d.Y2 - d.Y1))), ct);
+    }
+
+    /// <summary>쪽을 읽어 블록마다 읽은 글만 돌려줌 (번역·지우기 안 함 — 원본 언어 가리기가 씀)</summary>
+    /// <returns>읽힌 글 전부 (원문 언어가 아니라 뺀 블록의 글도, 빈 글은 없음)</returns>
+    internal async Task<IReadOnlyList<string>> ReadTextsAsync(string imagePath, CancellationToken ct)
+    {
+        using var page = await ReadPageAsync(imagePath, null, ct);
+        return [.. page.Blocks.Select(b => b.Text), .. page.Rejected.Select(b => b.Text)];
     }
 
     /// <summary>쪽의 제목 묶음을 찾음 — 묶음 둘레의 상자 없는 글자 덩어리(글자 감지가 마스크에만 잡은 제목 글자)도 붙임</summary>
@@ -504,7 +514,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             var bubbleAt = new Dictionary<Rect, bool>();
             bool InBubbleOnce(Rect r) => bubbleAt.TryGetValue(r, out bool inside) ? inside : bubbleAt[r] = BubbleSolver.IsInBubble(img, textMask, r);
             // 무늬를 글로 읽은 블록은 일본어가 아닌 원고에서만 가림 (일본어 원고는 전과 같게)
-            bool patterns = !LangCode.IsJapanese(settings.TranslateSource);
+            bool patterns = !LangCode.IsJapanese(_source);
             var asDrawn = await Task.Run(() => KeepAsDrawn(read, img.Width, img.Height, settings.TranslateBubbleOnly,
                 k => InBubbleOnce(new Rect(read[k].Box.X1, read[k].Box.Y1, read[k].Box.X2 - read[k].Box.X1, read[k].Box.Y2 - read[k].Box.Y1)), patterns), ct);
             var sfxPx = sfxRegions == null ? null : SfxRegionsPx(sfxRegions, img.Width, img.Height);
@@ -871,7 +881,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                             var extra = JobTranslator();
                             var boxes = lateList.Select(l => RectOf(l.Box)).ToList();
                             var opts = DialogueOptions(settings, Glossary.Parse(settings.TranslateGlossary), ContextBefore(_spoken, at, ContextLines), boxes, new Size(img.Width, img.Height), null);
-                            lateTr = await WaitShowingSeconds(TranslateLateAsync(extra, [.. lateList.Select(l => l.Text)], boxes, opts, settings.TranslateSource, settings.TranslateTarget,
+                            lateTr = await WaitShowingSeconds(TranslateLateAsync(extra, [.. lateList.Select(l => l.Text)], boxes, opts, _source, settings.TranslateTarget,
                                 lateCts.Token, lateMarks, lateSfx), DateTime.UtcNow);
                             Lap($"늦은 블록 번역({lateList.Count})");   // loc:none
                         }
@@ -1052,11 +1062,11 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 ct.ThrowIfCancellationRequested();
                 if (crops.Count > 0)
                 {
-                    var texts = await Task.Run(() => ReadTexts(_ocr, crops, settings.TranslateSource), ct);
+                    var texts = await Task.Run(() => ReadTexts(_ocr, crops, _source), ct);
                     for (int i = 0; i < texts.Length; i++)
                     {
                         var b = readable[i];
-                        if (string.IsNullOrWhiteSpace(texts[i]) || !LooksLikeSource(texts[i], settings.TranslateSource)) continue;
+                        if (string.IsNullOrWhiteSpace(texts[i]) || !LooksLikeSource(texts[i], _source)) continue;
                         if (LateBlocks.Accepts(texts[i], new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1), erased.Width, erased.Height)) found.Add((b, texts[i]));
                     }
                 }
@@ -1318,13 +1328,13 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             var opts = DialogueOptions(settings, glossary, recent, boxes, page, pageImage);
             var dialogueMarks = new string[dialogue.Count];
             var dialogueTags = new bool[dialogue.Count];
-            var tr = await TranslateInReadingOrderAsync(translator, dialogue.Select(i => blocks[i].Text).ToList(), boxes, opts, settings.TranslateSource, settings.TranslateTarget, ct, marks: dialogueMarks, sfxTags: dialogueTags);
+            var tr = await TranslateInReadingOrderAsync(translator, dialogue.Select(i => blocks[i].Text).ToList(), boxes, opts, _source, settings.TranslateTarget, ct, marks: dialogueMarks, sfxTags: dialogueTags);
             for (int k = 0; k < dialogue.Count; k++) { result[dialogue[k]] = tr[k]; marks[dialogue[k]] = dialogueMarks[k]; sfxTags[dialogue[k]] = dialogueTags[k]; }
         }
         if (pendingSfx.Count > 0)
         {
             // 효과음엔 확인 표시를 안 붙임 (못 옮긴 효과음은 원문 그대로라 식자되는 글이 없음)
-            var tr = await TranslateCheckedAsync(translator, pendingSfx.Select(i => blocks[i].Text).ToList(), new TranslateOptions(glossary, [], Sfx: true), settings.TranslateSource, settings.TranslateTarget, ct);
+            var tr = await TranslateCheckedAsync(translator, pendingSfx.Select(i => blocks[i].Text).ToList(), new TranslateOptions(glossary, [], Sfx: true), _source, settings.TranslateTarget, ct);
             for (int k = 0; k < pendingSfx.Count; k++) result[pendingSfx[k]] = tr[k];
         }
         return result;
@@ -1756,8 +1766,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         return runs >= 3 && longest <= 2 && (deco.Count >= 2 || (deco.Count >= 1 && latin >= 1));
     }
 
-    /// <summary>무늬 판정에서 없는 셈 치는 글자 (대사에도 나오는 문장부호·하트·늘임표·괄호·가림 동그라미)</summary>
-    private const string PatternSoft = "…‥・･、。，．,.!?！？~〜～♡♥❤♪♫ー「」『』【】（）()○〇●";
+    /// <summary>무늬 판정에서 없는 셈 치는 글자 (대사에도 나오는 문장부호·하트·늘임표·괄호·가림 동그라미). 원본 언어 가리기(SourceLanguage)도 같이 씀</summary>
+    internal const string PatternSoft = "…‥・･、。，．,.!?！？~〜～♡♥❤♪♫ー「」『』【】（）()○〇●";
 
     /// <summary>입력: 제목 묶음·부른 쪽이 고른 것·읽은 블록 수 / 반환: 읽은 블록마다 고른 묶음의 구성원인지</summary>
     internal static bool[] TitleKeepMask(PageTitles titles, TitleKeep keep, int readCount)

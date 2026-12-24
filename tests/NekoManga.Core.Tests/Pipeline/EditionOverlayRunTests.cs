@@ -1255,6 +1255,94 @@ public class EditionOverlayRunTests
         Assert.Empty(LetterSidecar.Load(PipelineRunner.OutputPathFor(s, a))!.Blocks);
     }
 
+    // ── 원본 언어 '자동': 번역본 가져오기는 못 가져온 글을 번역해 넣을 때만 글자를 읽음 — 그때만 가림 ──
+
+    [Fact]
+    public async Task Run_AutoSource_TheLeftoverIsTranslatedInTheLanguageTheJobSaw()
+    {
+        using var t = new TempDir();
+        var a = BarPair(t);
+        var s = Settings(t, t.At("ko"));
+        s.TranslateSource = "auto";
+        var seen = new List<PipelineRunner.TranslateCall>();
+        var read = new List<string>();
+        using var runner = Runner(s, t);
+        runner.SourceReadOverride = f => { read.Add(f); return ["你在干什么啊", "我不知道你在说什么"]; };
+        runner.TranslatePageOverride = call => FillStub(call, seen);
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        Assert.Equal([a], read);
+        Assert.Equal("zh", Assert.Single(seen).Source);
+        Assert.Equal("원본 언어를 중국어로 봤다냥", runner.SourceNote);
+        Assert.Equal("auto", s.TranslateSource);
+    }
+
+    [Fact]
+    public async Task Run_AutoSource_WithTheFillTurnedOff_ReadsNothing()
+    {
+        using var t = new TempDir();
+        var a = BarPair(t);
+        var s = Settings(t, t.At("ko"));
+        s.TranslateSource = "auto";
+        s.EditionFillTranslate = false;
+        using var runner = Runner(s, t);
+        runner.SourceReadOverride = _ => throw new InvalidOperationException("읽으면 안 됨");
+        runner.TranslatePageOverride = call => FillStub(call, []);
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(a).Error);
+        Assert.Null(runner.SourceNote);
+    }
+
+    [Fact]
+    public async Task Run_AutoSource_WithoutTheReadingModels_LeavesTheTextInItsLanguage_LikeWithoutAnEngine()
+    {
+        // 가릴 엔진의 모델이 없어도 가져오기는 돎 (못 가져온 글은 원문으로 두고 알림 — 엔진이 없을 때와 같게)
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageA(textSeed: 1));
+        var lone = Save(t.At("vol1", "02.png"), PageB(textSeed: 2));
+        Save(t.At("ko", "k.png"), PageA(textSeed: 11));
+        var s = Settings(t, t.At("ko"));
+        s.TranslateSource = "auto";
+        using var runner = Runner(s, t);
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a, lone], log, CancellationToken.None);
+
+        Assert.Null(log.FinalOf(lone).Error);
+        Assert.Contains("못 옮긴 글을 번역하지 못해 원문으로 뒀다냥 — 원본 언어 '자동'에 쓸 글자 읽기 모델이 아직 없다냥", log.FinalOf(lone).Stage);
+        Assert.Null(runner.SourceNote);
+    }
+
+    [Fact]
+    public async Task Run_AutoSource_TheFillEngineIsTheOneOfTheLanguageTheJobSaw()
+    {
+        // 중국어로 가린 작업은 중국어용 엔진이 있으면 못 가져온 글을 번역하러 감 (고른 일본어 엔진의 모델이 없어도) — 가짜 모델이라 그 쪽의 번역은 실패
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageA(textSeed: 1));
+        var lone = Save(t.At("vol1", "02.png"), PageB(textSeed: 2));
+        Save(t.At("ko", "k.png"), PageA(textSeed: 11));
+        var s = Settings(t, t.At("ko"));
+        s.TranslateSource = "auto";
+        s.OnnxGpu = "Off";
+        foreach (var file in new[] { NekoManga.Core.Engine.TextDetector.ModelFile, LamaInpainter.ModelFile }.Concat(PpOcr.Files))
+            WriteBytesFile(Path.Combine(s.RuntimeRoot, "models", file), 64);
+        using var runner = Runner(s, t);
+        runner.SourceReadOverride = _ => ["你在干什么啊", "我不知道你在说什么"];
+        var log = new ProgressLog();
+
+        await runner.RunAsync([a, lone], log, CancellationToken.None);
+
+        // 엔진을 만들어 번역하러 갔다가 (가짜 모델이라) 그 쪽의 번역만 실패 — 엔진이 없다는 알림이 아님
+        Assert.Contains("못 옮긴 글을 번역하지 못해 원문으로 뒀다냥", log.FinalOf(lone).Stage);
+        Assert.DoesNotContain(log.Items, p => (p.Stage + p.Error).Contains("모델이 아직 없다냥"));
+    }
+
     [Fact]
     public async Task Run_WhenTheTranslationOfTheLeftoverFails_ThatPageKeepsTheBroughtText_AndSaysWhy()
     {

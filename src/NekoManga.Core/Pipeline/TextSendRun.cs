@@ -141,6 +141,8 @@ public sealed partial class TextSendRun
                 tally.Stop(Loc.T("그림을 보내기 전에 가릴 곳을 먼저 확인해야 한다냥 — 다시 시작해 줘냥."));
                 return tally.Outcome();
             }
+            // 원본 언어가 자동이면 이 화를 읽었던 언어로 요청함 (식자 정보의 원문으로 가림 — 못 가리면 ChatGPT가 글자를 보고 가림)
+            s = SourceLanguage.Pin(s, chapter.Select(p => p.OutPath));
             var (translated, halt) = await TranslateAsync(s, chapter, sends, options, tally, status, ct);
             // 로그인·한도·준비 실패면 그리지 않음
             if (!halt && translated.Count > 0) await FinishAsync(s, sends, translated, options, tally, status, ct);

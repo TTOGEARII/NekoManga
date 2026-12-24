@@ -806,4 +806,10 @@ internal static class LangCode
 
     /// <summary>일본어인지</summary>
     internal static bool IsJapanese(string? code) => Primary(code) == "ja";
+
+    /// <summary>원문 언어를 작업마다 가리는 값 (설정의 '자동')</summary>
+    internal const string Auto = "auto";
+
+    /// <summary>원문 언어를 작업마다 가리는 값인지</summary>
+    internal static bool IsAuto(string? code) => Primary(code) == Auto;
 }

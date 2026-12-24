@@ -45,8 +45,11 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="Only">번역할 자리만 정해 준 부름이면 그 자리 (번역본에서 못 가져온 글), 쪽 전체면 null</param>
     /// <param name="Fill">번역본에서 못 가져온 글을 번역해 넣는 부름인지</param>
     /// <param name="Titles">찾은 제목 묶음을 받아 원문 그대로 둘 것을 고르는 함수, 안 고르는 부름이면 null</param>
+    /// <param name="Source">원본 언어가 '자동'일 때 가린 언어 (엔진이 그 언어로 읽음), 직접 고른 작업·못 가린 장이면 null</param>
     internal sealed record TranslateCall(string Work, string WorkDir, string Key, IReadOnlyList<TextBlockInfo>? Previous, string? Next, bool EraseOnly, int Order = -1, IReadOnlyList<Rect2d>? Sfx = null,
-        IReadOnlyList<Rect>? Only = null, bool Fill = false, Func<PageTitles, TitleKeep>? Titles = null);
+        IReadOnlyList<Rect>? Only = null, bool Fill = false, Func<PageTitles, TitleKeep>? Titles = null, string? Source = null);
+    /// <summary>시험용: 원본 언어를 가릴 때의 쪽 읽기를 모델 없이 갈아 끼움 (원고 쪽 → 블록마다 읽은 글)</summary>
+    internal Func<string, IReadOnlyList<string>>? SourceReadOverride { get; set; }
     /// <summary>시험·하네스용: Codex가 준비됐는지를 갈아 끼움 (작업 하나 동안 한 번 물음), null이면 설치·홈 확인</summary>
     internal static Func<bool>? CodexReadyOverride { get; set; }
     /// <summary>Codex가 준비됐는지 — 설치돼 있고 로그인 자리가 있음 (설정 사본으로 도는 시험·하네스는 없음)</summary>
@@ -73,6 +76,11 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     public Action<string>? ColorRefTagsCached { get; set; }
     /// <summary>마지막 작업의 번역기 요약 (무료 돌려쓰기가 쓴 서비스·빠진 서비스). 없으면 null</summary>
     public string? TranslatorNote { get; private set; }
+    /// <summary>마지막 작업이 원본 언어를 가린 결과의 알림 글 (원본 언어가 '자동'인 작업만, 아니면 null)</summary>
+    public string? SourceNote { get; private set; }
+    /// <summary>원본 언어 '자동'이 표본을 뽑을 책의 쪽 전부 (차례대로). 없으면 이번 작업의 쪽</summary>
+    /// <remarks>멈췄다 이어서 하는 작업은 남은 쪽만 받음 — 그 몇 쪽으로 다시 가리면 앞에서 돌린 쪽과 다른 언어가 될 수 있어 메인 창이 목록 전체를 넘김</remarks>
+    public IReadOnlyList<string>? SourceBook { get; set; }
     /// <summary>시험용: 작업 폴더를 %AppData% 대신 이 폴더 아래에 만듦 (사용자 폴더를 안 건드리게)</summary>
     internal string? WorkRootOverride { get; set; }
     /// <summary>시험용: 가장 최근에 준비한 작업의 폴더 경로 (중간 그림을 처음 쓸 때 생겨서 아무 단계도 안 돌면 없음)</summary>
@@ -123,6 +131,10 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         public EmbeddedTranslator? Translator;
         /// <summary>이번 실행이 번역을 하는지 (번역 엔진이 있거나 시험 대역이 있음)</summary>
         public bool Translate;
+        /// <summary>원본 언어가 '자동'인 작업이 가린 언어 (직접 고른 작업·안 가린 실행은 null)</summary>
+        public string? Source;
+        /// <summary>원본 언어가 '자동'일 때 글을 다시 지우는 엔진 (장마다 가린 언어별로 하나씩)</summary>
+        public readonly Dictionary<string, EmbeddedTranslator> Erasers = [];
         /// <summary>이번 실행이 효과음 Carrot 방식인지 (번역 + SfxFlowInUse, 다시 렌더링은 아님) — 쪽마다 효과음 자리를 찾아 기록하고 대사에서 뺌</summary>
         public bool SfxFlow;
         /// <summary>기록이 있어도 효과음 자리를 다시 찾는지 ('효과음 다시 찾기')</summary>
@@ -182,6 +194,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     private async Task RunCoreAsync(IReadOnlyList<string> files, IProgress<PageProgress> progress, CancellationToken ct)
     {
         if (files.Count == 0) return;
+        SourceNote = null;
         var pathSettings = settings.ShallowClone();   // 결과 경로는 지금의 출력 폴더로 (준비 중 설정 창에서 바꿔도 이 작업은 시작 때 폴더에 씀)
         var cx = await PrepareAsync(files, progress, needTranslator: settings.EnableTranslate, ct);
         cx.PathSettings = pathSettings;
@@ -272,6 +285,42 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         return copy;
     }
 
+    /// <summary>원본 언어 '자동'을 이번 작업의 언어로 정함: 원고에서 고르게 뽑은 쪽을 중국어용 엔진으로 읽어 일본어·중국어를 가림 (사용자 결정)</summary>
+    /// <remarks>가리는 데 쓴 세션은 따로 열고 닫음 — 작업의 세션이 가릴 때의 GPU·CPU 판정으로 굳지 않게</remarks>
+    /// <returns>가린 언어를 넣은 설정 사본 (가릴 글이 모자라면 일본어). 읽을 길이 없는 시험 대역이면 받은 설정 그대로, 읽을 엔진의 모델이 없으면 null</returns>
+    /// <exception cref="OperationCanceledException">멈춤</exception>
+    private async Task<AppSettings?> SourcedAsync(IReadOnlyList<string> files, IProgress<PageProgress> progress, CancellationToken ct)
+    {
+        OnnxEnv? env = null;
+        try
+        {
+            Func<string, CancellationToken, Task<IReadOnlyList<string>>> read;
+            if (SourceReadOverride is { } fake) read = (file, _) => Task.FromResult(fake(file));
+            else if (TranslatePageOverride != null) return settings;
+            else
+            {
+                env = new OnnxEnv(settings) { JobUsesComfy = _onnx.JobUsesComfy };
+                var probe = new EmbeddedTranslator(settings.WithSource(SourceLanguage.Chinese), env);
+                if (!probe.IsReady) return null;
+                read = probe.ReadTextsAsync;
+            }
+            Report(progress, files, Loc.T("원본 언어를 가리는 중이다냥…"), 3);
+            // 이어서 하는 작업은 책 전체에서 뽑음 (남은 쪽만으로 가리면 앞에서 돌린 쪽과 달라질 수 있음)
+            var found = await SourceLanguage.DetectAsync(SourceBook ?? files, read, ct);
+            SourceNote = found switch
+            {
+                { Lang: SourceLanguage.Chinese } => Loc.T("원본 언어를 중국어로 봤다냥"),
+                { Lang: SourceLanguage.Japanese } => Loc.T("원본 언어를 일본어로 봤다냥"),
+                // 뽑은 쪽을 하나도 못 읽음 (글이 모자란 것과 다른 일)
+                { Pages: 0 } => Loc.T("원본 언어를 가릴 쪽을 읽지 못해 일본어로 본다냥"),
+                _ => Loc.T("원본 언어를 가릴 글이 모자라 일본어로 본다냥"),
+            };
+            Report(progress, files, SourceNote, 4);
+            return settings.WithSource(found.Lang ?? SourceLanguage.Japanese);
+        }
+        finally { env?.Dispose(); }
+    }
+
     /// <summary>효과음 자리 찾기 모델이 없으면 받음 (작업 준비 — 묻지 않음)</summary>
     /// <exception cref="InvalidOperationException">못 받음 (다시 시작하면 이어받음)</exception>
     /// <exception cref="OperationCanceledException">멈춤</exception>
@@ -321,7 +370,12 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         (_textRegenFailStreak, _textRegenGaveUp) = (0, false);   // 글자 자리 다시 그리기의 '이어진 실패'는 작업마다 다시 셈
         // 번역본 가져오기는 번역 엔진 없이 글자 감지기만 씀
         bool overlay = needTranslator && settings.UsesTranslatedEdition;
-        var translator = needTranslator && !overlay && TranslatePageOverride == null ? new EmbeddedTranslator(TranslatorSettings(settings), _onnx) : null;
+        // 원본 언어가 자동이면 번역 엔진을 만들기 전에 원고를 조금 읽어 가림 (가린 언어는 이 실행의 설정 사본에만 넣음)
+        var sourced = settings;
+        if (needTranslator && !overlay && settings.SourceIsAuto)
+            sourced = await SourcedAsync(files, progress, ct)
+                ?? throw new FileNotFoundException(Loc.T("원본 언어 '자동'에 쓸 글자 읽기 모델이 아직 없다냥 — 설정 → 구성요소에서 받아 줘냥."));
+        var translator = needTranslator && !overlay && TranslatePageOverride == null ? new EmbeddedTranslator(TranslatorSettings(sourced), _onnx) : null;
         var lama = new LamaInpainter(_onnx);
 
         bool comfyRegen = settings.EnableDecensor && settings.DecensorMode == "ComfyRegen";
@@ -347,11 +401,17 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             // 검열 감지기는 있으면 씀 (규칙이 그만두려는 조각을 다시 봄) — 없어도 시작함
             if (OverlayCensorOverride == null && new Engine.AletheiaDetector(_onnx) is { IsReady: true } censorDetector) overlayCensor = censorDetector;
             // 못 가져온 대사를 번역해 넣을 엔진: 없어도 시작함 (그 글은 원문으로 두고 알림)
-            if (settings.EditionFillTranslate && TranslatePageOverride == null)
+            if (settings.EditionFillTranslate)
             {
-                var fillEngine = new EmbeddedTranslator(FillSettings(settings), _onnx);
-                if (fillEngine.IsReady) translator = fillEngine;
-                else fillMissing = Loc.T("번역 엔진 모델이 아직 없다냥");
+                // 원본 언어가 자동이면 그 글을 읽을 언어를 가림 (가릴 엔진의 모델이 없으면 엔진이 없는 것과 같게)
+                var fill = settings.SourceIsAuto ? await SourcedAsync(files, progress, ct) : settings;
+                sourced = fill ?? settings;
+                if (TranslatePageOverride == null)
+                {
+                    var fillEngine = fill == null ? null : new EmbeddedTranslator(FillSettings(fill), _onnx);
+                    if (fillEngine is { IsReady: true }) translator = fillEngine;
+                    else fillMissing = fill == null ? Loc.T("원본 언어 '자동'에 쓸 글자 읽기 모델이 아직 없다냥") : Loc.T("번역 엔진 모델이 아직 없다냥");
+                }
             }
             // 쪽 짝짓기는 한 번만, 같은 쪽이 없으면 다른 책이라 시작 안 함
             var edition = donors;
@@ -387,6 +447,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             Progress = progress,
             Translator = translator,
             Translate = needTranslator,
+            Source = settings.SourceIsAuto && !sourced.SourceIsAuto ? sourced.TranslateSource : null,
             SfxFlow = needTranslator && settings.SfxFlowInUse,
             SfxRefind = needTranslator && settings.SfxFlowInUse && settings.SfxRefind,
             // 제목·그림 속 글 후보는 원고에서 번역하고 Codex가 준비된 작업만 기록 (아니면 번역기도 지금 그대로)
@@ -860,7 +921,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         try
         {
             tr = TranslatePageOverride != null
-                ? TranslatePageOverride(new TranslateCall(work, cx.WorkDir, pg.WorkKey, previous, next, false, i, sfx, Titles: titles))
+                ? TranslatePageOverride(new TranslateCall(work, cx.WorkDir, pg.WorkKey, previous, next, false, i, sfx, Titles: titles, Source: cx.Source))
                 : await cx.Translator!.TranslatePageAsync(work, cx.WorkDir, status, cx.Ct, pg.WorkKey, next, previous, order: i, sfxRegions: sfx, titleKeep: titles);   // 쪽의 차례 (쪽마다 검토하면 번역이 차례대로 안 돌아, 앞 쪽 문맥을 차례로 고름)
         }
         catch (OperationCanceledException) when (cx.Ct.IsCancellationRequested) { throw; }   // 사용자 취소만 작업 전체를 멈춤
@@ -918,10 +979,13 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         var name = pg.File;
         var status = new Progress<string>(m => cx.Progress.Report(new(name, m, 55)));
         PageTranslation tr;
-        if (TranslatePageOverride != null) tr = TranslatePageOverride(new TranslateCall(work, cx.WorkDir, pg.WorkKey, pg.Blocks, null, true));
+        // 원본 언어가 자동이면 그 장을 읽었던 언어를 식자 정보의 원문으로 가림 (못 가리면 설정 그대로 — 엔진이 일본어로 읽음)
+        var pinned = SourceLanguage.Pin(settings, pg.Blocks);
+        if (TranslatePageOverride != null)
+            tr = TranslatePageOverride(new TranslateCall(work, cx.WorkDir, pg.WorkKey, pg.Blocks, null, true, Source: ReferenceEquals(pinned, settings) ? null : pinned.TranslateSource));
         else
         {
-            var eraser = cx.Translator ??= new EmbeddedTranslator(settings, _onnx);
+            var eraser = Eraser(cx, pinned);
             if (!eraser.IsReady) throw new FileNotFoundException(EraseAgainNeedsModels);   // 다시 렌더링이 시작 전에 먼저 보므로 (RedoPageAsync) 여기는 그 사이 모델이 사라진 경우
             tr = await eraser.TranslatePageAsync(work, cx.WorkDir, status, cx.Ct, pg.WorkKey, eraseFor: pg.Blocks);
         }
@@ -934,6 +998,15 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             else if (await TextRegenFileAsync(cx.Client, cx.ComfyOutputDir, tr.InpaintedPath, tr.RegenMaskPath, i, cx.Ct, status, tr.RegenBlocks) is { } regenWarn) Warn(cx, pg, regenWarn);
         }
         return tr.InpaintedPath;
+    }
+
+    /// <summary>글을 다시 지울 엔진 — 실행에서 한 번 만들어 같이 씀 (원본 언어가 자동이면 가린 언어마다 하나)</summary>
+    /// <param name="pinned">그 장의 언어를 넣은 설정 (<see cref="SourceLanguage.Pin(AppSettings, IEnumerable{TextBlockInfo})"/> — 안 가렸으면 러너의 설정 그대로)</param>
+    private EmbeddedTranslator Eraser(RunContext cx, AppSettings pinned)
+    {
+        if (ReferenceEquals(pinned, settings)) return cx.Translator ??= new EmbeddedTranslator(settings, _onnx);
+        if (!cx.Erasers.TryGetValue(pinned.TranslateSource, out var eraser)) cx.Erasers[pinned.TranslateSource] = eraser = new EmbeddedTranslator(pinned, _onnx);
+        return eraser;
     }
 
     /// <summary>글을 다시 지워야 하는데 번역 모델이 없을 때의 안내 글</summary>

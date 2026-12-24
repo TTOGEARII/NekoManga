@@ -39,6 +39,16 @@ public class ComponentFeatureTests
     }
 
     [Fact]
+    public void ForFeature_AutoSource_TakesTheChosenOcrAndTheChineseOcr()
+    {
+        // 원본 언어가 자동이면 작업마다 가려서 둘 다 씀
+        var s = new AppSettings { OcrEngine = "Hayai", TranslateSource = "auto" };
+
+        Assert.Equal(["model-ctd", "model-lama", "model-hayai-prefill", "model-hayai-decode", "model-hayai-pos", "model-hayai-tokenizer", "model-ppocr-det", "model-ppocr-rec", "model-ppocr-dict"],
+            Ids(InstallFeature.Translate, s));
+    }
+
+    [Fact]
     public void ForFeature_KeepsInstallOrder_AndComfyBeforeItsNodes()
     {
         var all = ComponentCatalog.All.ToList();

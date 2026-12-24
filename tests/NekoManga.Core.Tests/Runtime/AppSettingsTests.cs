@@ -105,6 +105,8 @@ public class AppSettingsTests
     [InlineData("zh", "zh")]
     [InlineData("ja", "ja")]
     [InlineData("en", "en")]       // 모르는 원문 언어는 손대지 않음 (손으로 적은 값)
+    [InlineData("auto", "auto")]   // 자동 (작업마다 가림)
+    [InlineData("AUTO", "auto")]
     public void Load_ChineseSourceVariants_BecomeTheOneCodeTheSettingsWindowOffers(string written, string expected)
     {
         // 원문 언어가 중국어면 글자 읽기 엔진이 바뀜 (OcrEngineInUse) — 지역·문자 꼬리표가 붙은 값도 설정 창의 '중국어'로 보이게 한 코드로 맞춤.

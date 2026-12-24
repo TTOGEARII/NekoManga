@@ -124,6 +124,8 @@ public class OcrEngineChoiceTests
     [InlineData("zh-Hans", "Hayai", "PpOcr")]     // 지역·문자 꼬리표가 붙어도
     [InlineData("zho", "NarSmall", "PpOcr")]
     [InlineData("en", "Hayai", "Hayai")]          // 그 밖의 원문 언어는 전과 같이 고른 엔진
+    [InlineData("auto", "NarSmall", "NarSmall")]  // 못 가린 자동은 일본어로 읽음
+    [InlineData("auto", "Hayai", "Hayai")]
     public void OcrEngineInUse_IsTheChineseReaderForChineseSource_OtherwiseTheChosenEngine(string source, string chosen, string expected)
     {
         Assert.Equal(expected, new AppSettings { TranslateSource = source, OcrEngine = chosen }.OcrEngineInUse);
@@ -197,5 +199,105 @@ public class OcrEngineChoiceTests
             Assert.DoesNotContain("fp16", c.Url);
         });
         Assert.Equal(PpOcr.Files.Select(f => "models/" + f), Pp.Select(c => c.Probe));
+    }
+
+    // ── 원본 언어 '자동' (사용자 결정 — 고를 수 있는 선택지): 작업마다 원고를 읽어 일본어·중국어 가운데 하나로 가림. 가리기 전의 '자동'은 일본어로 읽고, 읽기 모델은 둘 다 받아 둠 ──
+
+    [Theory]
+    [InlineData("auto", true)]
+    [InlineData("AUTO", true)]
+    [InlineData("ja", false)]
+    [InlineData("zh", false)]
+    [InlineData("", false)]
+    public void SourceIsAuto_OnlyForTheAutoValue(string source, bool expected)
+    {
+        Assert.Equal(expected, new AppSettings { TranslateSource = source }.SourceIsAuto);
+    }
+
+    [Theory]
+    [InlineData("auto", "ja")]
+    [InlineData("zh", "zh")]
+    [InlineData("ja", "ja")]
+    [InlineData("zh-TW", "zh-TW")]     // 고른 값은 그대로
+    public void TranslateSourceInUse_UnpickedAutoReadsAsJapanese(string source, string expected)
+    {
+        Assert.Equal(expected, new AppSettings { TranslateSource = source }.TranslateSourceInUse);
+    }
+
+    [Theory]
+    [InlineData("auto", "NarSmall", "NarSmall,PpOcr")]
+    [InlineData("auto", "Hayai", "Hayai,PpOcr")]
+    [InlineData("zh", "Hayai", "PpOcr")]
+    [InlineData("ja", "Hayai", "Hayai")]
+    public void UsesOcr_AutoTakesTheChosenEngineAndTheChineseReader(string source, string chosen, string expected)
+    {
+        var s = new AppSettings { TranslateSource = source, OcrEngine = chosen };
+
+        Assert.Equal(expected.Split(','), new[] { "NarSmall", "Hayai", "PpOcr" }.Where(s.UsesOcr));
+    }
+
+    [Fact]
+    public void WithSource_ChangesOnlyTheCopy()
+    {
+        var s = new AppSettings { TranslateSource = "auto", OcrEngine = "Hayai", TranslateTarget = "en" };
+
+        var copy = s.WithSource("zh");
+
+        Assert.NotSame(s, copy);
+        Assert.Equal(("zh", "Hayai", "en"), (copy.TranslateSource, copy.OcrEngine, copy.TranslateTarget));
+        Assert.Equal("auto", s.TranslateSource);
+    }
+
+    [Fact]
+    public void AutoSource_ComputedValues_AreNotWrittenToTheSettingsFile()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(new AppSettings { TranslateSource = "auto" });
+
+        Assert.DoesNotContain("SourceIsAuto", json);
+        Assert.DoesNotContain("TranslateSourceInUse", json);
+        Assert.Contains(@"""TranslateSource"":""auto""", json);
+    }
+
+    [Theory]
+    [InlineData("NarSmall")]
+    [InlineData("Hayai")]
+    public void IsWanted_AutoSource_WantsTheChosenEngineAndTheChineseReader(string chosen)
+    {
+        // 가리기 전에는 어느 쪽일지 몰라 둘 다 받아 둠 (중국어용 엔진은 가리는 데도 씀)
+        using var t = new TempDir();
+        var installer = new ComponentInstaller(new AppSettings { RuntimeRoot = t.At("rt"), OcrEngine = chosen, TranslateSource = "auto" });
+
+        Assert.All(Pp.Concat(ModelsOf(chosen)), c => Assert.True(installer.IsWanted(c)));
+        Assert.All(ModelsOf(chosen == "Hayai" ? "NarSmall" : "Hayai"), c => Assert.False(installer.IsWanted(c)));
+    }
+
+    [Fact]
+    public void MissingEngine_AutoSource_AsksForTheChineseReaderToo()
+    {
+        // 일본어로 쓰던 PC에서 원본 언어를 자동으로 바꾼 경우: 중국어 읽기 모델 셋을 더 받음
+        using var t = new TempDir();
+        var s = new AppSettings { RuntimeRoot = t.At("rt") };
+        var installer = new ComponentInstaller(s);
+        foreach (var c in ComponentCatalog.EngineComponents.Except(Hayai).Except(Pp)) RuntimeTestHelpers.Touch(installer.Resolve(c.Probe));
+        Assert.Empty(installer.MissingEngine());
+
+        s.TranslateSource = "auto";
+
+        Assert.Equal(Pp, installer.MissingEngine());
+    }
+
+    [Fact]
+    public void Translator_UnpickedAuto_IsReadyWithTheChosenEnginesModels()
+    {
+        // 못 가린 자동은 일본어로 읽음 — 고른 엔진의 모델이 있으면 준비된 것 (중국어용 모델만으로는 아님)
+        using var t = new TempDir();
+        var s = new AppSettings { RuntimeRoot = t.At("rt"), TranslateSource = "auto" };
+        using var env = new OnnxEnv(s);
+        foreach (var file in new[] { TextDetector.ModelFile, LamaInpainter.ModelFile }.Concat(PpOcr.Files))
+            RuntimeTestHelpers.Touch(env.ModelPath(file));
+        Assert.False(new EmbeddedTranslator(s, env).IsReady);
+
+        foreach (var file in NarOcr.Files) RuntimeTestHelpers.Touch(env.ModelPath(file));
+        Assert.True(new EmbeddedTranslator(s, env).IsReady);
     }
 }

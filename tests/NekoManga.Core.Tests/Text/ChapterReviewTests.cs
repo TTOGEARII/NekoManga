@@ -512,6 +512,43 @@ public class ChapterReviewTests
         Assert.Equal(rightFirst, user.IndexOf("右右", StringComparison.Ordinal) < user.IndexOf("左左", StringComparison.Ordinal));
     }
 
+    // ── 원본 언어 '자동': 그 화를 읽었던 언어를 식자 정보의 원문으로 가림 ──
+
+    [Theory]
+    [InlineData("你在干什么啊", "Chinese")]
+    [InlineData("なにしてるの", "Japanese")]
+    [InlineData("ABC", "Japanese")]       // 못 가리면 일본어로
+    public async Task RunOnResults_AutoSource_TellsTheModelTheLanguageThePagesWereReadIn(string read, string expected)
+    {
+        using var t = new TempDir();
+        var s = Settings();
+        s.TranslateSource = "auto";
+        var page = MakePage(t, "p1", s, "ko", B(100, 100, read, "왼쪽"), B(400, 100, read, "오른쪽"));
+        var model = new Model("NONE");
+
+        await ChapterReview.RunOnResultsAsync(model, [page], s, null, CancellationToken.None);
+
+        Assert.Contains($"translated from {expected} one page at a time", Assert.Single(model.Asked).System);
+        Assert.Equal("auto", s.TranslateSource);
+    }
+
+    [Theory]
+    [InlineData("左左左左", "右右右右")]   // 한자뿐인 글 → 중국어로 가림
+    [InlineData("LEFT", "RIGHT")]          // 못 가림 → 일본어로 봄
+    public async Task RunOnResults_AutoSource_ListsTheLinesRightToLeft(string left, string right)
+    {
+        using var t = new TempDir();
+        var s = Settings();
+        s.TranslateSource = "auto";
+        var page = MakePage(t, "p1", s, "ko", B(100, 100, left, "왼쪽"), B(400, 100, right, "오른쪽"));
+        var model = new Model("NONE");
+
+        await ChapterReview.RunOnResultsAsync(model, [page], s, null, CancellationToken.None);
+
+        var user = Assert.Single(model.Asked).User;
+        Assert.True(user.IndexOf(right, StringComparison.Ordinal) < user.IndexOf(left, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task RunOnResults_APageThatCannotBeWritten_IsReported_AndTheOthersStillChange()
     {

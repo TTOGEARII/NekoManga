@@ -355,6 +355,35 @@ public class SfxTranslateRunTests
         Assert.Equal("쾅", Saved(a).Blocks[1].Translation);
     }
 
+    // ── 원본 언어 '자동': 그 화를 읽었던 언어를 식자 정보의 원문으로 가려 요청을 엶 ──
+
+    [Theory]
+    [InlineData("auto", "なにしてるの", "ja")]      // 일본어 책은 일본어를 직접 고른 것과 같은 요청
+    [InlineData("auto", "你在干什么啊", "zh")]
+    [InlineData("auto", "ABC", "auto")]            // 못 가리면 그대로 (ChatGPT가 글자를 보고 가림)
+    [InlineData("zh", "なにしてるの", "zh")]        // 직접 고른 설정은 그대로
+    public async Task Run_AutoSource_StartsTheTranslatorWithTheLanguageTheChapterWasReadIn(string source, string read, string expected)
+    {
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001")] });
+        var record = LetterSidecar.LoadRecord(a.OutPath)!;
+        (record with { Blocks = [record.Blocks[0] with { SourceText = read }] }).Save(a.OutPath);
+        var s = Settings(t);
+        s.TranslateSource = source;
+        AppSettings? given = null;
+        var run = new SfxTranslateRun
+        {
+            TranslatorOverride = (got, _) => { given = got; return Task.FromResult<ISfxPageTranslator>(new FakeTranslator()); },
+            EraserOverride = _ => throw new InvalidOperationException("지우기를 부르면 안 됨"),
+        };
+
+        var outcome = await run.RunAsync(s, [a], SfxReviewDraft.Build([a]).Commit(), new SfxRunOptions(false), null, CancellationToken.None);
+
+        Assert.Equal(SfxRunState.Completed, outcome.State);
+        Assert.Equal(expected, given!.TranslateSource);
+        Assert.Equal(source, s.TranslateSource);
+    }
+
     private static SfxMaskStroke MaskRect(double x1, double y1, double x2, double y2) => new(SfxMask.Rectangle, [new(x1, y1), new(x2, y2)]);
 
     private static SfxRunOptions Approved(SfxPageRef page, params SfxMaskStroke[] strokes) =>

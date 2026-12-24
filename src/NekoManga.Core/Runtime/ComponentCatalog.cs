@@ -380,12 +380,12 @@ public static class ComponentCatalog
 
     /// <summary>기능 하나를 쓰는 데 받아야 하는 구성요소 (준비 창의 기능 단추)</summary>
     /// <param name="feature">기능</param>
-    /// <param name="s">설정 — 글자 읽기 모델은 지금 쓰는 엔진 것 (중국어 원고면 중국어용)</param>
+    /// <param name="s">설정 — 글자 읽기 모델은 지금 쓰는 엔진 것 (중국어 원고면 중국어용, 원본 언어가 자동이면 둘 다)</param>
     /// <returns>설치 순서대로. 설치 여부·'채색도 설치' 같은 받기 설정은 안 봄</returns>
     public static IReadOnlyList<Component> ForFeature(InstallFeature feature, AppSettings s)
     {
         // 번역·식자: 글자 감지 + 쓰는 글자 읽기 엔진 + 글자 지움
-        Component[] translate = [ModelCtd, ModelLama, .. All.Where(c => c.Ocr == s.OcrEngineInUse)];
+        Component[] translate = [ModelCtd, ModelLama, .. All.Where(c => c.Ocr != null && s.UsesOcr(c.Ocr))];
         Component[] comfy = [SevenZip, ComfyPortable];
         Component[] need = feature switch
         {

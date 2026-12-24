@@ -378,7 +378,7 @@ public class AppSettings
     /// Hayai를 고를 수 있게 한 것은 사용자 결정
     /// </remarks>
     public string OcrEngine { get; set; } = "NarSmall";
-    /// <summary>원문 언어 코드 "ja"·"zh" (zh면 전용 OCR 엔진)</summary>
+    /// <summary>원문 언어 코드 "ja"·"zh"·"auto" (zh면 전용 OCR 엔진, auto면 작업마다 원고를 읽어 둘 가운데 하나로 가림 — 사용자 결정)</summary>
     public string TranslateSource { get; set; } = "ja";
     public string TranslateTarget { get; set; } = "ko";
     public string DeepLApiKey { get; set; } = "";
@@ -605,6 +605,8 @@ public class AppSettings
         TranslateSource = TranslateSource switch { "日本語" => "ja", "English" => "en", "简体中文" => "zh", _ => TranslateSource };
         // 중국어는 꼬리표가 붙어도 "zh" 하나로
         if (Engine.LangCode.IsChinese(TranslateSource)) TranslateSource = "zh";
+        // 자동도 설정 창의 값 하나로
+        if (Engine.LangCode.IsAuto(TranslateSource)) TranslateSource = Engine.LangCode.Auto;
         TranslateTarget = TranslateTarget switch { "한국어" => "ko", "English" => "en", _ => TranslateTarget };   // loc:none
         // Papago 등 옛 BT 엔진은 Google로 (DeepSeek·Grok·Ollama·Nvidia는 유효)
         if (TranslateEngine is not ("Google" or "DeepL" or "DeepSeek" or "Grok" or "Ollama" or "Nvidia")) TranslateEngine = "Google";
@@ -814,6 +816,24 @@ public class AppSettings
     /// <remarks>고르는 엔진 셋은 일본어 전용임</remarks>
     [JsonIgnore]
     public string OcrEngineInUse => Engine.LangCode.IsChinese(TranslateSource) ? "PpOcr" : OcrEngine;
+    /// <summary>원문 언어를 작업마다 가리는 설정인지 ('자동')</summary>
+    [JsonIgnore]
+    public bool SourceIsAuto => Engine.LangCode.IsAuto(TranslateSource);
+    /// <summary>글자를 읽고 번역할 때의 원문 언어 (가리지 못한 '자동'은 일본어로 봄)</summary>
+    /// <remarks>가린 언어는 작업이 설정 사본에 넣음 (<see cref="WithSource"/>) — 설정 파일에는 '자동' 그대로</remarks>
+    [JsonIgnore]
+    public string TranslateSourceInUse => SourceIsAuto ? "ja" : TranslateSource;
+    /// <summary>이 설정이 그 글자 읽기 엔진을 쓰는지 (자동이면 고른 엔진과 중국어용 엔진 둘 다 — 가리기 전에는 어느 쪽일지 모름)</summary>
+    /// <param name="engine">엔진 이름 (구성요소의 Ocr)</param>
+    public bool UsesOcr(string engine) => engine == OcrEngineInUse || (SourceIsAuto && engine == "PpOcr");
+    /// <summary>원문 언어만 바꾼 사본</summary>
+    /// <param name="lang">원문 언어 코드</param>
+    public AppSettings WithSource(string lang)
+    {
+        var copy = ShallowClone();
+        copy.TranslateSource = lang;
+        return copy;
+    }
     /// <summary>글자 자리 다시 그리기가 실제로 쓰는 ControlNet. 글자용 칸이 비었으면 재생성 것</summary>
     [JsonIgnore]
     public string TextRegenControlNetInUse => string.IsNullOrWhiteSpace(TextRegenControlNet) ? RegenControlNet : TextRegenControlNet.Trim();
