@@ -818,6 +818,35 @@ public class TextRendererTests
     }
 
     [Theory]
+    [InlineData("HHHHHH", new[] { "HHHHHH" })]
+    [InlineData("HHHHHH\nHH", new[] { "HHHHHH", "HH" })]
+    [InlineData("HHHHHH\n\nHH", new[] { "HHHHHH", "", "HH" })]
+    public void DrawnLines_WordKeptWholeBeyondThePlace_AddsNoEmptyLine(string text, string[] expected)
+    {
+        // 자리보다 넓은 어절을 통째로 둔 뒤 빈 줄이 붙으면 안 됨 (직접 넣은 빈 줄만 남음)
+        using var page = SolidPage(600, 800);
+        var b = Manual(250, 300, 350, 500, text) with { SizePx = 30 };
+
+        Assert.Equal(expected, TextRenderer.DrawnLines(page, [b], 1, 1, Arial(), 0));
+    }
+
+    [Fact]
+    public void Render_WordKeptWholeBeyondThePlace_SitsAtTheSameHeightAsInAWidePlace()
+    {
+        // 넘치게 둔 어절도 자리 가운데 높이에 그려짐 (빈 줄이 붙으면 반 줄 위로 올라감)
+        using var page = SolidPage(600, 800);
+        var narrow = Manual(250, 300, 350, 500, "HHHHHH") with { SizePx = 30 };
+        var wide = Manual(100, 300, 500, 500, "HHHHHH") with { SizePx = 30 };
+
+        using var a = TextRenderer.Render(page, [narrow], 1, 1, Arial(), out _);
+        using var w = TextRenderer.Render(page, [wide], 1, 1, Arial(), out _);
+
+        using var inkA = ChangedMask(page, a);
+        using var inkW = ChangedMask(page, w);
+        Assert.InRange(Cv2.BoundingRect(inkA).Y, Cv2.BoundingRect(inkW).Y - 1, Cv2.BoundingRect(inkW).Y + 1);
+    }
+
+    [Theory]
     [InlineData("Left", "Center", "Left")]
     [InlineData("Center", "Left", "Center")]
     [InlineData("Right", "Center", "Right")]

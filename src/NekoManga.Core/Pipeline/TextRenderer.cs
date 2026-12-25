@@ -751,7 +751,7 @@ public static class TextRenderer
         }
         float whole = 0;
         for (float size = box.Size; size >= MinSize; size *= 0.95f)
-            if (words.Arrange(size, box, spacing) != null) { whole = size; break; }
+            if (words.Fits(size, box, spacing)) { whole = size; break; }
         if (whole >= box.Size * WholeIsEnough) return whole;
 
         // 어절째로는 아주 작아야 들어가면(띄어쓰기 없는 긴 글) 글자 단위로 꺾은 더 큰 크기를 씀
@@ -975,6 +975,9 @@ public static class TextRenderer
         /// <summary>그 크기에서 한 줄 높이(px)</summary>
         public float LineHeightAt(float size) => _lineHeight * size;
 
+        /// <summary>그 크기에서 줄과 다음 줄 사이의 거리(px)</summary>
+        private static float AdvanceAt(float size, float spacing) => size * LineAdvanceEm * spacing;
+
         /// <summary>줄 폭 maxWidth로 어절을 줄에 담음 (줄 수는 그대로 두고 줄 폭을 좁혀 줄 길이를 고르게 함)</summary>
         /// <remarks>"세상엔 길거리에서 / 코스프레" 대신 "세상엔 / 길거리에서 / 코스프레"가 되게 함.</remarks>
         /// <param name="widest">가장 긴 줄의 폭(px)</param>
@@ -1036,13 +1039,36 @@ public static class TextRenderer
             return lines;
         }
 
-        /// <summary>이 크기로 풍선 안에 넣을 줄 나눔을 찾음 (줄 폭을 여러 가지로 잡아 가장 여유 있는 것을 고름)</summary>
+        /// <summary>이 크기로 풍선 안에 넣을 줄 나눔을 고름</summary>
+        /// <remarks>들어가는지는 <see cref="Classic"/>이 정함 (글자 크기는 줄 나눔 규칙을 안 탐).
+        /// 들어가면 어절 사이의 모든 나눔에서 값이 가장 싼 것을 고르고(<see cref="LineBreaks.Choose"/>), 문단이 여럿이거나 못 고르면 Classic의 줄 그대로.</remarks>
         /// <param name="box">글이 놓일 자리와 모양</param>
         /// <param name="spacing">줄 간격 배율</param>
+        /// <param name="choose">false면 고르지 않고 Classic의 줄 그대로 (효과음)</param>
         /// <returns>줄들, 어절을 꺾지 않고는 안 들어가면 null</returns>
-        public List<string>? Arrange(float size, BlockLayout box, float spacing)
+        public List<string>? Arrange(float size, BlockLayout box, float spacing, bool choose = true)
         {
-            float lineH = LineHeightAt(size), advance = size * LineAdvanceEm * spacing;
+            var classic = Classic(size, box, spacing);
+            if (classic == null || !choose || _words.Length != 1) return classic;
+            var words = _words[0];
+            var widths = new double[words.Length];
+            for (int k = 0; k < words.Length; k++) widths[k] = _unit[0][k] * size;
+            var place = new LineBreaks.Place(box.Rect.Width, box.Rect.Height, box.Round, LineHeightAt(size), AdvanceAt(size, spacing), size, _letters);
+            if (LineBreaks.Choose(words, widths, SpaceAt(size), place) is not { } cuts) return classic;
+            var lines = new List<string>(cuts.Length);
+            for (int i = 0; i < cuts.Length; i++)
+                lines.Add(string.Join(' ', words, cuts[i], (i + 1 < cuts.Length ? cuts[i + 1] : words.Length) - cuts[i]));
+            return lines;
+        }
+
+        /// <summary>이 크기로 풍선 안에 어절째 들어가는지</summary>
+        public bool Fits(float size, BlockLayout box, float spacing) => Classic(size, box, spacing) != null;
+
+        /// <summary>줄 폭을 여러 가지로 잡아 가장 여유 있는 줄 나눔을 찾음 (들어가는지의 판정)</summary>
+        /// <returns>줄들, 어절을 꺾지 않고는 안 들어가면 null</returns>
+        private List<string>? Classic(float size, BlockLayout box, float spacing)
+        {
+            float lineH = LineHeightAt(size), advance = AdvanceAt(size, spacing);
             var rect = box.Rect;
             List<string>? best = null;
             float bestScore = 1.0001f;
@@ -1184,7 +1210,7 @@ public static class TextRenderer
         if (plan.Fixed)
         {
             // 크기를 적은 블록: 줄이지도 어절을 꺾지도 않음 (자리에 안 들어가면 어절 단위로 넘치게 둠)
-            if (words.Arrange(plan.Size, plan, spacing) is { } fit) return Draw(fit, plan.Size);
+            if (words.Arrange(plan.Size, plan, spacing, !b.Sfx) is { } fit) return Draw(fit, plan.Size);
             using var font = new Font(family, plan.Size, style, GraphicsUnit.Pixel);
             float widest = b.Translation.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
                 .Select(w => g.MeasureString(w, font, PointF.Empty, Typographic).Width).DefaultIfEmpty(0).Max();
@@ -1193,7 +1219,7 @@ public static class TextRenderer
 
         // ① 75%까지 줄여 어절째 → ② 긴 어절을 글자 단위로 꺾음 → ③ 최소 크기로 넘쳐도 그림
         for (float size = plan.Size; size >= Math.Max(MinSize, plan.Size * ShrinkBeforeBreak); size *= 0.95f)
-            if (words.Arrange(size, plan, spacing) is { } lines) return Draw(lines, size);
+            if (words.Arrange(size, plan, spacing, !b.Sfx) is { } lines) return Draw(lines, size);
         for (float size = plan.Size; size >= MinSize; size *= 0.92f)
             if (BrokenLines(g, b.Translation, family, style, size, plan, spacing) is { } lines) return Draw(lines, size);
 
@@ -1308,7 +1334,7 @@ public static class TextRenderer
                 if (W(word) <= maxWidth) { line = word; continue; }
 
                 // 어절이 줄보다 길어도 WordOverflowAllow배까지는 통째로 둠: 꺾기보다 읽기 좋음 (사용자 결정)
-                if (W(word) <= maxWidth * WordOverflowAllow) { lines.Add(word); continue; }
+                if (W(word) <= maxWidth * WordOverflowAllow) { line = word; continue; }
 
                 // 그래도 넘으면 글자 단위로 쪼갬 (조각 수는 줄에 들어가는 최소로, 길이는 고르게)
                 // 쪼갠 줄을 들여 쓰면 좁은 풍선에서 한두 자씩 쌓이므로 들이지 않음
