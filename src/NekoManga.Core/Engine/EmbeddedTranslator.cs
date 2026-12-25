@@ -422,11 +422,12 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="sfxRegions">효과음 자리 (쪽을 0~1000으로 잰 값, Carrot 방식) — 겹친 블록은 원문 그대로 둠. null이면 거르지 않음</param>
     /// <param name="only">번역할 자리 (쪽 좌표). 있으면 이 자리와 겹치는 블록만 다루고 나머지 글은 그대로 둠 (번역본에서 못 가져온 글만 번역할 때). null이면 전부</param>
     /// <param name="titleKeep">찾은 제목 묶음을 받아 원문 그대로 둘 것을 고르는 함수 (러너). 있으면 묶음을 찾고, 고른 묶음과 끝난 제목 자리의 풍선 밖 글·묶음 구성원은 번역도 지우기도 안 하고, 후보를 돌려줌 (<see cref="PageTranslation.Texts"/>). null이면 찾지도 않음. 글만 다시 지울 때는 안 씀</param>
+    /// <param name="scanPath">검열을 지우기 전의 원고 (검열을 지운 쪽만). 쪽 그림을 보고 번역하는 번역기에는 이 쪽 그림 대신 이것을 보냄 (<see cref="ScanOf"/>)</param>
     /// <returns>글자 지운 그림 경로·블록·다시 그릴 자리 마스크 (<see cref="PageTranslation"/>)</returns>
     public async Task<PageTranslation> TranslatePageAsync(
         string imagePath, string workDir, IProgress<string>? status, CancellationToken ct, string? stem = null,
         string? nextImagePath = null, IReadOnlyList<TextBlockInfo>? previous = null, IReadOnlyList<TextBlockInfo>? eraseFor = null, int? order = null, IReadOnlyList<Rect2d>? sfxRegions = null,
-        IReadOnlyList<Rect>? only = null, Func<PageTitles, TitleKeep>? titleKeep = null)
+        IReadOnlyList<Rect>? only = null, Func<PageTitles, TitleKeep>? titleKeep = null, string? scanPath = null)
     {
         bool eraseOnly = eraseFor != null;
         int at = order ?? _calls;   // 이 쪽의 차례 (안 주면 부른 순서)
@@ -605,14 +606,21 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         using var stopRequest = new CancelOnExit(requestCts);   // 지우다 예외·취소로 나가면 떠 있는 요청도 거둠
         if (blocks.Count > 0 && !eraseOnly)
         {
-            status?.Report(Loc.F($"번역 중이다냥 ({blocks.Count}개 말풍선 · {engine})"));
             var translator = JobTranslator();
+            // 대사를 ChatGPT로 번역하는 작업이 더 안 묻게 됐으면 (처음부터 안 묻는 작업도) 고른 번역기의 이름만 보임
+            if (translator is ChatGptTranslator { Asking: false }) engine = TranslatorFactory.EngineLabel(settings, chatGpt: false);
+            status?.Report(Loc.F($"번역 중이다냥 ({blocks.Count}개 말풍선 · {engine})"));
             // 돌려쓰기가 서비스를 빼면 진행 줄에 알림
             if (translator is RotatingTranslator rotating) rotating.Notify = note => status?.Report(note);
+            // 대사를 ChatGPT로 번역하는 번역기의 알림도 진행 줄에 (감싼 돌려쓰기 것까지)
+            if (translator is ChatGptTranslator chat) chat.Notify = note => status?.Report(note);
             // 쪽 그림(옵션, 기본 끔)은 지우기 전 원고로 만들고, 그림을 못 쓰는 번역기(Google·DeepL)에는 안 만듦
             byte[]? pageImage = settings.TranslateSendImage && TranslatorFactory.IsLlm(translator) ? PageJpeg(img) : null;
+            // 쪽 그림을 보고 번역하는 번역기에는 블록 상자를 주고, 아직 묻는 중이면 쪽 그림도 줌 (검열을 지운 쪽은 지우기 전 원고)
+            (byte[]? Jpeg, int Width, int Height)? scan = null;
+            if (translator is ChatGptTranslator seeing) scan = seeing.Asking && ScanOf(img, scanPath) is { } sent ? sent : (null, 0, 0);
             marking = MarksSfx(settings, TranslatorFactory.IsLlm(translator) || TranslatorOverride != null);
-            var request = TranslateBlocksAsync(translator, blocks, roles, Glossary.Parse(settings.TranslateGlossary), ContextBefore(_spoken, at, ContextLines), new Size(img.Width, img.Height), pageImage, marks, sfxTags, requestCts.Token);
+            var request = TranslateBlocksAsync(translator, blocks, roles, Glossary.Parse(settings.TranslateGlossary), ContextBefore(_spoken, at, ContextLines), new Size(img.Width, img.Height), pageImage, marks, sfxTags, requestCts.Token, scan);
             _ = request.ContinueWith(_ => requestClock.Stop(), TaskContinuationOptions.ExecuteSynchronously);
             if (OverlapsTranslation(roles))
             {
@@ -1198,7 +1206,22 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
 
     /// <summary>이 작업의 번역기. 한 번 만들어 쪽마다 같이 씀 (돌려쓰기가 막힌 서비스를 작업 동안 기억함)</summary>
     private ITranslator? _jobTranslator;
-    private ITranslator JobTranslator() => TranslatorOverride ?? (_jobTranslator ??= TranslatorFactory.Create(settings));
+    internal ITranslator JobTranslator() => TranslatorOverride ?? (_jobTranslator ??= MakeJobTranslator(settings));
+
+    /// <summary>작업의 번역기를 만드는 자리 (시험의 이음새)</summary>
+    internal Func<AppSettings, ITranslator> MakeJobTranslator { get; init; } = JobTranslatorFor;
+
+    /// <summary>설정대로 작업의 번역기를 만듦: 고른 번역기, 대사를 ChatGPT로 번역하는 설정이면 그것으로 감쌈</summary>
+    internal static ITranslator JobTranslatorFor(AppSettings s) => ChatGptTranslator.For(s, TranslatorFactory.Create(s));
+
+    /// <summary>작업의 번역기가 쥔 것을 놓음 (ChatGPT 세션). 작업이 끝나거나 멈출 때 부름</summary>
+    /// <remarks>놓다가 실패해도 안 던짐 (작업의 뒷정리 도중에 부름)</remarks>
+    public async Task CloseJobAsync()
+    {
+        if (_jobTranslator is not IAsyncDisposable held) return;
+        try { await held.DisposeAsync(); }
+        catch (Exception) { }
+    }
 
     /// <summary>작업이 끝난 뒤 번역기가 남긴 요약 (무료 돌려쓰기가 쓴 서비스·빠진 서비스)</summary>
     /// <returns>알릴 것이 없으면 null</returns>
@@ -1308,9 +1331,11 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <param name="page">쪽 그림 크기</param>
     /// <param name="pageImage">쪽 그림 JPEG (없으면 null)</param>
     /// <param name="marks">블록별 확인 표시를 채워 돌려줄 배열</param>
+    /// <param name="scan">보낼 쪽 그림 (쪽 그림을 보고 번역하는 번역기일 때만, <see cref="DialogueOptions"/>)</param>
     /// <returns>blocks와 같은 순서·길이의 번역문. 못 옮긴 줄은 "" (호출부가 원문으로 둠)</returns>
     private async Task<IReadOnlyList<string>> TranslateBlocksAsync(ITranslator translator, IReadOnlyList<(DetectedBlock Box, string Text)> blocks,
-        IReadOnlyList<BlockRole> roles, IReadOnlyList<(string Source, string Target)> glossary, (string Source, string Translation)[] recent, Size page, byte[]? pageImage, string[] marks, bool[] sfxTags, CancellationToken ct)
+        IReadOnlyList<BlockRole> roles, IReadOnlyList<(string Source, string Target)> glossary, (string Source, string Translation)[] recent, Size page, byte[]? pageImage, string[] marks, bool[] sfxTags, CancellationToken ct,
+        (byte[]? Jpeg, int Width, int Height)? scan = null)
     {
         var result = new string[blocks.Count];
         var dialogue = new List<int>();
@@ -1325,7 +1350,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         if (dialogue.Count > 0)
         {
             var boxes = dialogue.Select(i => new Rect(blocks[i].Box.X1, blocks[i].Box.Y1, blocks[i].Box.X2 - blocks[i].Box.X1, blocks[i].Box.Y2 - blocks[i].Box.Y1)).ToList();
-            var opts = DialogueOptions(settings, glossary, recent, boxes, page, pageImage);
+            var opts = DialogueOptions(settings, glossary, recent, boxes, page, pageImage, scan);
             var dialogueMarks = new string[dialogue.Count];
             var dialogueTags = new bool[dialogue.Count];
             var tr = await TranslateInReadingOrderAsync(translator, dialogue.Select(i => blocks[i].Text).ToList(), boxes, opts, _source, settings.TranslateTarget, ct, marks: dialogueMarks, sfxTags: dialogueTags);
@@ -1376,7 +1401,9 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         var places = opts.Places is { } p && p.Count == texts.Count ? order.Select(i => p[i]).ToList() : null;
         var sentMarks = marks != null ? new string[texts.Count] : null;
         var sentTags = sfxTags != null ? new bool[texts.Count] : null;
-        var sent = await TranslateCheckedAsync(translator, order.Select(i => texts[i]).ToList(), opts with { Places = places }, sourceLang, targetLang, ct, fallback, sentMarks, sentTags);
+        // 쪽 그림을 보는 번역기에 주는 상자도 줄과 같은 차례로
+        var seen = opts.Boxes is { } b && b.Count == texts.Count ? order.Select(i => b[i]).ToList() : null;
+        var sent = await TranslateCheckedAsync(translator, order.Select(i => texts[i]).ToList(), opts with { Places = places, Boxes = seen }, sourceLang, targetLang, ct, fallback, sentMarks, sentTags);
         var result = new string[texts.Count];
         for (int k = 0; k < order.Length; k++)
         {
@@ -1402,14 +1429,53 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         return small.ImEncode(".jpg", new ImageEncodingParam(ImwriteFlags.JpegQuality, 85));
     }
 
+
+    /// <summary>쪽 그림을 보고 번역하는 번역기에 보내는 쪽 그림의 JPEG 품질</summary>
+    internal const int ScanJpegQuality = 90;
+
+    /// <summary>쪽 그림을 통째로 JPEG으로 만듦 (쪽 그림을 보고 번역하는 번역기용). 원고 크기 그대로 두고, 그림을 읽는 모델이 원래 크기로 받는 한도를 넘는 쪽만 그 안으로 줄임</summary>
+    /// <param name="img">쪽 그림 (BGR)</param>
+    /// <returns>JPEG 바이트와 그 그림의 크기</returns>
+    internal static (byte[] Jpeg, int Width, int Height) ScanJpeg(Mat img)
+    {
+        var (width, height) = Codex.SfxCodexImages.VisionSize(img.Width, img.Height);
+        var quality = new ImageEncodingParam(ImwriteFlags.JpegQuality, ScanJpegQuality);
+        if (width == img.Width && height == img.Height) return (img.ImEncode(".jpg", quality), width, height);
+        using var small = new Mat();
+        Cv2.Resize(img, small, new Size(width, height), 0, 0, InterpolationFlags.Area);
+        return (small.ImEncode(".jpg", quality), width, height);
+    }
+
+
+    /// <summary>쪽 그림을 보고 번역하는 번역기에 보낼 그림을 지음: 검열을 지운 쪽이면 지우기 전의 원고, 아니면 이 쪽 그림</summary>
+    /// <param name="img">번역하는 쪽 그림 (검열을 지웠으면 지운 그림)</param>
+    /// <param name="manuscriptPath">검열을 지우기 전의 원고 (검열을 지운 쪽만), 없으면 null</param>
+    /// <returns>보낼 그림, 원고를 못 쓰면 null (못 읽음·크기가 다름 — 검열을 지운 그림을 대신 보내지 않음)</returns>
+    internal static (byte[] Jpeg, int Width, int Height)? ScanOf(Mat img, string? manuscriptPath)
+    {
+        if (manuscriptPath == null) return ScanJpeg(img);
+        using var manuscript = ReadManuscript(manuscriptPath);
+        // 못 읽은 빈 그림도 크기가 달라 여기서 걸림
+        return manuscript.Width == img.Width && manuscript.Height == img.Height ? ScanJpeg(manuscript) : null;
+    }
+
+    /// <summary>원고 그림을 읽음</summary>
+    /// <returns>못 읽으면 빈 그림</returns>
+    private static Mat ReadManuscript(string path)
+    {
+        try { return ImgIo.Read(path, ImreadModes.Color); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new Mat(); }
+    }
+
     /// <summary>대사 요청에 같이 보낼 옵션을 만듦: 번역 지침, 풍선 자리, 용어집, 앞 쪽 문맥, 쪽 그림</summary>
     /// <param name="recent">앞 쪽 대사 (TranslateCarryContext가 켜졌을 때만 씀)</param>
     /// <param name="boxes">풍선 상자들. 한가운데의 쪽 안 위치(0~100%)를 자리로 보냄</param>
     /// <param name="page">쪽 그림 크기</param>
     /// <param name="pageImage">쪽 그림 JPEG (TranslateSendImage가 켜졌을 때만 보냄, 기본 끔)</param>
+    /// <param name="scan">쪽 그림을 보고 번역하는 번역기일 때만: 보낼 쪽 그림과 그 크기 (그림 없이 주면 블록 상자만 실음 — 더 안 묻는 작업·원고를 못 쓴 쪽)</param>
     /// <returns>대사용 번역 옵션</returns>
     internal static TranslateOptions DialogueOptions(AppSettings s, IReadOnlyList<(string Source, string Target)> glossary, IReadOnlyList<(string Source, string Translation)> recent,
-        IReadOnlyList<Rect> boxes, Size page, byte[]? pageImage)
+        IReadOnlyList<Rect> boxes, Size page, byte[]? pageImage, (byte[]? Jpeg, int Width, int Height)? scan = null)
     {
         static int Percent(double at, int size) => size <= 0 ? 0 : Math.Clamp((int)Math.Round(at * 100 / size), 0, 100);
         return new TranslateOptions(glossary, s.TranslateCarryContext ? recent : [], Sfx: false)
@@ -1419,6 +1485,11 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             PageImage = s.TranslateSendImage ? pageImage : null,
             // 풍선 밖 효과음을 두는 설정이면 소리 글씨 줄을 표시하게 함
             MarkSfx = s.TranslateBubbleOnly && s.SfxMode == "Keep",
+            // 쪽 그림을 보고 번역하는 번역기에만: 쪽 그림과 블록 상자
+            Scan = scan?.Jpeg,
+            ScanSize = scan is { } sent ? (sent.Width, sent.Height) : default,
+            Boxes = scan != null ? [.. boxes] : null,
+            PageSize = scan != null ? (page.Width, page.Height) : default,
         };
     }
 
@@ -1616,6 +1687,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             return opts.MarkSfx ? LlmTranslator.StripSfxTag(a, out tag) : a;
         }
         var first = await translator.TranslateAsync(texts, sourceLang, targetLang, opts, ct);
+        // 대사를 ChatGPT로 번역하는 번역기가 감싼 번역기에 넘긴 요청이면, 뒤의 걸음(다시 묻기·Google 메우기)은 감싼 번역기만 쓸 때와 같게 함
+        if (translator is ChatGptTranslator chat && first is not ChatGptTranslator.ByChatGpt) translator = chat.Inner;
         var result = texts.Select((_, i) => Answer(first, i, out tagged[i])).ToArray();
         bool Ok(int i, string tr) => TranslationCheck.IsAcceptable(PolishTranslation(tr, targetLang), targetLang, opts.Sfx, texts[i]);
         void Mark(int i, string mark) { if (marks != null && i < marks.Length) marks[i] = mark; }

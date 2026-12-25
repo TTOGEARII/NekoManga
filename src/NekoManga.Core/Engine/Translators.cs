@@ -741,15 +741,20 @@ public static class TranslatorFactory
     public static bool IsLlm(AppSettings s) => s.UsesLlmTranslator;
 
     /// <summary>만든 번역기가 지시문을 받는 LLM인지 (효과음 표시 부탁·쪽 그림 보내기가 봄)</summary>
-    public static bool IsLlm(ITranslator translator) => translator is LlmTranslator or RotatingTranslator;
+    /// <remarks>대사를 ChatGPT로 번역하는 번역기는 감싼 번역기를 따름 (판정이 감싼 번역기만 쓸 때와 같게)</remarks>
+    public static bool IsLlm(ITranslator translator) => translator is LlmTranslator or RotatingTranslator || (translator is ChatGptTranslator chat && IsLlm(chat.Inner));
 
     /// <summary>설정한 모델 이름을 돌려줌 (비면 기본 모델)</summary>
     private static string Model(string configured, string fallback) =>
         string.IsNullOrWhiteSpace(configured) ? fallback : configured.Trim();
 
     /// <summary>진행 줄에 보일 엔진 이름을 만듦 (키가 없어 Google로 떨어지면 Google)</summary>
+    /// <param name="chatGpt">대사를 ChatGPT로 번역하는 설정일 때 그 이름을 앞에 붙일지 (작업이 더 안 묻게 됐으면 false)</param>
     /// <returns>방식 · 번역기 (로컬·유료는 모델 이름도, 무료는 첫 서비스와 나머지 수). 유료의 키가 없으면 Google 번역</returns>
-    public static string EngineLabel(AppSettings s) => s.EngineInUse switch
+    public static string EngineLabel(AppSettings s, bool chatGpt = true) => s.TranslateDialogueChatGpt && chatGpt ? "ChatGPT + " + ChosenLabel(s) : ChosenLabel(s);
+
+    /// <summary>설정에서 고른 번역기의 이름</summary>
+    private static string ChosenLabel(AppSettings s) => s.EngineInUse switch
     {
         "DeepL" => PaidLabel("DeepL"),
         "DeepSeek" => PaidLabel("DeepSeek " + Model(s.DeepSeekModel, DeepSeekDefaultModel)),

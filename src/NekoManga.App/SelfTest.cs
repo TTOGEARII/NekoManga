@@ -55,6 +55,7 @@ public static class SelfTest
             var translator = new EmbeddedTranslator(settings, env);
             var result = translator.TranslatePageAsync(imagePath, dir, null, CancellationToken.None)
                 .GetAwaiter().GetResult();
+            translator.CloseJobAsync().GetAwaiter().GetResult();
             L($"번역 파이프라인: {sw.ElapsedMilliseconds}ms, 블록 {result.Blocks.Count}개");
             foreach (var b in result.Blocks)
                 L($"  [{b.X1},{b.Y1},{b.X2},{b.Y2}] v={b.Vertical} fs={b.FontSize:f0} '{b.SourceText}' → '{b.Translation}'");

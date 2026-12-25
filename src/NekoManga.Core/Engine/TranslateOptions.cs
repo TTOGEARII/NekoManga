@@ -19,6 +19,14 @@ public sealed record TranslateOptions(
     public byte[]? PageImage { get; init; }
     /// <summary>소리 글씨 줄에 &lt;SFX&gt; 표시를 붙이게 함 (LLM 번역기의 대사 요청만 — 풍선 밖 효과음을 원문으로 두려고)</summary>
     public bool MarkSfx { get; init; }
+    /// <summary>쪽 그림 통째 (JPEG, 원고 크기). 쪽 그림을 보고 번역하는 번역기(ChatGPT 대사 번역)에만 붙임</summary>
+    public byte[]? Scan { get; init; }
+    /// <summary><see cref="Scan"/>의 크기 (px)</summary>
+    public (int Width, int Height) ScanSize { get; init; }
+    /// <summary>블록 상자 (원고 px), 줄마다. <see cref="Scan"/>과 같이 붙임</summary>
+    public IReadOnlyList<OpenCvSharp.Rect>? Boxes { get; init; }
+    /// <summary>원고 크기 (px): <see cref="Boxes"/>의 좌표 틀</summary>
+    public (int Width, int Height) PageSize { get; init; }
 }
 
 /// <summary>작품 지침 (설정의 값 그대로)</summary>

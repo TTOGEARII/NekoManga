@@ -32,4 +32,45 @@ public class SettingNameTests
         }
         finally { Loc.SetLanguage("ko"); }
     }
+
+
+    /// <summary>입력: 설정 창 칸의 x:Name / 반환: 그 칸의 ToolTip (XAML에 적은 한국어)</summary>
+    private static string SettingsToolTip(string name)
+    {
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var xaml = Path.Combine(LocSourceScan.FindRoot(), "src", "NekoManga.App", "SettingsWindow.xaml");
+        return XDocument.Load(xaml).Descendants().Single(e => (string?)e.Attribute(x + "Name") == name).Attribute("ToolTip")!.Value;
+    }
+
+    [Theory]
+    [InlineData("ko")]
+    [InlineData("en")]
+    [InlineData("ja")]
+    public void DialogueChatGptMaskNotice_NamesTheCheckboxAsTheSettingsWindowShowsIt(string lang)
+    {
+        // 보내기 전 가리기 때문에 대사를 ChatGPT로 안 보낸다는 알림은 그 설정 칸의 이름을 그대로 부름
+        string label = SettingsLabel("ChkSfxSendMask");
+        try
+        {
+            Loc.SetLanguage(lang);
+            Assert.Contains(Loc.T(label), NekoManga.Core.Engine.ChatGptTranslator.MaskNotice);
+        }
+        finally { Loc.SetLanguage("ko"); }
+    }
+
+    [Theory]
+    [InlineData("ko")]
+    [InlineData("en")]
+    [InlineData("ja")]
+    public void DialogueChatGptToolTip_NamesTheMaskCheckboxAsTheSettingsWindowShowsIt(string lang)
+    {
+        // 대사를 ChatGPT로 번역하는 칸의 도움말은 같이 못 쓰는 칸(보내기 전 가리기)의 이름을 그대로 부름
+        string label = SettingsLabel("ChkSfxSendMask"), tip = SettingsToolTip("ChkDialogueChatGpt");
+        try
+        {
+            Loc.SetLanguage(lang);
+            Assert.Contains(Loc.T(label), Loc.T(tip));
+        }
+        finally { Loc.SetLanguage("ko"); }
+    }
 }

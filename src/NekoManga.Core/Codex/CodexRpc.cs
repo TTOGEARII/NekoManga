@@ -11,7 +11,8 @@ namespace NekoManga.Core.Codex;
 /// <param name="method">실패한 요청 이름, 없으면 null</param>
 /// <param name="authExpired">로그인 만료·취소면 true</param>
 /// <param name="usageLimit">ChatGPT 사용 한도에 걸렸으면 true</param>
-public sealed class CodexException(string message, string? method = null, bool authExpired = false, Exception? inner = null, bool usageLimit = false) : Exception(message, inner)
+/// <param name="emptyAnswer">턴은 끝났는데 답 글이 비었으면 true</param>
+public sealed class CodexException(string message, string? method = null, bool authExpired = false, Exception? inner = null, bool usageLimit = false, bool emptyAnswer = false) : Exception(message, inner)
 {
     /// <summary>실패한 요청 이름</summary>
     public string? Method { get; } = method;
@@ -19,6 +20,8 @@ public sealed class CodexException(string message, string? method = null, bool a
     public bool AuthExpired { get; } = authExpired;
     /// <summary>ChatGPT 사용 한도</summary>
     public bool UsageLimit { get; } = usageLimit;
+    /// <summary>턴은 끝났는데 답 글이 빔 (모델이 답을 안 씀)</summary>
+    public bool EmptyAnswer { get; } = emptyAnswer;
 }
 
 /// <summary>Codex app-server와 줄마다 JSON으로 주고받는 통로 (Carrot codexAppServerTransport와 같은 꼴 — jsonrpc 칸 없음, id는 1부터)</summary>

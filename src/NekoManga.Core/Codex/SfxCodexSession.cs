@@ -30,6 +30,26 @@ public sealed record TextCodexMiss(string RegionId, bool Refused, string Reason)
 /// <param name="Warnings">못 받은 것마다 '쪽 이름 / 자리 id: 까닭' 한 줄</param>
 public sealed record TextCodexPageResult(IReadOnlyList<(string RegionId, TextCodexItem Item)> Items, IReadOnlyList<TextCodexMiss> Misses, IReadOnlyList<string> Warnings);
 
+/// <summary>대사 턴 하나의 요청</summary>
+/// <param name="SystemText">시스템 글</param>
+/// <param name="PageJpeg">쪽 그림 (JPEG)</param>
+/// <param name="ImageNote">그림 설명 한 줄</param>
+/// <param name="User">쪽마다 바뀌는 글</param>
+/// <param name="Schema">답 꼴</param>
+/// <param name="Effort">추론 강도</param>
+public sealed record DialogueTurn(string SystemText, byte[] PageJpeg, string ImageNote, string User, JsonNode Schema, string Effort);
+
+/// <summary>쪽의 대사를 쪽 그림과 함께 묻는 것 (Codex 세션, 시험의 대역)</summary>
+public interface IDialogueCodex : IAsyncDisposable
+{
+    /// <summary>시작할 때의 경고 (고른 모델이 계정 목록에 없음 등)</summary>
+    IReadOnlyList<string> StartWarnings { get; }
+
+    /// <summary>한 턴을 묻고 마지막 답을 돌려줌</summary>
+    /// <exception cref="CodexException">턴 실패·빈 답 (만료·사용 한도·빈 답은 표시가 붙음)</exception>
+    Task<string> AskDialogueAsync(DialogueTurn turn, CancellationToken ct);
+}
+
 /// <summary>쪽의 효과음 후보·제목·그림 속 글을 번역하는 것 (Codex 세션, 시험·하네스의 대역)</summary>
 public interface ISfxPageTranslator : IAsyncDisposable
 {
@@ -47,7 +67,7 @@ public interface ISfxPageTranslator : IAsyncDisposable
 
 /// <summary>효과음·제목·그림 속 글 Codex 번역 세션 — app-server 하나로 쪽들을 번역함 (Carrot codexAppServerEndpoint + soundEffectTranslationPage·영역 번역 + runEphemeralTurn)</summary>
 /// <remarks>보내는 그림은 메모리의 data URL로만, Codex의 기록은 서버의 일 폴더에 (끌 때 지움). 효과음은 요청 오류가 나면 그 쪽의 결과를 버리고 던짐 — 제목·글은 만료·사용 한도만 던지고 나머지 실패는 대상마다 남김</remarks>
-public sealed class SfxCodexSession : ISfxPageTranslator
+public sealed class SfxCodexSession : ISfxPageTranslator, IDialogueCodex
 {
     private static readonly TimeSpan RpcWait = TimeSpan.FromSeconds(30), CleanupWait = TimeSpan.FromSeconds(5);
 
@@ -227,11 +247,20 @@ public sealed class SfxCodexSession : ISfxPageTranslator
             Text(SfxCodexPrompt.UserPrompt(t, page.Context, _source, _target, attempt, feedback))),
             SfxCodexPrompt.Schema(t.RegionId)), ct);
 
+    /// <summary>쪽의 대사를 쪽 그림과 함께 한 턴으로 물음. 시스템 글·답 꼴·추론 강도는 요청의 것</summary>
+    /// <returns>턴의 마지막 답</returns>
+    /// <exception cref="CodexException">턴 실패·빈 답 (만료·사용 한도는 표시가 붙음)</exception>
+    public Task<string> AskDialogueAsync(DialogueTurn turn, CancellationToken ct) =>
+        RunTurnAsync(() => (new JsonArray(Image("data:image/jpeg;base64," + Convert.ToBase64String(turn.PageJpeg)), Text(turn.ImageNote), Text(turn.User)), turn.Schema.DeepClone()),
+            ct, system: turn.SystemText, effort: turn.Effort);
+
     /// <summary>새 임시 스레드의 턴 하나를 돌림 (Carrot buildThreadStart·runTurnInThread·extractCompletedTurn)</summary>
     /// <param name="request">스레드를 연 뒤 부름 — turn/start의 input과 답 꼴 (없으면 null — 영역 번역은 안 붙임)</param>
     /// <param name="source">시스템 글의 원문 언어, 없으면 요청 언어 (<see cref="RequestSource"/>)</param>
+    /// <param name="system">시스템 글을 통째로 줌 (대사 턴), 없으면 효과음·글의 시스템 글</param>
+    /// <param name="effort">이 턴의 추론 강도, 없으면 설정의 강도</param>
     /// <returns>최종 답 글 (앞뒤 공백 뗌)</returns>
-    private async Task<string> RunTurnAsync(Func<(JsonArray Input, JsonNode? Schema)> request, CancellationToken ct, string? source = null)
+    private async Task<string> RunTurnAsync(Func<(JsonArray Input, JsonNode? Schema)> request, CancellationToken ct, string? source = null, string? system = null, string? effort = null)
     {
         var rpc = _server.Rpc;
         var thread = await rpc.RequestAsync("thread/start", new JsonObject
@@ -240,7 +269,7 @@ public sealed class SfxCodexSession : ISfxPageTranslator
             ["cwd"] = _server.WorkDir,
             ["approvalPolicy"] = "never",
             ["sandbox"] = "read-only",
-            ["baseInstructions"] = SfxCodexPrompt.SystemPrompt(source ?? _source, _target),
+            ["baseInstructions"] = system ?? SfxCodexPrompt.SystemPrompt(source ?? _source, _target),
             ["developerInstructions"] = DeveloperInstructions,
             ["personality"] = "none",
             ["ephemeral"] = true,
@@ -256,7 +285,7 @@ public sealed class SfxCodexSession : ISfxPageTranslator
                 ["threadId"] = threadId,
                 ["input"] = input,
                 ["model"] = _model,
-                ["effort"] = _effort,
+                ["effort"] = effort ?? _effort,
             };
             // 답 꼴이 있는 요청만 붙임
             if (schema != null) start["outputSchema"] = schema;
@@ -307,7 +336,7 @@ public sealed class SfxCodexSession : ISfxPageTranslator
         if (pick < 0) pick = messages.FindLastIndex(m => m.TryGetProperty("phase", out var ph) && ph.ValueKind == JsonValueKind.Null);
         if (pick < 0) pick = messages.Count - 1;
         var text = pick >= 0 ? JsText.Trim(Str(messages[pick], "text")!) : "";
-        return text.Length > 0 ? text : throw new CodexException(Loc.T("Codex가 빈 답을 돌려줬다냥."), "turn/completed");
+        return text.Length > 0 ? text : throw new CodexException(Loc.T("Codex가 빈 답을 돌려줬다냥."), "turn/completed", emptyAnswer: true);
     }
 
     /// <summary>입력: 끝나지 못한 turn / 반환: 실패 예외 — 만료 · 사용 한도 · 그 밖 (Carrot assertCompletedTurn·readTurnFailure)</summary>

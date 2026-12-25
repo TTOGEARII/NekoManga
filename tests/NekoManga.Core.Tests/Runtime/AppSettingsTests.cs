@@ -828,6 +828,33 @@ public class AppSettingsTests
         Assert.Equal(on, System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?[nameof(AppSettings.TitleReadback)]?.GetValue<bool>());
     }
 
+
+    // ── 대사를 ChatGPT로 번역 — 고르는 칸, 기본 끔 ──
+
+    [Fact]
+    public void Defaults_TranslateDialogueChatGpt_Off()
+    {
+        // 기본으로 끔 — 이 칸이 없는 옛 설정 파일을 읽어도 꺼진 채
+        using var t = new TempDir();
+        Assert.False(new AppSettings().TranslateDialogueChatGpt);
+        Assert.False(LoadJson(t, "{\"TitleAutoTranslate\": true}").TranslateDialogueChatGpt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TranslateDialogueChatGpt_SavedAndReadBack(bool on)
+    {
+        // 고른 값이 파일에 적히고 다음 실행에 그대로 읽힘
+        using var t = new TempDir();
+        var path = t.At("settings.json");
+
+        SaveTo(new AppSettings { TranslateDialogueChatGpt = on }, path);
+
+        Assert.Equal(on, LoadFrom(path).TranslateDialogueChatGpt);
+        Assert.Equal(on, System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?[nameof(AppSettings.TranslateDialogueChatGpt)]?.GetValue<bool>());
+    }
+
     // ── 글자 지운 자리 다시 그리기(TextRegen, 2026-11-26) — 검열 재생성(Regen*)과 따로 두는 칸 ──
 
     [Fact]

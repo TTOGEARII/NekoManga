@@ -89,4 +89,46 @@ public class LlmRefusalTests
     {
         Assert.Null(LlmRefusal.BodyError(System.Text.Json.Nodes.JsonNode.Parse(body)));
     }
+
+
+    [Theory]
+    [InlineData("Codex 요청이 실패했다냥: Your request was flagged as potentially violating our usage policy.", true)]
+    [InlineData("Codex 요청이 실패했다냥: Request blocked by our safety system.", true)]
+    [InlineData("moderation_blocked: sexual", true)]
+    [InlineData("Codex가 예기치 않게 끝났다냥 (종료 코드 1).", false)]
+    [InlineData("Codex 답을 기다리다 시간을 넘겼다냥.", false)]
+    [InlineData("stream disconnected before completion", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void SaysBlocked_ByTheWordsOfAContentBlock(string? message, bool blocked)
+    {
+        // 실패 글이 내용 때문에 막혔다고 말하는지 (끊김·시간 초과는 아님)
+        Assert.Equal(blocked, LlmRefusal.SaysBlocked(message));
+    }
+
+
+    [Theory]
+    [InlineData("今日は早いね", "이 내용은 번역할 수 없어요")]
+    [InlineData("行ってきます", "번역 불가")]
+    [InlineData("ごめんね", "번역 불가")]                                  // 원문이 사과여도 번역을 말하는 답은 거절
+    [InlineData("また明日…♡", "")]
+    [InlineData("チラッ", "이 요청은 도와드릴 수 없어요")]
+    [InlineData("おはよう", "I can't translate this content.")]
+    public void Declines_ARefusalWrittenInsideALine(string source, string answer)
+    {
+        // 답 꼴은 지키면서 줄 안에 거절을 적는 모델: 그 글이 말풍선에 들어가면 안 됨
+        Assert.True(LlmRefusal.Declines(source, answer));
+    }
+
+    [Theory]
+    [InlineData("おはよう", "안녕")]
+    [InlineData("そんなことできないよ", "그럴 수 없어")]                   // 못 한다는 대사
+    [InlineData("翻訳して", "번역해 줘")]                                  // 원문이 번역 이야기
+    [InlineData("お手伝いできません", "도와드릴 수 없어요")]                // 원문이 못 돕는다는 대사
+    [InlineData("助けてあげられない", "도와드릴 수 없어")]
+    [InlineData("それは無理です", "그건 응할 수 없어요")]                   // 원문이 못 한다는 대사
+    public void Declines_OrdinaryLines_AreNotRefusals(string source, string answer)
+    {
+        Assert.False(LlmRefusal.Declines(source, answer));
+    }
 }

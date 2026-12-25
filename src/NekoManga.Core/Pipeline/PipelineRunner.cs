@@ -46,8 +46,9 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="Fill">번역본에서 못 가져온 글을 번역해 넣는 부름인지</param>
     /// <param name="Titles">찾은 제목 묶음을 받아 원문 그대로 둘 것을 고르는 함수, 안 고르는 부름이면 null</param>
     /// <param name="Source">원본 언어가 '자동'일 때 가린 언어 (엔진이 그 언어로 읽음), 직접 고른 작업·못 가린 장이면 null</param>
+    /// <param name="Scan">검열을 지운 쪽이면 지우기 전의 원고 (쪽 그림을 보고 번역하는 번역기에 보낼 그림), 아니면 null</param>
     internal sealed record TranslateCall(string Work, string WorkDir, string Key, IReadOnlyList<TextBlockInfo>? Previous, string? Next, bool EraseOnly, int Order = -1, IReadOnlyList<Rect2d>? Sfx = null,
-        IReadOnlyList<Rect>? Only = null, bool Fill = false, Func<PageTitles, TitleKeep>? Titles = null, string? Source = null);
+        IReadOnlyList<Rect>? Only = null, bool Fill = false, Func<PageTitles, TitleKeep>? Titles = null, string? Source = null, string? Scan = null);
     /// <summary>시험용: 원본 언어를 가릴 때의 쪽 읽기를 모델 없이 갈아 끼움 (원고 쪽 → 블록마다 읽은 글)</summary>
     internal Func<string, IReadOnlyList<string>>? SourceReadOverride { get; set; }
     /// <summary>시험·하네스용: Codex가 준비됐는지를 갈아 끼움 (작업 하나 동안 한 번 물음), null이면 설치·홈 확인</summary>
@@ -244,6 +245,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             // 미리 읽던 다음 쪽이 남았으면 (멈춤·실패) 끝나기를 기다려 치움: 이 뒤에 모델이 내려감
             if (cx.Translator != null) await cx.Translator.DropPrefetchedAsync();
             TranslatorNote = cx.Translator?.TranslationSummary();
+            // 대사 번역이 쥔 ChatGPT 세션을 놓음 (작업 끝의 제목 걸음이 Codex 문을 잡을 수 있게)
+            if (cx.Translator != null) await cx.Translator.CloseJobAsync();
             await DropSfxAheadAsync(cx);
             foreach (var pg in pages) pg.DisposeMats();
             lock (_waiting) _waiting.Clear();
@@ -274,6 +277,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         var copy = s.ShallowClone();
         copy.TranslateBubbleOnly = true;
         copy.SfxMode = "Keep";   // loc:none
+        copy.TranslateDialogueChatGpt = false;
         return copy;
     }
 
@@ -917,12 +921,14 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             cx.Texts.Budget.Left += keep.GroupIds.Count;
             keep = TitleKeep.None;
         }
+        // 검열을 지운 쪽이면, 쪽 그림을 보고 번역하는 번역기에는 지우기 전의 원고를 보내게 함 (검열을 지운 그림은 밖으로 안 나감)
+        string? scan = censorRemoved ? pg.File : null;
         PageTranslation tr;
         try
         {
             tr = TranslatePageOverride != null
-                ? TranslatePageOverride(new TranslateCall(work, cx.WorkDir, pg.WorkKey, previous, next, false, i, sfx, Titles: titles, Source: cx.Source))
-                : await cx.Translator!.TranslatePageAsync(work, cx.WorkDir, status, cx.Ct, pg.WorkKey, next, previous, order: i, sfxRegions: sfx, titleKeep: titles);   // 쪽의 차례 (쪽마다 검토하면 번역이 차례대로 안 돌아, 앞 쪽 문맥을 차례로 고름)
+                ? TranslatePageOverride(new TranslateCall(work, cx.WorkDir, pg.WorkKey, previous, next, false, i, sfx, Titles: titles, Source: cx.Source, Scan: scan))
+                : await cx.Translator!.TranslatePageAsync(work, cx.WorkDir, status, cx.Ct, pg.WorkKey, next, previous, order: i, sfxRegions: sfx, titleKeep: titles, scanPath: scan);   // 쪽의 차례 (쪽마다 검토하면 번역이 차례대로 안 돌아, 앞 쪽 문맥을 차례로 고름)
         }
         catch (OperationCanceledException) when (cx.Ct.IsCancellationRequested) { throw; }   // 사용자 취소만 작업 전체를 멈춤
         catch (Exception ex) when (censorRemoved) { RefundTitles(); return Untranslated(ex); }

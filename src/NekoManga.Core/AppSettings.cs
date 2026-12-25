@@ -50,6 +50,9 @@ public class AppSettings
     /// <summary>쪽 그림도 번역기에 같이 보냄. 시험 중이라 기본 끔 (사용자 결정)</summary>
     /// <remarks>그림을 읽는 모델만 받음 (아니면 그 쪽이 오류로 끝남). 원고가 번역 서비스로 올라감</remarks>
     public bool TranslateSendImage { get; set; }
+    /// <summary>대사를 쪽 그림과 함께 ChatGPT(Codex 로그인)로 번역함. 못 받은 쪽은 고른 번역기로 (기본 끔, 사용자 결정)</summary>
+    /// <remarks>일본어 → 한국어만. 보내기 전 가리기를 켜 두면 안 씀 (가리지 않은 쪽 그림이 나가므로)</remarks>
+    public bool TranslateDialogueChatGpt { get; set; }
     /// <summary>앞 쪽 대사(원문→번역, 최근 30줄)를 문맥으로 같이 보냄 (쪽 사이 말투·호칭 유지)</summary>
     /// <remarks>DeepSeek·Grok만 씀. Google·DeepL은 안 씀</remarks>
     public bool TranslateCarryContext { get; set; } = true;

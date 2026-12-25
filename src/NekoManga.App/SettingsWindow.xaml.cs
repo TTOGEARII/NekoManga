@@ -104,6 +104,7 @@ public partial class SettingsWindow
         SelectComboByTag(CmbTarget, s.TranslateTarget);
         SelectComboByTag(CmbSfxMode, s.TranslateBubbleOnly ? s.SfxMode : "Dialogue");   // Dialogue = TranslateBubbleOnly 끔 (풍선 밖 글도 전부 대사로)
         ChkSfxSendMask.IsChecked = s.SfxSendMask;
+        ChkDialogueChatGpt.IsChecked = s.TranslateDialogueChatGpt;
         ChkTitleAuto.IsChecked = s.TitleAutoTranslate;
         ChkTitlePlaceUnfitted.IsChecked = s.TitlePlaceUnfitted;
         ChkTitleReadback.IsChecked = s.TitleReadback;
@@ -266,6 +267,7 @@ public partial class SettingsWindow
         s.TranslateBubbleOnly = sfx != "Dialogue";
         if (sfx != "Dialogue") s.SfxMode = sfx;   // '대사처럼'이면 SfxMode는 이전 값 유지 (구분을 안 하니 뜻이 없음)
         s.SfxSendMask = ChkSfxSendMask.IsChecked == true;
+        s.TranslateDialogueChatGpt = ChkDialogueChatGpt.IsChecked == true;
         s.TitleAutoTranslate = ChkTitleAuto.IsChecked == true;
         s.TitlePlaceUnfitted = ChkTitlePlaceUnfitted.IsChecked == true;
         s.TitleReadback = ChkTitleReadback.IsChecked == true;

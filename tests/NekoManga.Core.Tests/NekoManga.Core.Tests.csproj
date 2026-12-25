@@ -28,6 +28,8 @@
     <Content Include="TestData\sfx-codex\*.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- 제목·그림 속 글 Codex 번역 요청의 기준값 (Carrot 2a1a92ae 영역 번역 길을 Node로 돌려 지음 — 문맥 예산 사례는 입력 규칙과 해시만) -->
     <Content Include="TestData\text-codex\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 대사 ChatGPT 번역 지시문의 기준 글 (실측한 지시문 그대로) -->
+    <Content Include="TestData\dialogue\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1982,5 +1982,22 @@
   "번역 직접 입력": "Your translation",
   "고른 제목·그림 속 글의 번역을 직접 적는다냥.\n· 적어 두면 ChatGPT 번역을 건너뛰고 이 글을 원문 글자 모양으로 그린다냥\n· 비워 두면 ChatGPT가 번역한다냥": "Type the translation for the selected title or in-art text yourself.\n· When filled in, the ChatGPT translation is skipped and this text is drawn in the style of the original lettering\n· Leave it empty to let ChatGPT translate",
   "제목·그림 속 글 상자를 고르면 번역을 직접 적을 수 있다냥": "Select a title or in-art text box to type its translation",
-  "비워 두면 ChatGPT가 번역한다냥": "Leave empty to let ChatGPT translate"
+  "비워 두면 ChatGPT가 번역한다냥": "Leave empty to let ChatGPT translate",
+  "'보내기 전 가리기'가 켜져 있어 대사는 ChatGPT로 보내지 않고 고른 번역기로 번역한다냥.": "'Mask before sending' is on, so dialogue is not sent to ChatGPT — the chosen translator translates it.",
+  "일본어 → 한국어만": "Japanese → Korean only",
+  "ChatGPT 대사 번역은 일본어 → 한국어만 된다냥 — 고른 번역기로 번역한다냥.": "ChatGPT dialogue translation only supports Japanese → Korean — the chosen translator is used instead.",
+  "보내기 전 가리기 켜짐": "Mask before sending is on",
+  "ChatGPT를 못 씀": "ChatGPT unavailable",
+  "ChatGPT를 쓸 수 없어 대사는 고른 번역기로 번역한다냥: {0}": "ChatGPT is unavailable, so the chosen translator translates the dialogue: {0}",
+  "사용 한도": "usage limit",
+  "로그인 만료": "sign-in expired",
+  "ChatGPT를 더 쓸 수 없어 남은 쪽은 고른 번역기로 번역한다냥: {0}": "ChatGPT can no longer be used, so the chosen translator translates the remaining pages: {0}",
+  "요청 실패": "requests failed",
+  "ChatGPT 요청이 잇달아 실패해 남은 쪽은 고른 번역기로 번역한다냥: {0}": "ChatGPT requests failed in a row, so the chosen translator translates the remaining pages: {0}",
+  "ChatGPT가 이 쪽의 답을 주지 않아 고른 번역기로 번역한다냥.": "ChatGPT gave no usable answer for this page, so the chosen translator translates it.",
+  "대사 번역: ChatGPT {0}쪽 · 고른 번역기 {1}쪽": "Dialogue: ChatGPT {0} pages · chosen translator {1} pages",
+  "대사를 ChatGPT로 번역 (시험 중)": "Translate dialogue with ChatGPT (experimental)",
+  "번역할 때 ChatGPT에 로그인되어 있으면 대사를 쪽 그림과 함께 ChatGPT로 보내 번역한다냥.\n· 손글씨·더듬는 말을 그림에서 읽고, 이름과 말투를 쪽마다 이어 간다냥\n· 쪽마다 20초쯤 걸리고 ChatGPT 사용량이 든다냥 (일본어 → 한국어만)\n· ChatGPT가 못 준 쪽(거절·사용 한도)은 고른 번역기로 번역한다냥\n· '보내기 전 가리기'를 켜 두면 쓰지 않는다냥": "When you translate while signed in to ChatGPT, dialogue is sent to ChatGPT together with the page image.\n· Reads handwriting and stutters from the image, and carries names and speech styles from page to page\n· Takes about 20 seconds per page and uses your ChatGPT quota (Japanese → Korean only)\n· Pages ChatGPT cannot deliver (refusal, usage limit) are translated by the chosen translator\n· Not used while 'Mask before sending' is on",
+  "ChatGPT가 이 쪽의 {0}줄을 번역하지 않아 그 줄은 고른 번역기로 번역한다냥.": "ChatGPT did not translate {0} lines on this page, so the chosen translator translates those lines.",
+  "대사 번역: ChatGPT {0}쪽 · ChatGPT가 일부만 옮긴 쪽 {1}쪽 · 고른 번역기 {2}쪽": "Dialogue: ChatGPT {0} pages · partly ChatGPT {1} pages · chosen translator {2} pages"
 }

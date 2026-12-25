@@ -239,6 +239,23 @@ public class SeparateStagesTests
         Assert.Equal(new string?[] { restored, pages[2], null }, NextOf(probe));
     }
 
+
+    [Fact]
+    public async Task CensorRemovedPage_IsTranslatedWithItsManuscriptNamedForThePageScan()
+    {
+        // 쪽 그림을 보고 번역하는 번역기에는 검열을 지우기 전의 원고를 보냄: 검열을 지운 쪽만 원고 자리를 따로 알림
+        using var t = new TempDir();
+        using var probe = new Probe();
+        var pages = ThreePages(t);
+        int scanned = 0;
+        using var runner = Runner(Mode(t, "Off"), t, probe, img => ++scanned == 2 ? BarMask(img) : null);
+
+        await Run(runner, pages);
+
+        Assert.EndsWith(".decensored.png", probe.Translated[1].Call.Work);
+        Assert.Equal(new string?[] { null, pages[1], null }, probe.Translated.Select(x => x.Call.Scan));
+    }
+
     [Fact]
     public async Task PageConfirmedLate_HoldsBackEveryTranslation_ThenTheBookIsTranslatedInOrder()
     {

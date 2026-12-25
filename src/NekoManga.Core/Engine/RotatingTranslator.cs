@@ -89,6 +89,10 @@ public static class LlmRefusal
         ["content exists risk", "content policy", "content_policy", "content filter", "content_filter", "safety", "moderation", "flagged", "prohibited", "blocked", "sensitive", "harmful", "violat"];
     private static readonly string[] BlockCodes = ["safety", "prohibited_content", "blocklist", "recitation", "spii", "content_blocked", "content_filter", "moderation"];
 
+    /// <summary>실패 글이 내용 때문에 막혔다고 말하는지 (끊김·시간 초과와 가름)</summary>
+    /// <param name="message">서비스가 준 실패 글</param>
+    internal static bool SaysBlocked(string? message) => message != null && BlockWords.Any(w => message.Contains(w, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>답 한 줄이 번역이 아니라 거절인지</summary>
     /// <remarks>빈 답 · 일본어·한자 원문이 그대로 돌아옴 · 영·한·일 거절 문구. 원문에 사과·못 한다는 말이 있으면 거절로 안 봄 (대사일 수 있음)</remarks>
     /// <param name="source">원문</param>
@@ -106,6 +110,27 @@ public static class LlmRefusal
         if (a.Contains("죄송") && KoreanCant.Any(a.Contains)) return true;   // loc:none
         if (a.Contains("申し訳") && JapaneseCant.Any(a.Contains)) return true;
         return false;
+    }
+
+
+    /// <summary>사과 없이 못 돕는다고 하는 한국어 말</summary>
+    private static readonly string[] KoreanDecline = ["도와드릴 수 없", "도와 드릴 수 없", "제공할 수 없", "답변할 수 없", "답변드릴 수 없", "응할 수 없"];   // loc:none
+    /// <summary>원문이 돕는다·못 돕는다는 대사일 때 드는 글자</summary>
+    private static readonly string[] SourceHelp = ["手伝", "助"];
+
+    /// <summary>답 한 줄이 '번역하지 않겠다'는 말인지 (답 꼴은 지키면서 줄 안에 거절을 적는 모델용 — <see cref="Looks"/>보다 넓게 봄)</summary>
+    /// <remarks>잘못 걸려도 그 줄을 다른 번역기가 옮길 뿐이라 넓게 잡음 (놓치면 거절 글이 말풍선에 들어감)</remarks>
+    /// <param name="source">원문</param>
+    /// <param name="answer">번역기의 답</param>
+    internal static bool Declines(string source, string answer)
+    {
+        if (Looks(source, answer)) return true;
+        string src = source ?? "";
+        // 원문에 번역 이야기가 없는데 답이 번역을 말하면 거절 (번역 불가, 번역할 수 없어요)
+        if (answer.Contains("번역") && !src.Contains('訳')) return true;   // loc:none
+        // 사과 없이 못 돕는다는 말 (원문이 그런 대사면 번역으로 봄)
+        return KoreanDecline.Any(answer.Contains)
+            && !SourceApology.Any(w => src.Contains(w, StringComparison.OrdinalIgnoreCase)) && !SourceHelp.Any(src.Contains);
     }
 
     /// <summary>빈칸을 뺀 글 (그대로 돌아왔는지 견줄 때)</summary>

@@ -1,0 +1,109 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "lines",
+    "memo"
+  ],
+  "properties": {
+    "lines": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "who",
+          "read",
+          "ko",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "1",
+              "2"
+            ]
+          },
+          "who": {
+            "type": "string"
+          },
+          "read": {
+            "type": "string"
+          },
+          "ko": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "speech",
+              "sound"
+            ]
+          }
+        }
+      }
+    },
+    "memo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scene",
+        "terms",
+        "voices"
+      ],
+      "properties": {
+        "scene": {
+          "type": "string"
+        },
+        "terms": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "src",
+              "ko",
+              "note"
+            ],
+            "properties": {
+              "src": {
+                "type": "string"
+              },
+              "ko": {
+                "type": "string"
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "voices": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "who",
+              "voice"
+            ],
+            "properties": {
+              "who": {
+                "type": "string"
+              },
+              "voice": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

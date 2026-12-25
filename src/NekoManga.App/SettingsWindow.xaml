@@ -807,6 +807,8 @@
                                     </StackPanel>
                                     <CheckBox x:Name="ChkSfxSendMask" Content="보내기 전 가리기" Margin="0,10,0,0" Foreground="{DynamicResource NekoText}"
                                               ToolTip="Codex로 그림을 보내는 작업을 시작할 때 보낼 쪽마다 가릴 곳을 확인한다냥.&#10;· 가린 자리는 보내는 사본에서만 흰색이 되고 원고는 그대로다냥&#10;· 가린 자리와 겹친 효과음은 보내지 않고 남긴다냥"/>
+                                    <CheckBox x:Name="ChkDialogueChatGpt" Content="대사를 ChatGPT로 번역 (시험 중)" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
+                                              ToolTip="번역할 때 ChatGPT에 로그인되어 있으면 대사를 쪽 그림과 함께 ChatGPT로 보내 번역한다냥.&#10;· 손글씨·더듬는 말을 그림에서 읽고, 이름과 말투를 쪽마다 이어 간다냥&#10;· 쪽마다 20초쯤 걸리고 ChatGPT 사용량이 든다냥 (일본어 → 한국어만)&#10;· ChatGPT가 못 준 쪽(거절·사용 한도)은 고른 번역기로 번역한다냥&#10;· &apos;보내기 전 가리기&apos;를 켜 두면 쓰지 않는다냥"/>
                                     <CheckBox x:Name="ChkTitleAuto" Content="제목 자동 번역" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
                                               ToolTip="번역할 때 ChatGPT에 로그인되어 있으면 표지·화 제목 쪽의 제목을 원래 모양을 닮은 그림으로 다시 그려 넣는다냥.&#10;· 한 작업에 제목 6개까지, 제목 하나에 1~3분쯤 걸린다냥."/>
                                     <CheckBox x:Name="ChkTitlePlaceUnfitted" Content="지운 바탕이 원본과 어긋나도 제목 넣기" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
