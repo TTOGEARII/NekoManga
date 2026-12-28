@@ -213,6 +213,8 @@ internal enum BlockFate
     Elsewhere,
     /// <summary>보낼 제목 묶음의 구성원이거나 끝난 제목 자리 아래의 풍선 밖 글·묶음 구성원 (제목 걸음이 맡음)</summary>
     Title,
+    /// <summary>통째로 비켜 둔 제목 쪽의 글 (보낼 제목 말고 전부) — 그림 속 글 후보</summary>
+    TitlePage,
     /// <summary>그대로 둘 글 (제목 로고 조각·지어낸 글) — 그림 속 글 후보</summary>
     AsDrawn,
     /// <summary>효과음 자리와 겹침 (Carrot 방식)</summary>
@@ -524,6 +526,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             {
                 titles = await Task.Run(() => FindTitles(page, read, d => InBubbleOnce(new Rect(d.X1, d.Y1, d.X2 - d.X1, d.Y2 - d.Y1))), ct);
                 keep = titleKeep(titles);
+                // 통째로 비켜 둔 제목 쪽은 늦은 단계도 안 돎
+                if (keep.WholePage) lateOn = false;
             }
             // 블록마다 정한 갈래: 정해 준 자리 밖·보낼 제목·끝난 제목 자리의 풍선 밖 글·묶음 구성원·그대로 둘 글·효과음 자리의 글은 원문 그대로 (번역·지우기 안 함)
             // 끝난 제목 자리 아래의 묶음 밖 블록은 풍선 판정(그림 분석)이 끼어 한 번에 따로 돌림
@@ -568,6 +572,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             // 보낼 제목은 이 쪽에 있는 고른 묶음 수로 셈 (끝난 제목 자리 아래라 둔 블록은 안 셈)
             int sending = texts?.Kept.Count ?? 0;
             if (sending > 0) status?.Report(Loc.F($"보낼 제목 {sending}개는 번역하지 않고 둔다냥"));
+            if (keep.WholePage) status?.Report(Loc.T("제목 쪽이라 번역하지 않고 원문 그대로 둔다냥"));
         }
         Lap($"풍선 밖 글 거르기({outsideBubble}블록 제외, 효과음 {sfxCount}, 그대로 {titleKept})");   // loc:none
 
@@ -1879,6 +1884,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         // 보낼 제목 묶음·끝난 제목 자리의 글은 원문 그대로 (번역·지우기 안 함)
         // 끝난 자리 아래여도 묶음 밖의 풍선 안 글은 대사라 번역함 (묶음 구성원은 제목 조각이라 안 물음)
         if (chosen || (UnderFinished(rect, text, keepPx, keep) && (member || !inBubble(rect)))) return BlockFate.Title;
+        // 통째로 비켜 둔 제목 쪽은 나머지 글도 전부 원문 그대로 (사용자 결정)
+        if (keep.WholePage) return BlockFate.TitlePage;
         // 제목 로고 조각·지어낸 글은 그대로 둠
         if (asDrawn) return BlockFate.AsDrawn;
         // 효과음 자리와 겹친 블록은 원문 그대로 (번역·지우기·식자 안 함, 사용자 결정)
@@ -1980,8 +1987,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             !string.IsNullOrWhiteSpace(b.Text) && TitleGroups.GlyphPx(b.Box, b.Text) >= MisreadMaxPx && !(patterns && LooksLikePattern(b.Text));
         static Rect RectOf(DetectedBlock b) => new(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1);
         static ArtBlock Art((DetectedBlock Box, string Text) b, string reason) => new(RectOf(b.Box), b.Text, reason);
-        // 후보가 되는 갈래의 까닭: 그대로 둔 글·풍선 밖 효과음 꼴로 빠진 글만
-        static string? Reason(BlockFate fate) => fate switch { BlockFate.AsDrawn => ArtBlock.TitleKept, BlockFate.Drop => ArtBlock.Drop, _ => null };
+        // 후보가 되는 갈래의 까닭: 그대로 둔 글·통째로 비켜 둔 제목 쪽의 글·풍선 밖 효과음 꼴로 빠진 글만
+        static string? Reason(BlockFate fate) => fate switch { BlockFate.AsDrawn or BlockFate.TitlePage => ArtBlock.TitleKept, BlockFate.Drop => ArtBlock.Drop, _ => null };
         var art = new List<ArtBlock>();
         // 읽은 블록 — 효과음 꼴로 빠진 손글씨 획은 뺌
         for (int k = 0; k < read.Count; k++)

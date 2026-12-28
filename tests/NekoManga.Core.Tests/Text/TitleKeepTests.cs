@@ -117,6 +117,39 @@ public class TitleKeepTests
     }
 
     [Fact]
+    public void ClassifyBlocks_WholePage_KeepsEveryBlock()
+    {
+        // 제목 쪽을 통째로 비켜 두면 풍선 안 대사·그대로 둘 글·효과음 자리의 글도 원문 그대로 — 고른 묶음의 구성원만 보낼 제목
+        var fates = EmbeddedTranslator.ClassifyBlocks(
+            [B(100, 100, 400, 300, "有料"), B(600, 600, 700, 700, "なに"), B(100, 150, 300, 250, "少女"), B(200, 1500, 500, 1700, "作者"), B(900, 900, 1000, 1000, "変態")],
+            null, Two, new TitleKeep([0], [], WholePage: true), [false, false, false, false, true], [new Rect2d(600, 600, 100, 100)], _ => true);
+
+        Assert.Equal([BlockFate.Title, BlockFate.TitlePage, BlockFate.Title, BlockFate.TitlePage, BlockFate.TitlePage], fates);
+    }
+
+    [Fact]
+    public void ClassifyBlocks_NotWholePage_DialogueStillTranslated()
+    {
+        var fates = EmbeddedTranslator.ClassifyBlocks([B(100, 100, 400, 300, "有料"), B(600, 600, 700, 700, "なに"), B(100, 150, 300, 250, "少女")],
+            null, Two, new TitleKeep([0], []), [false, false, false], null, _ => true);
+
+        Assert.Equal([BlockFate.Title, BlockFate.Translate, BlockFate.Title], fates);
+    }
+
+    [Fact]
+    public void TextsOf_WholePage_KeptBlocksOutsideGroupsAreArt()
+    {
+        // 통째로 비켜 둔 쪽의 묶음 밖 글은 그림 속 글 후보 (창에서 골라 보낼 수 있게), 묶음 구성원은 아님
+        var logo = new PageTitles(1400, 2000, [G(0, new Rect(100, 100, 600, 300), [0])]);
+
+        var texts = EmbeddedTranslator.TextsOf(logo, new TitleKeep([], [], WholePage: true),
+            [B(100, 100, 700, 400, "有料少女"), B(600, 1600, 900, 1700, "たぬま")],
+            [BlockFate.TitlePage, BlockFate.TitlePage], []);
+
+        Assert.Equal([new ArtBlock(new Rect(600, 1600, 300, 100), "たぬま", "title-kept")], texts.Art);
+    }
+
+    [Fact]
     public void TextsOf_DropArt_SkipsHandLettered()
     {
         // 떼어 둔 손글씨 획은 그림 속 글이 아님

@@ -19,10 +19,10 @@ public class TextRecordRunTests : IDisposable
 
     private static void Ready(bool ready) => PipelineRunner.CodexReadyOverride = () => ready;
 
-    private static AppSettings Settings(TempDir t, bool auto = false) => new()
+    private static AppSettings Settings(TempDir t, bool auto = false, bool skip = false) => new()
     {
         EnableTranslate = true, EnableDecensor = false, EnableAutoColor = false, OnnxGpu = "Off",
-        RuntimeRoot = t.At("runtime"), OutputRoot = "", TranslateTarget = "ko", TitleAutoOn = auto,
+        RuntimeRoot = t.At("runtime"), OutputRoot = "", TranslateTarget = "ko", TitleAutoOn = auto, TranslateSkipTitlePages = skip,
     };
 
     private static TextBlockInfo Dialogue() =>
@@ -62,7 +62,7 @@ public class TextRecordRunTests : IDisposable
             {
                 var fates = EmbeddedTranslator.ClassifyBlocks([.. blocks.Select(b => (new DetectedBlock(b.X1, b.Y1, b.X2, b.Y2, 0.9f, true), b.SourceText))],
                     null, titles, keep, new bool[blocks.Count], null, InBubble);
-                blocks = [.. blocks.Where((_, k) => fates[k] != BlockFate.Title)];
+                blocks = [.. blocks.Where((_, k) => fates[k] is not (BlockFate.Title or BlockFate.TitlePage))];
             }
             if (AsTranslator && call.Previous is { Count: > 0 } previous) blocks = TextBlockInfo.CarryEdits(blocks, previous, out _);
             foreach (var b in blocks) Cv2.Rectangle(img, new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1), Scalar.White, -1);
@@ -118,6 +118,53 @@ public class TextRecordRunTests : IDisposable
         Assert.Null(Assert.Single(tr.Calls).Titles);   // 번역기는 묶음을 찾지도 않음 (지금과 같음)
         Assert.Equal(["01.png", @"vol1_neko\.neko\01.base.png", @"vol1_neko\.neko\01.json", @"vol1_neko\.neko\01.owner", @"vol1_neko\01.png"],
             FilesUnder(t.At("vol1")));
+    }
+
+    [Fact]
+    public async Task Run_SkipTitlePages_FrontTitlePage_LeftUntranslated_EvenWithoutCodex()
+    {
+        // 앞쪽의 제목 쪽은 Codex가 없어도 통째로 비켜 둠 — 번역 블록이 없어 식자 정보도 글 기록도 안 남음
+        using var t = new TempDir();
+        var src = Page(t);
+        Ready(false);
+        var tr = new TranslateStub { AsTranslator = true };
+
+        using (var runner = Runner(Settings(t, skip: true), t, tr)) await Run(runner, src);
+
+        var keep = Assert.Single(tr.Kept);
+        Assert.True(keep!.WholePage);
+        Assert.Empty(keep.GroupIds);
+        Assert.Equal(["01.png", @"vol1_neko\.neko\01.owner", @"vol1_neko\01.png"], FilesUnder(t.At("vol1")));
+    }
+
+    [Fact]
+    public async Task Run_SkipTitlePages_PageWithoutTitle_TranslatedAsBefore()
+    {
+        using var t = new TempDir();
+        var src = Page(t);
+        Ready(false);
+        var tr = new TranslateStub { AsTranslator = true, TitlesOf = _ => new PageTitles(W, H, []) };
+
+        using (var runner = Runner(Settings(t, skip: true), t, tr)) await Run(runner, src);
+
+        Assert.False(Assert.Single(tr.Kept)!.WholePage);
+        Assert.Equal(["01.png", @"vol1_neko\.neko\01.base.png", @"vol1_neko\.neko\01.json", @"vol1_neko\.neko\01.owner", @"vol1_neko\01.png"],
+            FilesUnder(t.At("vol1")));
+    }
+
+    [Fact]
+    public async Task Run_SkipTitlePages_AnyPageOfTheBook()
+    {
+        // 책의 어느 쪽이든 제목 쪽이면 비켜 둠 (화마다 제목 쪽이 있는 책) — Codex 없는 작업도 쪽마다 묶음을 찾음
+        using var t = new TempDir();
+        var book = Enumerable.Range(1, 7).Select(n => Page(t, $"{n:00}.png", n)).ToArray();
+        Ready(false);
+        var tr = new TranslateStub();
+
+        using (var runner = Runner(Settings(t, skip: true), t, tr)) await Run(runner, book);
+
+        Assert.Equal(7, tr.Kept.Count);
+        Assert.All(tr.Kept, k => Assert.True(k!.WholePage));
     }
 
     [Fact]

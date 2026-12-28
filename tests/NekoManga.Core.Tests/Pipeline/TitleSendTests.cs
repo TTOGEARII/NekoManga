@@ -18,8 +18,8 @@ public class TitleSendTests
     private static PageTitles Page(params TitleGroup[] groups) => new(Side, Side, groups);
 
     private static TitleChoice Env(bool auto = true, bool maskOk = true, Func<Rect, bool>? touches = null,
-        IReadOnlyList<Rect>? sfx = null, IReadOnlyList<Rect>? edited = null) =>
-        new(auto, maskOk, touches ?? (_ => false), sfx ?? [], edited ?? []);
+        IReadOnlyList<Rect>? sfx = null, IReadOnlyList<Rect>? edited = null, bool skip = false) =>
+        new(auto, maskOk, touches ?? (_ => false), sfx ?? [], edited ?? [], skip);
 
     private static SfxBlock Done(string id, SfxBox box) => new(id, "T" + id, box, "タイトル", "제목");
 
@@ -63,6 +63,34 @@ public class TitleSendTests
         Assert.Equal([1], keep.GroupIds);
         Assert.Empty(keep.Regions);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Choose_SkipTitlePage_WholePage_WithOrWithoutAuto(bool auto)
+    {
+        // 앞쪽의 제목 쪽은 통째로 비켜 둠 — 자동이 아니어도 (보낼 묶음은 자동일 때만)
+        var keep = TitleSend.Choose(Page(Group(0, A)), null, Env(auto: auto, skip: true), new TitleBudget());
+
+        Assert.True(keep.WholePage);
+        Assert.Equal(auto ? [0] : [], keep.GroupIds);
+    }
+
+    [Fact]
+    public void Choose_SkipTitlePage_NotATitlePage_NotWhole()
+    {
+        Assert.False(TitleSend.Choose(Page(Group(0, A, titlePage: false)), null, Env(skip: true), new TitleBudget()).WholePage);
+        Assert.False(TitleSend.Choose(Page(), null, Env(skip: true), new TitleBudget()).WholePage);
+    }
+
+    [Fact]
+    public void Choose_SkipOff_NotWhole() =>
+        Assert.False(TitleSend.Choose(Page(Group(0, A)), null, Env(), new TitleBudget()).WholePage);
+
+    [Fact]
+    public void Choose_SkipTitlePage_EditedDialogueOnThePage_NotWhole() =>
+        // 고치거나 넣은 대사가 있는 쪽은 전처럼 번역함 (고친 글을 잃지 않게)
+        Assert.False(TitleSend.Choose(Page(Group(0, A)), null, Env(skip: true, edited: [C]), new TitleBudget()).WholePage);
 
     [Fact]
     public void Choose_Refused_Skipped()

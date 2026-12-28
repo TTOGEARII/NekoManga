@@ -1262,11 +1262,13 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="record">이 쪽의 글 기록 (꺼진 것도 결과를 씀), 없으면 null</param>
     /// <param name="earlier">전 식자 정보의 블록 (고치거나 넣은 대사와 겹치는 묶음은 안 보냄), 없으면 null</param>
     /// <param name="chosen">번역기가 부르면 고른 것을 받음</param>
-    /// <returns>함수, Codex가 준비 안 됐고 얹을 결과도 없으면 null (번역기가 묶음을 찾지도 않음)</returns>
+    /// <returns>함수, Codex가 준비 안 됐고 얹을 결과도 없고 제목 쪽을 비켜 두지도 않으면 null (번역기가 묶음을 찾지도 않음)</returns>
     private Func<PageTitles, TitleKeep>? TitleKeepFor(RunContext cx, ReviewPage pg, TextSidecar? record, IReadOnlyList<TextBlockInfo>? earlier, Action<TitleKeep> chosen)
     {
-        // 기록할 것도 지킬 것도 없으면 번역기는 지금 그대로
-        if (cx.Texts == null && !HasTextResults(record)) return null;
+        // 제목 쪽은 통째로 비켜 둠 (Codex 준비와 상관없이, 책의 어느 쪽이든 — 사용자 결정)
+        bool skip = settings.TranslateSkipTitlePages;
+        // 기록할 것도 지킬 것도 비켜 둘 것도 없으면 번역기는 지금 그대로
+        if (cx.Texts == null && !HasTextResults(record) && !skip) return null;
         bool auto = cx.Texts?.Auto == true;
         // 가리기를 켠 자동은 가림을 확인한 쪽만, 가린 자리에 닿는 묶음은 빼고
         var strokes = auto && settings.SfxSendMask ? TitleSend.ConfirmedStrokes(cx.Texts!.Masks, pg.File) : null;
@@ -1280,7 +1282,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             // 효과음 흐름이 이 쪽에 얹을 효과음 결과
             var sfx = (pg.SfxRecord?.Blocks ?? []).Select(b => b.Box.ToPixels(w, h)).OfType<Rect>().ToList();
             var keep = TitleSend.Choose(titles, record, new TitleChoice(auto, maskOk,
-                r => mask != null && Codex.SfxMask.Touches(mask, SfxBox.FromPixels(r.X, r.Y, r.Right, r.Bottom, w, h)), sfx, edited), budget);
+                r => mask != null && Codex.SfxMask.Touches(mask, SfxBox.FromPixels(r.X, r.Y, r.Right, r.Bottom, w, h)), sfx, edited, skip), budget);
             chosen(keep);
             return keep;
         };

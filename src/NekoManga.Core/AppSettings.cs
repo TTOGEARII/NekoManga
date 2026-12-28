@@ -36,6 +36,8 @@ public class AppSettings
     public bool TitlePlaceUnfitted { get; set; } = true;
     /// <summary>그린 제목의 글자 수 확인 — 제목·글 그림을 그린 뒤 그 그림만 ChatGPT에 다시 읽혀 글자 수가 번역과 다르면 다시 그림 (기본 켬)</summary>
     public bool TitleReadback { get; set; } = true;
+    /// <summary>제목 쪽은 번역하지 않기 — 제목 쪽으로 본 쪽은 (책의 어느 쪽이든) 번역·지우기·식자를 안 하고 원문 그대로 둠, 제목 자동 번역만 그 쪽에 넣음 (기본 켬, 사용자 결정)</summary>
+    public bool TranslateSkipTitlePages { get; set; } = true;
     /// <summary>번역 용어집. 한 줄에 하나 "원문=번역" (탭 구분도 됨, #은 주석)</summary>
     /// <remarks>DeepSeek·Grok에는 지시문으로, Google·DeepL에는 원문 용어를 번역어로 바꿔 보냄. 효과음에도 먼저 씀</remarks>
     public string TranslateGlossary { get; set; } = "";

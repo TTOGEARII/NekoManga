@@ -111,6 +111,7 @@ public partial class SettingsWindow
         TxtGlossary.Text = s.TranslateGlossary.Replace("\n", Environment.NewLine);
         ChkCarryContext.IsChecked = s.TranslateCarryContext;
         ChkKeepEdited.IsChecked = s.TranslateKeepEdited;
+        ChkSkipTitlePages.IsChecked = s.TranslateSkipTitlePages;
         ChkEditionFill.IsChecked = s.EditionFillTranslate;
         ChkChapterReview.IsChecked = s.TranslateChapterReview;
         // 번역 지침: 호칭·말투·인물·작품 메모·쪽 그림 보내기
@@ -280,6 +281,7 @@ public partial class SettingsWindow
         s.TranslateGlossary = TxtGlossary.Text.Replace("\r\n", "\n").Trim();
         s.TranslateCarryContext = ChkCarryContext.IsChecked == true;
         s.TranslateKeepEdited = ChkKeepEdited.IsChecked == true;
+        s.TranslateSkipTitlePages = ChkSkipTitlePages.IsChecked == true;
         s.EditionFillTranslate = ChkEditionFill.IsChecked == true;
         s.TranslateChapterReview = ChkChapterReview.IsChecked == true;
         s.TranslateHonorifics = ComboTag(CmbHonorifics, s.TranslateHonorifics);

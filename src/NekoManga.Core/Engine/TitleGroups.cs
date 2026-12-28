@@ -27,7 +27,8 @@ public sealed record PageTitles(int Width, int Height, IReadOnlyList<TitleGroup>
 /// <param name="GroupIds">고른 묶음 번호</param>
 /// <param name="Regions">끝난 제목 자리 (쪽을 0~1000으로 잰 값)</param>
 /// <param name="Hidden">블록(쪽 px 자리·원문)이 창에서 보낸 끝난 결과가 숨긴 대사인지 — 끝난 자리 아래여도 번역함 (러너가 다시 숨김), 없으면 null</param>
-public sealed record TitleKeep(IReadOnlyList<int> GroupIds, IReadOnlyList<Rect2d> Regions, Func<Rect, string, bool>? Hidden = null)
+/// <param name="WholePage">제목 쪽이라 쪽의 글을 통째로 원문 그대로 둘지 (번역·지우기·식자 안 함 — 사용자 결정)</param>
+public sealed record TitleKeep(IReadOnlyList<int> GroupIds, IReadOnlyList<Rect2d> Regions, Func<Rect, string, bool>? Hidden = null, bool WholePage = false)
 {
     /// <summary>고른 것 없음</summary>
     public static readonly TitleKeep None = new([], []);

@@ -20,7 +20,9 @@ internal sealed class TitleBudget
 /// <param name="TouchesMask">보낼 상자(쪽 픽셀)가 가린 자리에 닿는지</param>
 /// <param name="SfxResults">이 쪽에 얹힐 효과음 결과의 상자 (쪽 픽셀)</param>
 /// <param name="EditedDialogue">고치거나 넣은 대사의 상자 (쪽 픽셀)</param>
-internal sealed record TitleChoice(bool Auto, bool MaskOk, Func<Rect, bool> TouchesMask, IReadOnlyList<Rect> SfxResults, IReadOnlyList<Rect> EditedDialogue);
+/// <param name="SkipTitlePage">제목 쪽이면 통째로 비켜 둘지 (설정)</param>
+internal sealed record TitleChoice(bool Auto, bool MaskOk, Func<Rect, bool> TouchesMask, IReadOnlyList<Rect> SfxResults, IReadOnlyList<Rect> EditedDialogue,
+    bool SkipTitlePage = false);
 
 /// <summary>한 번역 작업의 제목·글 후보 기록 상태 — Codex가 준비된 작업만 (작업마다 하나)</summary>
 internal sealed class TextJob
@@ -70,8 +72,10 @@ internal static class TitleSend
         // 창에서 보낸 끝난 결과가 숨긴 대사는 끝난 자리 아래여도 번역하게 함 (러너가 다시 숨김)
         var hidden = TextSendRun.StillHidden(record);
         Func<Rect, string, bool>? shown = hidden.Count == 0 ? null : (r, text) => hidden.Any(d => TextSendRun.SameDialogue(d, r.X, r.Y, r.Right, r.Bottom, w, h, text));
+        // 제목 쪽은 통째로 비켜 둠 — 고치거나 넣은 대사가 있는 쪽은 전처럼 번역함 (고친 글을 잃지 않게)
+        bool whole = env.SkipTitlePage && env.EditedDialogue.Count == 0 && titles.Groups.Any(g => g.TitlePage);
         // 자동이 아니거나 가림을 확인 못 한 쪽은 끝난 자리만
-        if (!env.Auto || !env.MaskOk) return new TitleKeep([], regions, shown);
+        if (!env.Auto || !env.MaskOk) return new TitleKeep([], regions, shown, whole);
         var refused = record?.Refused.Select(f => f.Box).ToList() ?? [];
         var userOff = UserTurnedOff(record);
         var others = env.SfxResults.Concat(env.EditedDialogue).Select(r => Box(r, w, h)).Concat(done).ToList();
@@ -95,7 +99,7 @@ internal static class TitleSend
             chosen.Add(g.Id);
             budget.Left--;
         }
-        return new TitleKeep(chosen, regions, shown);
+        return new TitleKeep(chosen, regions, shown, whole);
     }
 
     /// <summary>묶음마다 기록에서 이어받을 후보(<see cref="TextSidecar.WithFound"/>와 같은 짝짓기)의 고친 상자</summary>
