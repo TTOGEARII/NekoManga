@@ -38,6 +38,23 @@ public class AppSettings
     public bool TitleReadback { get; set; } = true;
     /// <summary>제목 쪽은 번역하지 않기 — 제목 쪽으로 본 쪽은 (책의 어느 쪽이든) 번역·지우기·식자를 안 하고 원문 그대로 둠, 제목 자동 번역만 그 쪽에 넣음 (기본 켬, 사용자 결정)</summary>
     public bool TranslateSkipTitlePages { get; set; } = true;
+    /// <summary>작가 폴더 창에서 최근에 고른 작가 폴더 (한 줄에 하나, 새것이 위 — ArtistRecentMax개까지)</summary>
+    public string ArtistRecent { get; set; } = "";
+    /// <summary>기억하는 최근 작가 폴더 수</summary>
+    public const int ArtistRecentMax = 5;
+    /// <summary>최근에 고른 작가 폴더 (새것부터, 빈 줄은 뺌)</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> ArtistRecentList =>
+        [.. (ArtistRecent ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+
+    /// <summary>입력: 작가 폴더 / 기능: 최근 목록의 맨 앞에 넣음 (이미 있으면 앞으로 옮김, ArtistRecentMax개까지 — 빈 글은 안 넣음)</summary>
+    public void PushArtistRecent(string folder)
+    {
+        folder = Path.TrimEndingDirectorySeparator((folder ?? "").Trim());
+        if (folder.Length == 0) return;
+        var rest = ArtistRecentList.Where(f => !string.Equals(Path.TrimEndingDirectorySeparator(f), folder, StringComparison.OrdinalIgnoreCase));
+        ArtistRecent = string.Join("\n", new[] { folder }.Concat(rest).Take(ArtistRecentMax));
+    }
     /// <summary>번역 용어집. 한 줄에 하나 "원문=번역" (탭 구분도 됨, #은 주석)</summary>
     /// <remarks>DeepSeek·Grok에는 지시문으로, Google·DeepL에는 원문 용어를 번역어로 바꿔 보냄. 효과음에도 먼저 씀</remarks>
     public string TranslateGlossary { get; set; } = "";

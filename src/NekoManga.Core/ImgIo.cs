@@ -47,6 +47,88 @@ public static class ImgIo
         return Cv2.ImDecode(bytes, mode);
     }
 
+    // ── 쪽 지문용 회색 읽기 (NekoOrganize에서 옮김 — 값이 달라지면 두 앱의 지문이 갈림) ──
+
+    /// <summary>그림 파일의 탓이 아니라 읽는 부품(네이티브 DLL)이 안 뜬 예외인지 (이것은 삼키지 않음 — 모든 쪽이 못 읽은 쪽이 됨)</summary>
+    private static bool IsLoadFailure(Exception ex) => ex is DllNotFoundException or TypeInitializationException or BadImageFormatException;
+
+    /// <summary>경로의 그림을 지문용 회색조로 읽음</summary>
+    /// <param name="width">그림의 원래 가로 (줄여 읽어도 원래 크기). 못 읽으면 0</param>
+    /// <param name="height">그림의 원래 세로</param>
+    /// <returns>회색조 그림 (JPEG은 1/4로 줄인 것). 못 읽으면 빈 Mat</returns>
+    public static Mat ReadGray(string path, out int width, out int height)
+    {
+        width = height = 0;
+        try { return DecodeGray(File.ReadAllBytes(path), out width, out height); }
+        catch (Exception ex) when (!IsLoadFailure(ex))
+        {
+            // 쪽 하나의 어떤 실패든(잠김·너무 큰 그림·디코더 오류) 그 쪽만 "못 읽음"으로 둠 (몇 시간짜리 찾기가 파일 하나로 멈추지 않게)
+            width = height = 0;
+            return new Mat();
+        }
+    }
+
+    /// <summary>그림 파일의 바이트를 지문용 회색조로 풂</summary>
+    /// <param name="width">그림의 원래 가로 (줄여 읽어도 원래 크기). 못 풀면 0</param>
+    /// <param name="height">그림의 원래 세로</param>
+    /// <returns>회색조 그림. 못 풀면 빈 Mat</returns>
+    /// <remarks>JPEG만 1/4로 줄여 읽음 (디코더가 평균 내며 줄여 빠르고 고름).
+    /// 다른 형식의 줄여 읽기는 픽셀을 건너뛰어 가는 선이 해상도마다 다르게 잡힘 → 통째로 읽고 지문 쪽에서 면적 평균으로 줄임</remarks>
+    public static Mat DecodeGray(byte[] bytes, out int width, out int height)
+    {
+        width = height = 0;
+        if (bytes.Length == 0) return new Mat();   // 0바이트면 ImDecode가 던짐
+        bool jpeg = bytes.Length > 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+        try
+        {
+            var img = Cv2.ImDecode(bytes, jpeg ? ImreadModes.ReducedGrayscale4 : ImreadModes.Grayscale);
+            if (img.Empty()) return img;
+            (width, height) = (img.Cols, img.Rows);
+            if (!jpeg) return img;
+            // 줄여 읽은 크기 × 4는 4의 배수로 올림됨 → 머리에 적힌 진짜 크기를 씀 (같은 크기의 다른 형식 사본보다 커 보이지 않게)
+            (width, height) = (img.Cols * 4, img.Rows * 4);
+            if (JpegSize(bytes) is { } size)
+            {
+                // 디코더가 EXIF 방향대로 돌려 읽었으면 가로·세로를 바꿈
+                var (w, h) = (size.Width >= size.Height) == (img.Cols >= img.Rows) ? size : (size.Height, size.Width);
+                if ((w + 3) / 4 == img.Cols && (h + 3) / 4 == img.Rows) (width, height) = (w, h);
+            }
+            return img;
+        }
+        catch (OpenCVException)
+        {
+            width = height = 0;
+            return new Mat();
+        }
+    }
+
+    /// <summary>JPEG 머리에서 그림의 크기를 읽음 (디코더 없이)</summary>
+    /// <returns>(가로, 세로). JPEG이 아니거나 틀 머리를 못 찾으면 null</returns>
+    internal static (int Width, int Height)? JpegSize(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return null;
+        int at = 2;
+        while (at + 4 <= bytes.Length)
+        {
+            if (bytes[at] != 0xFF) return null;                          // 조각의 머리가 아님
+            byte marker = bytes[at + 1];
+            if (marker == 0xFF) { at++; continue; }                      // 채움 바이트
+            if (marker is 0x01 or (>= 0xD0 and <= 0xD8)) { at += 2; continue; }   // 길이가 없는 조각
+            if (marker is 0xD9 or 0xDA) return null;                     // 틀 머리 없이 그림 데이터가 시작됨
+            int length = bytes[at + 2] << 8 | bytes[at + 3];
+            if (length < 2) return null;
+            if (marker is >= 0xC0 and <= 0xCF and not (0xC4 or 0xC8 or 0xCC))
+            {
+                // 틀 머리(SOF): 길이 2 · 정밀도 1 · 세로 2 · 가로 2
+                if (at + 9 > bytes.Length) return null;
+                int height = bytes[at + 5] << 8 | bytes[at + 6], width = bytes[at + 7] << 8 | bytes[at + 8];
+                return width > 0 && height > 0 ? (width, height) : null;
+            }
+            at += 2 + length;
+        }
+        return null;
+    }
+
     /// <summary>확장자에 맞춰 인코딩해 임시 파일 뒤 교체로 씀. 부모 폴더가 없으면 만듦</summary>
     /// <param name="path">저장 경로 (확장자로 포맷 결정, 없으면 png)</param>
     /// <returns>인코딩 실패면 false</returns>

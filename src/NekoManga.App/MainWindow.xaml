@@ -25,8 +25,13 @@
                 <ui:ImageIcon Source="{DynamicResource NekoLogo}"/>
             </ui:TitleBar.Icon>
             <ui:TitleBar.Header>
-                <TextBlock x:Name="TxtVersion" VerticalAlignment="Center" Margin="8,0"
-                           Foreground="{DynamicResource NekoHint}" FontSize="12"/>
+                <!-- 작가 폴더 창 (MainWindow.Artist.cs)의 들머리: 아래 바에 두면 상태 글 자리가 없어져 여기에 둠 -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:Button x:Name="BtnArtist" Content="🗂 작가 폴더" Click="BtnArtist_Click" Padding="10,3" FontSize="12" VerticalAlignment="Center"
+                               ToolTip="작가 폴더를 고르면 섞여 있는 작품을 언어로 나눠 옮긴다냥 (시험 중)"/>
+                    <TextBlock x:Name="TxtVersion" VerticalAlignment="Center" Margin="8,0"
+                               Foreground="{DynamicResource NekoHint}" FontSize="12"/>
+                </StackPanel>
             </ui:TitleBar.Header>
         </ui:TitleBar>
 

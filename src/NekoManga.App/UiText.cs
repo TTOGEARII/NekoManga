@@ -134,6 +134,8 @@ public static class UiText
             }
             if (d is ListView { View: GridView gv })
                 foreach (var col in gv.Columns) stack.Push(col);
+            // 제목 줄의 머리 칸: 논리 트리에 없고 템플릿이 붙기 전엔 시각 트리에도 없음
+            if (d is Wpf.Ui.Controls.TitleBar { Header: DependencyObject head }) stack.Push(head);
         }
     }
 
