@@ -172,8 +172,8 @@ public class ComponentInstaller(AppSettings settings)
     /// <summary>프로그램을 돌려 끝날 때까지 기다리고 종료 코드와 출력(표준 출력 + 오류)을 돌려줌 (시험에서 pip 대신 넣음)</summary>
     internal Func<string, IReadOnlyList<string>, CancellationToken, Task<(int Exit, string Output)>> RunProcess = RunProcessAsync;
 
-    /// <summary>프로그램을 돌려 종료 코드와 출력을 모음 (취소하면 프로세스 트리를 끔)</summary>
-    private static async Task<(int Exit, string Output)> RunProcessAsync(string exe, IReadOnlyList<string> args, CancellationToken ct)
+    /// <summary>입력: 실행 파일·인자 / 반환: 창 없이 출력을 받아 돌릴 시작 정보 — pip가 이 PC의 pip 설정 파일을 안 읽게 함</summary>
+    internal static ProcessStartInfo StartInfo(string exe, IReadOnlyList<string> args)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -184,8 +184,16 @@ public class ComponentInstaller(AppSettings settings)
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
         psi.Environment["PYTHONIOENCODING"] = "utf-8";
+        // 파이썬을 따로 깔아 쓰는 PC의 pip.ini를 안 따름 (가상 환경 강제·사용자 설치·다른 색인이 내장 파이썬의 설치를 막음)
+        psi.Environment["PIP_CONFIG_FILE"] = "nul";   // loc:none
         psi.StandardOutputEncoding = psi.StandardErrorEncoding = System.Text.Encoding.UTF8;
-        using var p = Process.Start(psi)!;
+        return psi;
+    }
+
+    /// <summary>프로그램을 돌려 종료 코드와 출력을 모음 (취소하면 프로세스 트리를 끔)</summary>
+    private static async Task<(int Exit, string Output)> RunProcessAsync(string exe, IReadOnlyList<string> args, CancellationToken ct)
+    {
+        using var p = Process.Start(StartInfo(exe, args))!;
         try
         {
             // 두 흐름을 같이 읽음 (하나만 읽으면 다른 쪽 버퍼가 차서 pip가 멈춤)
@@ -210,18 +218,30 @@ public class ComponentInstaller(AppSettings settings)
             throw new FileNotFoundException(Loc.T("ComfyUI의 파이썬(python.exe)이 없다냥. 구성요소 설치 순서를 확인하라냥."), python);
         progress.Report(new(c.Id, Loc.T("파이썬 패키지 설치 중이다냥... (1~2분 걸린다냥)"), 99, 0, 0));
 
-        string[] pip = ["-s", "-m", "pip"];
+        // --isolated: 이 PC의 PIP_* 환경 변수를 안 따름 (설정 파일은 StartInfo가 막음)
+        string[] pip = ["-s", "-m", "pip", "--isolated"];
         var (listExit, listed) = await RunProcess(python, [.. pip, "list", "--format=freeze", "--disable-pip-version-check"], ct);
         if (listExit != 0) throw DepsFailed(c, listExit, listed);
         var constraints = Resolve($"tmp/{c.Id}-constraints.txt");
         Directory.CreateDirectory(Path.GetDirectoryName(constraints)!);
         // "이름==버전" 꼴만 씀 (경고 줄이나 "이름 @ file://…" 꼴은 제약 파일에서 오류가 남)
-        await File.WriteAllLinesAsync(constraints,
-            listed.Split('\n').Select(l => l.Trim()).Where(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^[A-Za-z0-9._-]+==\S+$")), ct);
+        List<string> pins = [.. listed.Split('\n').Select(l => l.Trim()).Where(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^[A-Za-z0-9._-]+==\S+$"))];
+        await File.WriteAllLinesAsync(constraints, pins, ct);
 
         string[] what = [.. c.Requirements != null ? new[] { "-r", Resolve(c.Requirements) } : [], .. c.PipPackages ?? []];
-        var (exit, output) = await RunProcess(python,
-            [.. pip, "install", "--disable-pip-version-check", "--no-warn-script-location", "-c", constraints, .. what], ct);
+        string[] install = [.. pip, "install", "--disable-pip-version-check", "--no-warn-script-location", "-c", constraints, .. what];
+        var (exit, output) = await RunProcess(python, install, ct);
+        if (exit != 0)
+        {
+            // 깔린 것 전부를 묶으면 먼저 깔린 노드가 들인 패키지와 이 노드의 요구가 어긋날 때 못 풂 → ComfyUI가 쓰는 것만 묶어 한 번 더
+            var comfy = Resolve($"{ComponentCatalog.ComfyDirName}/ComfyUI/requirements.txt");
+            var core = CorePins(pins, File.Exists(comfy) ? await File.ReadAllLinesAsync(comfy, ct) : []);
+            if (core.Count < pins.Count)
+            {
+                await File.WriteAllLinesAsync(constraints, core, ct);
+                (exit, output) = await RunProcess(python, install, ct);
+            }
+        }
         if (exit != 0) throw DepsFailed(c, exit, output);
         File.Delete(constraints);
 
@@ -239,6 +259,20 @@ public class ComponentInstaller(AppSettings settings)
             if (fixExit != 0) throw DepsFailed(c, fixExit, fixOut);
         }
         await File.WriteAllTextAsync(DepsMarker(c), DateTime.UtcNow.ToString("o"), ct);
+    }
+
+    /// <summary>입력: 깔린 패키지의 "이름==버전" 줄들·ComfyUI의 requirements.txt 줄들 / 반환: ComfyUI 자신이 쓰는 패키지의 줄만 (torch 묶음·numpy는 늘 남김)</summary>
+    internal static List<string> CorePins(IEnumerable<string> pins, IEnumerable<string> comfyRequirements)
+    {
+        // 이름은 대소문자와 구분 기호(-_.)를 안 가림
+        static string Name(string text) => System.Text.RegularExpressions.Regex.Replace(text, "[-_.]+", "-").ToLowerInvariant();
+        HashSet<string> core = ["torch", "torchvision", "torchaudio", "numpy"];
+        foreach (var line in comfyRequirements)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(line, @"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)");
+            if (m.Success) core.Add(Name(m.Groups[1].Value));
+        }
+        return [.. pins.Where(p => core.Contains(Name(p[..p.IndexOf("==", StringComparison.Ordinal)])))];
     }
 
     /// <summary>패키지 설치 실패 예외를 만듦 (출력 끝 600자만 담음)</summary>

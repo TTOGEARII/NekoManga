@@ -77,6 +77,18 @@ public class NodeDepsTests
     }
 
     [Fact]
+    public void StartInfo_PipReadsNoConfigFileFromThePc()
+    {
+        // 파이썬을 따로 깔아 쓰는 PC의 pip.ini(가상 환경 강제·사용자 설치·다른 색인)가 내장 파이썬의 설치를 막지 않게
+        var psi = ComponentInstaller.StartInfo("python.exe", ["-s", "-m", "pip", "--isolated", "list"]);
+
+        Assert.Equal("nul", psi.Environment["PIP_CONFIG_FILE"]);
+        Assert.Equal("utf-8", psi.Environment["PYTHONIOENCODING"]);
+        Assert.Equal(["-s", "-m", "pip", "--isolated", "list"], psi.ArgumentList);
+        Assert.False(psi.UseShellExecute);
+    }
+
+    [Fact]
     public async Task InstallAsync_NodeFilesAlreadyThere_OnlyInstallsDepsWithEmbeddedPython()
     {
         using var t = new TempDir();
@@ -96,7 +108,8 @@ public class NodeDepsTests
         var python = installer.Resolve($"{ComponentCatalog.ComfyDirName}/python_embeded/python.exe");
         Assert.Equal(3, calls.Count);   // 목록 → 설치 → 목록(opencv 확인)
         Assert.All(calls, call => Assert.Equal(python, call.Exe));
-        Assert.All(calls, call => Assert.Equal(["-s", "-m", "pip"], call.Args[..3]));   // -s: 사용자 site-packages를 섞지 않는다
+        // -s: 사용자 site-packages를 섞지 않는다 · --isolated: 사용자 PC의 PIP_* 환경 변수·pip 설정을 안 따른다 (파이썬을 따로 깔아 쓰는 PC)
+        Assert.All(calls, call => Assert.Equal(["-s", "-m", "pip", "--isolated"], call.Args[..4]));
         Assert.Contains("list", calls[0].Args);
 
         var install = calls[1].Args;
@@ -161,6 +174,64 @@ public class NodeDepsTests
         Assert.Equal(installer.Resolve(c.Target) + ".neko-deps", installer.DepsMarker(c));   // 파일 구성요소의 표식은 그 파일 옆
         Assert.True(installer.IsInstalled(c));
         Assert.Equal(0, new FileInfo(installer.Resolve(c.Probe)).Length);   // 있던 파일은 그대로
+    }
+
+    [Fact]
+    public void CorePins_KeepsOnlyWhatComfyUiItselfRequires()
+    {
+        // 이름은 대소문자·구분 기호(-_.)를 안 가림, torch 묶음과 numpy는 요구 목록에 없어도 남김
+        string[] pins = ["numpy==2.5.4", "torch==2.14.1+cu130", "torchvision==0.29.1+cu130", "Pillow==12.0.0", "flatbuffers==26.12.11", "onnxruntime-gpu==1.32.0", "comfyui_frontend_package==1.40.2", "typing-extensions==4.15.0"];
+        string[] comfy = ["# core", "", "comfyui-frontend-package==1.40.2", "pillow", "Typing_Extensions>=4.0", "transformers>=4.50  # models", "-r other.txt"];
+
+        Assert.Equal(["numpy==2.5.4", "torch==2.14.1+cu130", "torchvision==0.29.1+cu130", "Pillow==12.0.0", "comfyui_frontend_package==1.40.2", "typing-extensions==4.15.0"],
+            ComponentInstaller.CorePins(pins, comfy));
+    }
+
+    [Fact]
+    public async Task InstallAsync_NodesDisagreeUnderFullPins_RetriesPinningOnlyWhatComfyUiNeeds()
+    {
+        // 먼저 깔린 노드가 들인 패키지(onnxruntime의 flatbuffers 최신판)까지 묶으면 다음 노드의 요구(mediapipe의 flatbuffers~=25.9)를 못 풂
+        // → ComfyUI가 쓰는 패키지만 묶어 한 번 더 (노드끼리 들인 것은 pip가 맞추게)
+        using var t = new TempDir();
+        var seen = new List<string[]>();
+        var (installer, calls) = Make(t, call =>
+        {
+            if (!call.Args.Contains("install")) return (0, "numpy==2.5.4\ntorch==2.14.1+cu130\nflatbuffers==26.12.11\nonnxruntime-gpu==1.32.0\nPillow==12.0.0\n");
+            seen.Add(File.ReadAllLines(call.Args[Array.IndexOf(call.Args, "-c") + 1]));
+            return seen.Count == 1 ? (1, "ERROR: ResolutionImpossible") : (0, "");
+        });
+        var c = ComponentCatalog.NodeControlnetAux;
+        PutNodeFiles(installer, c);
+        var comfyRequirements = installer.Resolve($"{ComponentCatalog.ComfyDirName}/ComfyUI/requirements.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(comfyRequirements)!);
+        File.WriteAllLines(comfyRequirements, ["torch", "numpy>=1.25.0", "pillow"]);
+
+        await installer.InstallAsync(c, new Progress<InstallProgress>(), CancellationToken.None);
+
+        Assert.Equal(2, seen.Count);
+        Assert.Equal(["numpy==2.5.4", "torch==2.14.1+cu130", "flatbuffers==26.12.11", "onnxruntime-gpu==1.32.0", "Pillow==12.0.0"], seen[0]);
+        Assert.Equal(["numpy==2.5.4", "torch==2.14.1+cu130", "Pillow==12.0.0"], seen[1]);   // ComfyUI의 torch·numpy는 그대로 묶임
+        var installs = calls.Where(call => call.Args.Contains("install")).ToList();
+        Assert.Equal(installs[0].Args.Where(a => !a.EndsWith("constraints.txt")), installs[1].Args.Where(a => !a.EndsWith("constraints.txt")));   // 묶음만 다르고 나머지는 같은 명령
+        Assert.True(installer.IsInstalled(c));
+    }
+
+    [Fact]
+    public async Task InstallAsync_FailsEvenWithComfyPinsOnly_ThrowsTheLastOutput()
+    {
+        using var t = new TempDir();
+        int installs = 0;
+        var (installer, _) = Make(t, call => !call.Args.Contains("install") ? (0, "numpy==2.5.4\nflatbuffers==26.12.11\n")
+            : ++installs == 1 ? (1, "ERROR: first") : (1, "ERROR: second"));
+        var c = ComponentCatalog.NodeControlnetAux;
+        PutNodeFiles(installer, c);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            installer.InstallAsync(c, new Progress<InstallProgress>(), CancellationToken.None));
+
+        Assert.Equal(2, installs);
+        Assert.Contains("second", ex.Message);
+        Assert.False(installer.IsInstalled(c));
     }
 
     [Fact]
