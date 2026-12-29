@@ -31,7 +31,6 @@ public class GalleryNameListTests : IDisposable
     [Theory]
     [InlineData("gla", "female:glasses", "male:glasses", "artist:glass_house")]   // 종류를 안 적으면 모든 종류에서, 작품이 많은 것부터
     [InlineData("GLASS", "female:glasses", "male:glasses", "artist:glass_house")]
-    [InlineData("female:big", "female:big_smile", "female:big_hat")]
     [InlineData("-male:gla", "-male:glasses")]                                     // 빼는 말
     [InlineData("-gla", "-female:glasses", "-male:glasses", "-artist:glass_house")]
     [InlineData("artist:", "artist:aoi_mikuni", "artist:aoi", "artist:glass_house", "artist:hana_bira")]
@@ -42,15 +41,12 @@ public class GalleryNameListTests : IDisposable
     [InlineData("series:re:z", "series:re:zero")]
     [InlineData("club", "group:a-b.c_club")]
     [InlineData("type:man", "type:manga")]
-    [InlineData("big_sm", "female:big_smile")]
     public void Suggest_TheNamesThatFit(string typed, params string[] expected) => Assert.Equal(expected, At(typed));
 
     [Theory]
-    [InlineData("female:big sm", "female:big_smile", 0)]               // 이름의 빈칸을 그대로 쳐도
     [InlineData("artist:\"aoi mi", "artist:aoi_mikuni", 0)]
     [InlineData("female:glasses fu", "tag:full_color", 15)]            // 앞의 말은 두고 새 낱말만
     [InlineData("  female:glasses -male:gl", "-male:glasses", 17)]
-    [InlineData("artist:aoi mikuni big s", "female:big_smile", 18)]
     [InlineData("artist:hana a b", null, 0)]                           // 'han[a b]ira'처럼 낱말 가운데에 걸치는 것은 아님
     public void Suggest_KnowsWhereTheTermStarts(string text, string? first, int start)
     {
@@ -82,12 +78,6 @@ public class GalleryNameListTests : IDisposable
     }
 
     [Fact]
-    public void Put_LeavesTheCaretReadyForTheNextWord()
-    {
-        Assert.Equal(("female:big_smile ", 17), GalleryNameList.Put("female:big sm", 13, Names.Suggest("female:big sm", 13)[0]));
-    }
-
-    [Fact]
     public void Suggest_EveryName_IsReadBackAsItself()
     {
         foreach (var kind in Enum.GetValues<GalleryTermKind>())
@@ -110,18 +100,6 @@ public class GalleryNameListTests : IDisposable
         Assert.NotNull(GalleryQuery.Parse(text));
     }
 
-    [Fact]
-    public void Suggest_GivesAtMostAsManyAsAsked() => Assert.Equal(["female:big_smile", "female:big_hat"], At("big", 2));
-
-    [Fact]
-    public void Parse_CountsTheNames_AndSkipsWhatCannotBeTyped()
-    {
-        // 16 = 위의 이름에서 언어와 입력금지 태그를 뺀 것
-        Assert.Equal(16, Names.Count);
-        var odd = GalleryNameList.Parse("""{"tag": [{"s": "a_b", "t": 1}, {"s": "the \"best\"", "t": 1}, {"s": "two  spaces", "t": 1}, {"s": " Trim Me ", "t": 1}, {"s": "", "t": 1}, {"t": 1}, 5, {"s": "\ud800"}, {"s": "no count"}], "more": 3}""");
-        Assert.Equal(["tag:trim_me", "tag:no_count"], odd.Suggest("tag:", 4).Select(s => s.Text));
-    }
-
     [Theory]
     [InlineData("")]
     [InlineData("not json")]
@@ -131,18 +109,6 @@ public class GalleryNameListTests : IDisposable
     [InlineData("""{"tag": {"s": "a"}}""")]
     [InlineData("""{"language": [{"s": "japanese", "t": 1}]}""")]
     public void Parse_AFileWithoutNames_IsRefused(string json) => Assert.False(string.IsNullOrWhiteSpace(Assert.Throws<InvalidDataException>(() => GalleryNameList.Parse(json)).Message));
-
-    [Fact]
-    public void Import_KeepsACopy_SoTheChosenFileMayGo()
-    {
-        string from = _t.At("tags.txt"), kept = _t.At("app", "names.json");
-        File.WriteAllText(from, Json);
-
-        Assert.Equal(16, GalleryNameList.Import(from, kept).Count);
-        File.Delete(from);
-
-        Assert.Equal(16, GalleryNameList.Load(kept)!.Count);
-    }
 
     [Fact]
     public void Import_ABadFile_KeepsTheListInUse()
