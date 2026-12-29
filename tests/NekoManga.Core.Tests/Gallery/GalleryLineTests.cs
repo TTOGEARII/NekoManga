@@ -389,6 +389,28 @@ public class GalleryLineTests : IDisposable
     }
 
     [Fact]
+    public async Task Leftovers_ReceivedBeforeTitlesWereLookedAt_AreNotTranslated()
+    {
+        // 제목을 거르기 전에 받아 놓은 작품: 폴더는 그대로 두고 줄에는 안 넣음
+        using var ban = GalleryTestHelpers.Banned(words: ["zq"]);
+        _fake.Add(11);
+        _fake.Add(12);
+        var first = Line(run: async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return null!; });
+        first.Add(Info(11), translate: true);
+        first.Add(Info(12), translate: true);
+        await Until(() => StateOf(first, 11) == GalleryJobState.Translating && StateOf(first, 12) == GalleryJobState.Queued);
+        first.StopAll();
+        await Idle(first);
+        string folder = Store().Of(11)!.Path;
+        File.WriteAllText(ToTranslate, File.ReadAllText(ToTranslate).Replace("Work 11", "Work 11 (zq)"));
+
+        var line = Line();
+
+        Assert.Equal(12, Assert.Single(line.Jobs).Id);
+        Assert.Equal(3, Directory.GetFiles(folder).Length);
+    }
+
+    [Fact]
     public async Task Translating_IsOneWorkAtATime_WhileReceivingGoesOn()
     {
         _fake.Add(11);
@@ -622,6 +644,17 @@ public class GalleryLineTests : IDisposable
         Assert.Equal(GalleryJobState.Failed, StateOf(line, 11));
         Assert.False(string.IsNullOrWhiteSpace(line.JobOf(11)!.Error));
         Assert.Equal(0, PageRequests);
+    }
+
+    [Fact]
+    public void ARefusedWork_IsNotAdded()
+    {
+        using var ban = GalleryTestHelpers.Banned(tags: ["zzban"]);
+        _fake.Add(11, tags: ["male:zzban"]);
+        var line = Line();
+
+        Assert.False(line.Add(Info(11), true));
+        Assert.Empty(line.Jobs);
     }
 
     [Fact]

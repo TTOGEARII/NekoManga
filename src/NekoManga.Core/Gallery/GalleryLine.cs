@@ -90,7 +90,7 @@ public sealed class GalleryLine
         {
             bool translate = held.Translate && WhyNotTranslate(held.Language, settings) == null;
             // 받아 놓고 번역만 남았는데 지금은 번역할 수 없으면 할 일이 없음 (제목을 거르기 전에 받은 작품도 — 받다 만 것은 받기가 막고, 줄에서 치울 수 있게 둠)
-            if (held.Complete && (!translate || GalleryInfo.IsMinorTitle(held.Title))) continue;
+            if (held.Complete && (!translate || GalleryBan.Title(held.Title))) continue;
             _items.Add(new Item(new GalleryJob(held.Id, held.Title, translate, GalleryJobState.Stopped, held.PagesDone, held.PagesTotal, 0, "", held.Complete ? held.Path : null, [], null, false)));
         }
     }

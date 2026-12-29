@@ -113,6 +113,37 @@ public class GalleryQueryTests
     }
 
     [Theory]
+    [InlineData("female:zz_ban")]
+    [InlineData("male:zz_ban")]
+    [InlineData("tag:zz_ban")]
+    [InlineData("artist:aoi female:zz_ban")]
+    [InlineData("zq")]
+    [InlineData("word:zq")]
+    [InlineData("vex lot")]           // 둘로 나눠 적은 낱말
+    [InlineData("lot vex")]
+    public void Parse_ABannedTagOrWord_IsNotSearched(string text)
+    {
+        using var ban = GalleryTestHelpers.Banned(tags: ["zz ban"], words: ["zq", "vex lot"]);
+        var q = GalleryQuery.Parse(text);
+
+        Assert.Equal(GalleryBan.Text, q.Problem);
+        Assert.Empty(q.Terms);
+    }
+
+    [Theory]
+    [InlineData("-female:zz_ban")]    // 빼는 말로는 씀
+    [InlineData("artist:zz_ban")]     // 태그가 아닌 이름
+    [InlineData("-zq")]
+    public void Parse_ABannedName_LeftOutOrOfAnotherKind_IsSearched(string text)
+    {
+        using var ban = GalleryTestHelpers.Banned(tags: ["zz ban"], words: ["zq"]);
+        var q = GalleryQuery.Parse(text);
+
+        Assert.Null(q.Problem);
+        Assert.NotEmpty(q.Terms);
+    }
+
+    [Theory]
     [InlineData("artist:foo bar", "artist/foo%20bar-japanese.nozomi")]
     [InlineData("group:foo", "group/foo-japanese.nozomi")]
     [InlineData("series:foo", "series/foo-japanese.nozomi")]

@@ -16,7 +16,7 @@ public sealed record GalleryName(GalleryTermKind Kind, string Name, int Works);
 public sealed record GallerySuggestion(GalleryName Name, string Text, int Start);
 
 /// <summary>찾기 칸의 자동 완성 — 사용자가 고른 태그 목록 파일의 이름에서 찾음 (앱에는 이름이 안 들어 있음)</summary>
-/// <remarks>파일의 꼴: {"artist": [{"s": 이름, "t": 작품 수}, …], "group": …, "series": …, "character": …, "tag": …, "female": …, "male": …}. 입력금지 태그는 읽을 때 버림</remarks>
+/// <remarks>파일의 꼴: {"artist": [{"s": 이름, "t": 작품 수}, …], "group": …, "series": …, "character": …, "tag": …, "female": …, "male": …}. 거르는 태그는 읽을 때 버림</remarks>
 public sealed class GalleryNameList
 {
     /// <summary>종류를 안 적었을 때 찾기 시작하는 글자 수, 낱말 가운데까지 보기 시작하는 글자 수</summary>
@@ -50,7 +50,7 @@ public sealed class GalleryNameList
         return names.Count > 0 ? new GalleryNameList([.. names]) : throw new InvalidDataException(Loc.T("태그 목록으로 읽을 수 없는 파일이다냥"));
     }
 
-    /// <summary>입력: 종류·목록의 한 칸 / 반환: 그 이름 (이름이 없거나, 찾기 칸에 못 넣거나, 입력금지 태그면 null)</summary>
+    /// <summary>입력: 종류·목록의 한 칸 / 반환: 그 이름 (이름이 없거나, 찾기 칸에 못 넣거나, 거르는 태그면 null)</summary>
     private static GalleryName? NameOf(GalleryTermKind kind, JsonElement item)
     {
         if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("s", out var s) || s.ValueKind != JsonValueKind.String) return null;   // loc:none
@@ -59,7 +59,7 @@ public sealed class GalleryNameList
         catch (InvalidOperationException) { return null; }   // 짝 잃은 반쪽 글자가 든 이름
         // 찾기 칸은 _ 를 빈칸으로, 이어진 빈칸을 하나로 읽고 큰따옴표를 뗌
         if (name.Length == 0 || name.Contains('"') || Regex.IsMatch(name, @"_|\s\s|[^\S ]")) return null;
-        if (kind is GalleryTermKind.Tag or GalleryTermKind.Female or GalleryTermKind.Male && GalleryInfo.IsMinorTag(name)) return null;
+        if (kind is GalleryTermKind.Tag or GalleryTermKind.Female or GalleryTermKind.Male && GalleryBan.Tag(name)) return null;
         return new GalleryName(kind, name, item.TryGetProperty("t", out var t) && t.ValueKind == JsonValueKind.Number && t.TryGetInt32(out int works) ? works : 0);   // loc:none
     }
 

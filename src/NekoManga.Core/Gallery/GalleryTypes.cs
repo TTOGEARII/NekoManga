@@ -42,8 +42,8 @@ public enum GalleryRefusal
 {
     /// <summary>까닭 없음 (보여 주고 받을 수 있음)</summary>
     None,
-    /// <summary>입력금지로 보이는 인물의 태그가 붙었거나 제목에 그런 말이 듦 (늘 뺌 — 끄는 설정 없음)</summary>
-    Minor,
+    /// <summary>늘 거르는 태그가 붙었거나 제목에 거르는 낱말이 듦 (끄는 설정 없음 — GalleryBan)</summary>
+    Banned,
     /// <summary>사이트가 막아 둔 작품</summary>
     Blocked,
     /// <summary>동영상 작품</summary>
@@ -87,26 +87,9 @@ public sealed record GalleryInfo(int Id, string Title, string JapaneseTitle, str
     IReadOnlyList<string> Artists, IReadOnlyList<string> Groups, IReadOnlyList<string> Series, IReadOnlyList<string> Characters,
     IReadOnlyList<GalleryTag> Tags, IReadOnlyList<GalleryPage> Pages, IReadOnlyList<GalleryEdition> Editions, bool Blocked)
 {
-    /// <summary>입력: 태그 이름 / 반환: 입력 금지 태그가 존재하는지</summary>
-    internal static bool IsMinorTag(string name) => false;
-
-    /// <summary>입력: 제목이나 그 낱말 / 반환: 입력 금지 태그가 존재하는지 </summary>
-    internal static bool IsMinorTitle(string title) => false;
-
-    /// <summary>입력: 제목 / 반환: 모양만 다른 글자를 같게 한 글 (전각·반각, 가림표의 여러 꼴 → ○, 붙임표·밑줄 → 빈칸)</summary>
-    private static string Plain(string title)
-    {
-        try { title = title.Normalize(System.Text.NormalizationForm.FormKC); }
-        catch (ArgumentException) { }   // 짝 잃은 반쪽 글자가 든 글은 그대로 봄
-        return Regex.Replace(Regex.Replace(title, "[〇◯●◎]", "○"), @"[\s_\-‐-―]+", " ");
-    }
-
-    /// <summary>그런 작품을 빼는 까닭의 화면 글</summary>
-    internal static string MinorText => Loc.T("입력금지로 보이는 인물이 나오는 작품은 보여 주지도 받지도 않는다냥");
-
     /// <summary>이 작품을 보여 주지도 받지도 않는 까닭 (없으면 None) — 목록·상세·받기·번역이 다 이것을 봄</summary>
     public GalleryRefusal Refusal =>
-        Tags.Any(t => IsMinorTag(t.Name)) || IsMinorTitle(Title) || IsMinorTitle(JapaneseTitle) ? GalleryRefusal.Minor
+        Tags.Any(t => GalleryBan.Tag(t.Name)) || GalleryBan.Title(Title) || GalleryBan.Title(JapaneseTitle) ? GalleryRefusal.Banned
         : Blocked ? GalleryRefusal.Blocked
         : string.Equals(Type, "anime", StringComparison.OrdinalIgnoreCase) ? GalleryRefusal.Video   // loc:none
         : Pages.Count == 0 ? GalleryRefusal.NoPages
@@ -115,7 +98,7 @@ public sealed record GalleryInfo(int Id, string Title, string JapaneseTitle, str
     /// <summary>보여 주지도 받지도 않는 까닭의 화면 글 (없으면 null)</summary>
     public string? RefusalText => Refusal switch
     {
-        GalleryRefusal.Minor => MinorText,
+        GalleryRefusal.Banned => GalleryBan.Text,
         GalleryRefusal.Blocked => Loc.T("사이트가 막아 둔 작품이다냥"),
         GalleryRefusal.Video => Loc.T("동영상 작품은 받지 않는다냥"),
         GalleryRefusal.NoPages => Loc.T("쪽이 없는 작품이다냥"),

@@ -85,12 +85,12 @@ public sealed record GalleryQuery(IReadOnlyList<GalleryTerm> Terms, int? OpenId,
             var name = Named(term.Name);
             if (name.Length == 0) return Failed(Loc.F($"이름이 없다냥 — {term.Kind.ToString().ToLowerInvariant()}: 뒤에 이름을 적어 줘냥"));
             // 찾은 작품이 전부 뺄 작품이라 찾지 않음 (빼는 말로 쓰는 것은 됨)
-            if (!term.Exclude && term.Kind is GalleryTermKind.Tag or GalleryTermKind.Female or GalleryTermKind.Male && GalleryInfo.IsMinorTag(name)) return Failed(GalleryInfo.MinorText);
+            if (!term.Exclude && term.Kind is GalleryTermKind.Tag or GalleryTermKind.Female or GalleryTermKind.Male && GalleryBan.Tag(name)) return Failed(GalleryBan.Text);
             named.AddRange(term.Kind == GalleryTermKind.Word ? name.Split(' ').Select(w => term with { Name = w }) : [term with { Name = name }]);
         }
-        // 낱말도 같음 (둘로 나눠 적은 말까지 봄 — high school)
+        // 낱말도 같음 (둘로 나눠 적은 말까지 봄)
         var words = named.Where(t => t is { Kind: GalleryTermKind.Word, Exclude: false }).Select(t => t.Name).ToList();
-        if (words.Any(a => words.Any(b => GalleryInfo.IsMinorTitle($"{a} {b}")))) return Failed(GalleryInfo.MinorText);
+        if (words.Any(a => words.Any(b => GalleryBan.Title($"{a} {b}")))) return Failed(GalleryBan.Text);
         return new GalleryQuery(named, null, null);
 
         static GalleryQuery Failed(string why) => new([], null, why);

@@ -77,6 +77,29 @@ public class GalleryInfoTests
     }
 
     [Theory]
+    [InlineData("\"tags\":[{\"tag\":\"zz ban\",\"female\":\"1\"}]")]
+    [InlineData("\"tags\":[{\"tag\":\"full color\"},{\"tag\":\"zz ban\",\"male\":1}]")]
+    [InlineData("\"tags\":[{\"tag\":\"zz ban\"}]")]
+    [InlineData("\"japanese_title\":\"かぞぞい\"")]
+    public void Refusal_ABannedTagOrJapaneseTitle_IsNeitherShownNorReceived(string fields)
+    {
+        using var ban = GalleryTestHelpers.Banned(tags: ["zz ban"], pieces: ["ぞぞ"]);
+        var info = Work(fields);
+
+        Assert.Equal(GalleryRefusal.Banned, info.Refusal);
+        Assert.Equal(GalleryBan.Text, info.RefusalText);
+    }
+
+    [Fact]
+    public void Refusal_ABannedWordInTheTitle_IsNeitherShownNorReceived()
+    {
+        using var ban = GalleryTestHelpers.Banned(words: ["zq"]);
+
+        Assert.Equal(GalleryRefusal.Banned, GalleryInfo.Parse(Js("\"id\":5,\"title\":\"My ZQ Days\",\"type\":\"manga\",\"files\":[{\"hash\":\"" + Hash + "\",\"width\":1,\"height\":1}]")).Refusal);
+        Assert.Equal(GalleryRefusal.None, Work().Refusal);   // 낱말이 없는 작품은 그대로
+    }
+
+    [Theory]
     [InlineData("japanese", BookLanguage.Japanese)]
     [InlineData("chinese", BookLanguage.Chinese)]
     [InlineData("english", BookLanguage.English)]

@@ -3,7 +3,7 @@ using NekoManga.Core.Gallery;
 namespace NekoManga.Core.Tests;
 
 /// <summary>GalleryNameList — 찾기 칸의 자동 완성 (이름은 시험용으로 지은 것).
-/// 고른 제안이 찾기 칸에서 다른 말로 풀리면 엉뚱한 목록이 나오고, 입력금지 태그가 제안에 뜨면 안 됨</summary>
+/// 고른 제안이 찾기 칸에서 다른 말로 풀리면 엉뚱한 목록이 나오고, 거르는 태그가 제안에 뜨면 안 됨</summary>
 public class GalleryNameListTests : IDisposable
 {
     private readonly TempDir _t = new();
@@ -18,7 +18,7 @@ public class GalleryNameListTests : IDisposable
           "character": [{"s": "aoi kunieda", "t": 20}, {"s": "banana nao", "t": 1}],
           "tag": [{"s": "full color", "t": 900}, {"s": "story arc", "t": 700}],
           "female": [{"s": "glasses", "t": 500}, {"s": "big hat", "t": 300}],
-          "male": [{"s": "glasses", "t": 200}, {"s": "shota", "t": 9999}],
+          "male": [{"s": "glasses", "t": 200}, {"s": "suit", "t": 40}],
           "language": [{"s": "japanese", "t": 1}, {"s": null, "t": 1}]
         }
         """;
@@ -109,6 +109,18 @@ public class GalleryNameListTests : IDisposable
     [InlineData("""{"tag": {"s": "a"}}""")]
     [InlineData("""{"language": [{"s": "japanese", "t": 1}]}""")]
     public void Parse_AFileWithoutNames_IsRefused(string json) => Assert.False(string.IsNullOrWhiteSpace(Assert.Throws<InvalidDataException>(() => GalleryNameList.Parse(json)).Message));
+
+    [Fact]
+    public void Parse_BannedTags_AreDropped_ButNotOtherKindsOfName()
+    {
+        using var ban = GalleryTestHelpers.Banned(tags: ["zz ban"]);
+        var names = GalleryNameList.Parse("""
+            {"artist": [{"s": "zz ban", "t": 1}], "tag": [{"s": "zz ban", "t": 9}], "female": [{"s": "zz ban", "t": 9}],
+             "male": [{"s": "zz ban", "t": 9}, {"s": "zz bank", "t": 2}]}
+            """);
+
+        Assert.Equal(["male:zz_bank", "artist:zz_ban"], names.Suggest("zz", 2, 12).Select(s => s.Text));
+    }
 
     [Fact]
     public void Import_ABadFile_KeepsTheListInUse()
