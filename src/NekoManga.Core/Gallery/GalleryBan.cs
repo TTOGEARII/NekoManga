@@ -14,15 +14,24 @@ internal sealed class GalleryBan
 
     /// <summary>태그 이름 (종류 없이, 작은 글자, 빈칸 하나)</summary>
     internal static readonly ulong[] BuiltTags =
-    [0x78475F7587AB62ECU,0x78425F7587AAB2ECU];
+    [
+        0x26AF6E0D421DF635U,0xC35795AC0BCA29ADU,0x22655718480BC8D2U,0xB96576845A8142CAU,0x94E75D7E3AB1C48BU,
+        0x9877769D701535D8U,0x0D0153A093597B97U,0x724E5B04F32A343BU,0xF2E1074E1D005F2DU,0x4FE1A09FB8E5B455U
+    ];
 
     /// <summary>제목의 라틴 낱말 하나나 이웃한 두 낱말 (빈칸 하나로 이음)</summary>
     internal static readonly ulong[] BuiltWords =
-    [0x78475A7587BA62ECU,0x78425F7587AB62ECU];
+    [
+        0x26AF6E0D421DF635U,0xC35795AC0BCA29ADU,0x22655718480BC8D2U,0xB96576845A8142CAU,0x94E75D7E3AB1C48BU,
+        0x9877769D701535D8U,0x0D0153A093597B97U,0x724E5B04F32A343BU,0xF2E1074E1D005F2DU,0x4FE1A09FB8E5B455U
+    ];
 
     /// <summary>제목의 라틴 밖 글자 조각 (2~LongestPiece자 — 가림표는 ○ 하나로)</summary>
     internal static readonly ulong[] BuiltPieces =
-    [0x78475ABBB8BA32ECU,0x78425F787AAB62ECU];
+    [
+        0x26AF6E0D421DF635U,0xC35795AC0BCA29ADU,0x22655718480BC8D2U,0xB96576845A8142CAU,0x94E75D7E3AB1C48BU,
+        0x9877769D701535D8U,0x0D0153A093597B97U,0x724E5B04F32A343BU,0xF2E1074E1D005F2DU,0x4FE1A09FB8E5B455U
+    ];
 
     private static readonly GalleryBan Built = new(BuiltTags, BuiltWords, BuiltPieces);
     private static readonly AsyncLocal<GalleryBan?> Swapped = new();
