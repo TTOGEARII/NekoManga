@@ -1,6 +1,6 @@
 namespace NekoManga.Core.Gallery;
 
-/// <summary>갤러리 사이트의 주소 다루기 — 앱에는 주소가 안 들어 있고 사용자가 설정에 넣은 것만 씀 (사용자 결정)</summary>
+/// <summary>갤러리 사이트의 주소 다루기 — 설정에서 고른 사이트(GallerySites)나 직접 넣은 주소를 씀</summary>
 public static class GalleryAddress
 {
     /// <summary>입력: 사용자가 넣은 주소 (붙여 넣은 전체 주소도 됨) / 반환: 호스트 이름만 (작은 글자), 못 쓰는 글이면 빈 글</summary>

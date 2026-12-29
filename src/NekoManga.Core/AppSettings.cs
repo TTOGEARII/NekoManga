@@ -59,10 +59,10 @@ public class AppSettings
     public bool KeepAwake { get; set; } = true;
     /// <summary>갤러리 찾기 — 켜야 메인 창에 단추가 보이고 요청이 나감</summary>
     public bool GalleryEnabled { get; set; }
-    /// <summary>갤러리 사이트의 주소 (호스트 이름만 — 앱에 들어 있는 기본값은 없음, 사용자가 넣음)</summary>
-    public string GallerySite { get; set; } = "";
-    /// <summary>갤러리 사이트의 목록·작품 정보가 오는 주소 (호스트 이름만 — 사용자가 넣음)</summary>
-    public string GalleryData { get; set; } = "";
+    /// <summary>갤러리 사이트의 주소 (호스트 이름만 — 기본값은 목록의 첫 사이트, 설정에서 고르거나 직접 넣음)</summary>
+    public string GallerySite { get; set; } = Gallery.GallerySites.All[0].Site;
+    /// <summary>갤러리 사이트의 목록·작품 정보가 오는 주소 (호스트 이름만 — 기본값은 목록의 첫 사이트)</summary>
+    public string GalleryData { get; set; } = Gallery.GallerySites.All[0].Data;
     /// <summary>갤러리에서 받은 작품을 두는 폴더 (비면 내려받기 폴더 안 — GalleryFolders.InUse)</summary>
     public string GalleryRoot { get; set; } = "";
     /// <summary>갤러리 목록의 언어: "ja,zh"(기본) | "ja" | "zh" | "en" | "ko" | "all"</summary>
@@ -679,9 +679,11 @@ public class AppSettings
             if (p.GetValue(this) == null) p.SetValue(this, "");
         if (GpuVendor is not ("auto" or "nvidia" or "nvidia-old" or "amd")) GpuVendor = "auto";
         if (UiLanguage is not ("ko" or "en" or "ja")) UiLanguage = "";   // 모르는 값 = 안 고름 (Windows 언어를 따름)
-        // 갤러리: 주소는 호스트 이름만 남김 (못 쓰는 글은 빈 글 = 안 넣음)
+        // 갤러리: 주소는 호스트 이름만 남김 (비었거나 못 쓰는 글은 목록의 첫 사이트로)
         GallerySite = Gallery.GalleryAddress.Host(GallerySite);
         GalleryData = Gallery.GalleryAddress.Host(GalleryData);
+        if (GallerySite.Length == 0) GallerySite = Gallery.GallerySites.All[0].Site;
+        if (GalleryData.Length == 0) GalleryData = Gallery.GallerySites.All[0].Data;
         if (GalleryLanguages is not ("ja,zh" or "ja" or "zh" or "en" or "ko" or "all")) GalleryLanguages = "ja,zh";
         if (DecensorReviewMode is not ("PerPage" or "Window")) DecensorReviewMode = "PerPage";
         CustomDecensorReach = Math.Clamp(CustomDecensorReach, 0, 512);

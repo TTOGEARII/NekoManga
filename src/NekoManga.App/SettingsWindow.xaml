@@ -1150,13 +1150,21 @@
                                     <local:FeatureLine x:Name="LineGallery" Margin="0,8,0,0"/>
                                     <StackPanel Margin="0,8,0,0" Visibility="{Binding IsChecked, ElementName=ChkGallery, Converter={StaticResource BoolToVis}}">
                                         <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="사이트 주소" Style="{StaticResource SetLabel}"/>
-                                            <TextBox x:Name="TxtGallerySite" ToolTip="작품 화면이 열리는 사이트의 주소다냥. 주소창의 글을 그대로 붙여 넣어도 된다냥"/>
+                                            <TextBlock Text="사이트" Style="{StaticResource SetLabel}"/>
+                                            <ComboBox x:Name="CmbGallerySite" SelectionChanged="CmbGallerySite_SelectionChanged" ToolTip="쓸 사이트를 고른다냥. 목록에 없는 사이트는 '직접 입력'을 골라 주소를 넣어 줘냥">
+                                                <ComboBoxItem Content="직접 입력"/>
+                                            </ComboBox>
                                         </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="자료 주소" Style="{StaticResource SetLabel}"/>
-                                            <TextBox x:Name="TxtGalleryData" ToolTip="그 사이트의 작품 목록과 작품 정보가 오는 주소다냥"/>
-                                        </DockPanel>
+                                        <StackPanel x:Name="PnlGalleryAddress">
+                                            <DockPanel Style="{StaticResource SetRow}">
+                                                <TextBlock Text="사이트 주소" Style="{StaticResource SetLabel}"/>
+                                                <TextBox x:Name="TxtGallerySite" ToolTip="작품 화면이 열리는 사이트의 주소다냥. 주소창의 글을 그대로 붙여 넣어도 된다냥"/>
+                                            </DockPanel>
+                                            <DockPanel Style="{StaticResource SetRow}">
+                                                <TextBlock Text="자료 주소" Style="{StaticResource SetLabel}"/>
+                                                <TextBox x:Name="TxtGalleryData" ToolTip="그 사이트의 작품 목록과 작품 정보가 오는 주소다냥"/>
+                                            </DockPanel>
+                                        </StackPanel>
                                         <DockPanel Style="{StaticResource SetRow}">
                                             <TextBlock Text="받는 폴더" Style="{StaticResource SetLabel}"/>
                                             <ui:Button x:Name="BtnGalleryRoot" DockPanel.Dock="Right" Content="선택" Click="BtnGalleryRoot_Click" Padding="12,4" Margin="8,0,0,0"/>
@@ -1171,7 +1179,7 @@
                                         <ui:Button x:Name="BtnGalleryCheck" Content="연결 확인" Click="BtnGalleryCheck_Click" Padding="12,5" Margin="0,8,0,0" HorizontalAlignment="Left"
                                                    ToolTip="넣은 주소로 작품 목록·작품 정보·표지 하나가 읽히는지 본다냥"/>
                                         <TextBlock x:Name="TxtGalleryCheck" Style="{StaticResource HintText}" FontWeight="SemiBold" Margin="0,6,0,0" Visibility="Collapsed"/>
-                                        <TextBlock Style="{StaticResource SetHint}" Text="주소는 앱에 안 들어 있다냥 — 쓰려는 사이트의 주소를 직접 넣어 줘냥.&#10;· 받는 폴더는 고른 곳 안에 nekono_hitomi라는 이름으로 만든다냥."/>
+                                        <TextBlock Style="{StaticResource SetHint}" Text="목록에 없는 사이트는 '직접 입력'을 골라 주소를 넣어 줘냥.&#10;· 받는 폴더는 고른 곳 안에 nekono_hitomi라는 이름으로 만든다냥."/>
                                     </StackPanel>
                                 </StackPanel>
                             </StackPanel>

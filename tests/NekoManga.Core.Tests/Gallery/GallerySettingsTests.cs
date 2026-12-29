@@ -64,15 +64,36 @@ public class GallerySettingsTests
         Assert.Equal(expected, new AppSettings { GalleryEnabled = on, GallerySite = site, GalleryData = data }.GalleryReady);
 
     [Fact]
-    public void Defaults_OffAndNoAddress()
+    public void Defaults_OffWithTheFirstListedSite()
     {
-        // 공개 배포물에는 사이트 주소가 안 들어 있음 (사용자 결정)
+        // 주소는 목록의 첫 사이트로 채워 둠 — 켜기만 하면 됨 (사용자 결정)
         var s = new AppSettings();
 
         Assert.False(s.GalleryEnabled);
-        Assert.Equal(("", "", ""), (s.GallerySite, s.GalleryData, s.GalleryRoot));
+        Assert.Equal((GallerySites.All[0].Site, GallerySites.All[0].Data, ""), (s.GallerySite, s.GalleryData, s.GalleryRoot));
         Assert.Equal("ja,zh", s.GalleryLanguages);
         Assert.False(s.GalleryReady);
+        s.GalleryEnabled = true;
+        Assert.True(s.GalleryReady);
+    }
+
+    [Fact]
+    public void Sites_EveryListedSiteIsTwoHostNames()
+    {
+        Assert.NotEmpty(GallerySites.All);
+        Assert.All(GallerySites.All, p => Assert.Equal((p.Site, p.Data), (GalleryAddress.Host(p.Site), GalleryAddress.Host(p.Data))));
+        Assert.All(GallerySites.All, p => Assert.True(p.Site.Length > 0 && p.Data.Length > 0 && p.Name.Length > 0));
+    }
+
+    [Fact]
+    public void Sites_Find_KnowsAListedPairOnly()
+    {
+        var first = GallerySites.All[0];
+
+        Assert.Same(first, GallerySites.Find(first.Site, first.Data));
+        Assert.Null(GallerySites.Find(first.Site, "data.img.example"));   // 한쪽만 같으면 직접 넣은 것
+        Assert.Null(GallerySites.Find("gallery.example", "data.img.example"));
+        Assert.Null(GallerySites.Find("", ""));
     }
 
     [Theory]

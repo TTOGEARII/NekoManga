@@ -1,12 +1,13 @@
 using System.IO;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using NekoManga.Core;
 using NekoManga.Core.Gallery;
 
 namespace NekoManga.App;
 
-/// <summary>설정 창 — 갤러리 찾기 카드: 켬·끔, 사이트 주소 둘과 [연결 확인], 받는 폴더, 자동 완성에 쓰는 태그 목록</summary>
+/// <summary>설정 창 — 갤러리 찾기 카드: 켬·끔, 사이트 고르기(목록·직접 입력)와 [연결 확인], 받는 폴더, 자동 완성에 쓰는 태그 목록</summary>
 public partial class SettingsWindow
 {
     private string _galleryRoot = "";                  // 고른 받는 폴더 (비면 내려받기 폴더 안)
@@ -18,6 +19,10 @@ public partial class SettingsWindow
         ChkGallery.IsChecked = s.GalleryEnabled;
         TxtGallerySite.Text = s.GallerySite;
         TxtGalleryData.Text = s.GalleryData;
+        // 목록의 사이트를 '직접 입력' 앞에 넣고, 저장된 주소가 목록의 것이면 그 줄을 고름
+        for (int i = 0; i < GallerySites.All.Count; i++) CmbGallerySite.Items.Insert(i, new ComboBoxItem { Content = GallerySites.All[i].Name, Tag = GallerySites.All[i] });
+        var listed = GallerySites.Find(s.GallerySite, s.GalleryData);
+        CmbGallerySite.SelectedIndex = listed == null ? CmbGallerySite.Items.Count - 1 : GallerySites.All.ToList().IndexOf(listed);
         ShowGalleryRoot(s.GalleryRoot);
         ShowGalleryNames();
         foreach (var box in new[] { TxtGallerySite, TxtGalleryData })
@@ -25,6 +30,14 @@ public partial class SettingsWindow
             box.TextChanged += (_, _) => ClearCheck(TxtGalleryCheck);   // 고친 주소에 지난 확인 결과가 남지 않게
             box.LostFocus += (_, _) => { if (GalleryAddress.Host(box.Text) is { Length: > 0 } host && host != box.Text) box.Text = host; };
         }
+    }
+
+    /// <summary>사이트 고르기: 목록의 사이트면 그 주소를 채우고 주소 칸을 감춤, '직접 입력'이면 주소 칸을 보임</summary>
+    private void CmbGallerySite_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var listed = (CmbGallerySite.SelectedItem as ComboBoxItem)?.Tag as GallerySitePreset;
+        if (listed != null) (TxtGallerySite.Text, TxtGalleryData.Text) = (listed.Site, listed.Data);
+        PnlGalleryAddress.Visibility = listed == null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>카드의 칸을 설정에 씀 (주소로 못 읽는 글은 안 넣은 것으로)</summary>
