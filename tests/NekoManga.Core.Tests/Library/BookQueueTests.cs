@@ -257,6 +257,31 @@ public class BookQueueTests
         Assert.False(outcome.Stopped);
     }
 
+    [Fact]
+    public async Task Run_CalledOneBookAtATime_CountsOnAcrossTheCalls_AndStartsOverAfterStopping()
+    {
+        // 갤러리 창은 받는 대로 작품 하나씩 부름 — 부를 때마다 0부터 세면 번역기가 막혀도 영영 안 멈춤
+        using var t = new TempDir();
+        var books = Enumerable.Range(1, 6).Select(n => Book(t, $"{n}권")).ToList();
+        bool works = false;
+        var queue = Queue((job, _, _) => Task.FromResult(works
+            ? new BookRunResult(BookRunState.Done, 3, ["001.jpg", "002.jpg", "003.jpg"], 0, 0, [])
+            : new BookRunResult(BookRunState.Partial, 3, [], 0, 3, [])));
+        async Task<QueueOutcome> One(int n) => await Run(t, queue, [books[n - 1]]);
+
+        Assert.False((await One(1)).Stopped);
+        var second = await One(2);
+        Assert.True(second.Stopped);
+        Assert.NotNull(second.StopReason);
+        // 멈춘 뒤 사용자가 다시 시키면 처음부터 셈
+        Assert.False((await One(3)).Stopped);
+        works = true;
+        Assert.False((await One(4)).Stopped);
+        works = false;
+        Assert.False((await One(5)).Stopped);   // 그사이 된 작품이 있으면 잇달은 것이 아님
+        Assert.True((await One(6)).Stopped);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

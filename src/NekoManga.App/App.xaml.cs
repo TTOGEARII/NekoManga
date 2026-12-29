@@ -28,7 +28,7 @@ public partial class App : Application
 
     // 처리 안 된 예외: 기록하고 알린 뒤 창은 살림 (긴 작업이 버튼 하나의 오류로 죽지 않게)
     // 연달아 터지면 붙잡지 않고 끝냄
-    internal static string CrashLogPath => Path.Combine(AppSettings.DataDir, "crash.log");
+    internal static string CrashLogPath => AppSettings.SidePath("crash.log");
     private static readonly object CrashLock = new();
     private bool _crashDialogOpen;
     private readonly Queue<DateTime> _recentCrashes = new();   // 최근 예외 시각 (폭주 감지용)

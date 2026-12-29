@@ -16,7 +16,7 @@ public class AppSettings
     /// 번역기가 폭주하기 쉽고 식자해도 그림을 가림. 풍선 판정만으론 안 거름 (테두리 안 닫힌 풍선이 많아 대사가 빠짐)
     /// </remarks>
     public bool TranslateBubbleOnly { get; set; } = true;
-    /// <summary>풍선 밖 효과음 처리 (시험 중): "Keep"(기본, 그대로) | "Replace"(LaMa로 지우고 번역으로 덮음) | "Review"(Carrot 방식 — 효과음 자리를 찾아 효과음 기록에 남기고, 대사 길은 '대사처럼'에서 그 자리를 뺌)</summary>
+    /// <summary>풍선 밖 효과음 처리: "Keep"(기본, 그대로) | "Replace"(LaMa로 지우고 번역으로 덮음) | "Review"(Carrot 방식 — 효과음 자리를 찾아 효과음 기록에 남기고, 대사 길은 '대사처럼'에서 그 자리를 뺌)</summary>
     /// <remarks>
     /// Replace는 용어집 → 의성어 사전 → 번역기 순으로 번역하고 굵게 쓰며, 높이가 폭의 1.5배를 넘으면 세로로 쌓음 (TextBlockInfo.Sfx)
     /// TranslateBubbleOnly가 꺼져 있으면 효과음을 안 가르니 뜻이 없음. CarrotMangaTranslator 참고
@@ -28,7 +28,7 @@ public class AppSettings
     public string SfxCodexEffort { get; set; } = "low";
     /// <summary>효과음 창의 '원문 지우기' 기본값 (창에서 '다음 번역의 기본값으로 저장'을 켜고 시작하면 바뀜)</summary>
     public bool SfxEraseSourceDefault { get; set; }
-    /// <summary>보내기 전 가리기 — Codex로 그림을 보내는 작업을 시작할 때 쪽마다 가릴 곳을 확인함 (가린 자리는 보내는 사본에서만 흰색)</summary>
+    /// <summary>보내기 전 가리기 — 효과음·제목·그림 속 글을 Codex로 보낼 때 쪽마다 가릴 곳을 확인함 (가린 자리는 보내는 사본에서만 흰색). 대사 번역에는 안 씀 (사용자 결정)</summary>
     public bool SfxSendMask { get; set; }
     /// <summary>제목 자동 번역 — 번역할 때 ChatGPT에 로그인되어 있으면 제목 쪽의 제목을 작업 끝에 원래 모양을 닮은 그림으로 다시 그려 넣음 (기본 켬, 사용자 결정)</summary>
     public bool TitleAutoTranslate { get; set; } = true;
@@ -55,6 +55,27 @@ public class AppSettings
         var rest = ArtistRecentList.Where(f => !string.Equals(Path.TrimEndingDirectorySeparator(f), folder, StringComparison.OrdinalIgnoreCase));
         ArtistRecent = string.Join("\n", new[] { folder }.Concat(rest).Take(ArtistRecentMax));
     }
+    /// <summary>오래 걸리는 일(작업·번역 줄·받기)을 하는 동안 PC가 절전에 들지 않게 함</summary>
+    public bool KeepAwake { get; set; } = true;
+    /// <summary>갤러리 찾기 — 켜야 메인 창에 단추가 보이고 요청이 나감</summary>
+    public bool GalleryEnabled { get; set; }
+    /// <summary>갤러리 사이트의 주소 (호스트 이름만 — 앱에 들어 있는 기본값은 없음, 사용자가 넣음)</summary>
+    public string GallerySite { get; set; } = "";
+    /// <summary>갤러리 사이트의 목록·작품 정보가 오는 주소 (호스트 이름만 — 사용자가 넣음)</summary>
+    public string GalleryData { get; set; } = "";
+    /// <summary>갤러리에서 받은 작품을 두는 폴더 (비면 내려받기 폴더 안 — GalleryFolders.InUse)</summary>
+    public string GalleryRoot { get; set; } = "";
+    /// <summary>갤러리 목록의 언어: "ja,zh"(기본) | "ja" | "zh" | "en" | "ko" | "all"</summary>
+    public string GalleryLanguages { get; set; } = "ja,zh";
+    /// <summary>갤러리에서 저장해 둔 찾는 말 (한 줄에 하나, 저장한 차례 — GalleryPast)</summary>
+    public string GallerySaved { get; set; } = "";
+    /// <summary>갤러리에서 최근에 찾은 말 (한 줄에 하나, 새것이 위 — GalleryPast)</summary>
+    public string GalleryRecent { get; set; } = "";
+    /// <summary>갤러리 목록에서 숨길 태그 (한 줄에 하나 — GalleryHide)</summary>
+    public string GalleryHidden { get; set; } = "";
+    /// <summary>갤러리 찾기를 쓸 수 있는지 (켰고 주소 둘을 넣었음)</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool GalleryReady => GalleryEnabled && GallerySite.Length > 0 && GalleryData.Length > 0;
     /// <summary>번역 용어집. 한 줄에 하나 "원문=번역" (탭 구분도 됨, #은 주석)</summary>
     /// <remarks>DeepSeek·Grok에는 지시문으로, Google·DeepL에는 원문 용어를 번역어로 바꿔 보냄. 효과음에도 먼저 씀</remarks>
     public string TranslateGlossary { get; set; } = "";
@@ -66,11 +87,11 @@ public class AppSettings
     public string TranslateCharacters { get; set; } = "";
     /// <summary>작품 메모 (줄거리·분위기·지킬 표현 등 자유 글). 프롬프트에는 4,000자까지 (TranslateGuide.MaxNotesChars)</summary>
     public string TranslateNotes { get; set; } = "";
-    /// <summary>쪽 그림도 번역기에 같이 보냄. 시험 중이라 기본 끔 (사용자 결정)</summary>
+    /// <summary>쪽 그림도 번역기에 같이 보냄 (기본 끔 — 사용자 결정). 그림을 못 읽는 모델이면 그 작업은 글만 보내고 알림</summary>
     /// <remarks>그림을 읽는 모델만 받음 (아니면 그 쪽이 오류로 끝남). 원고가 번역 서비스로 올라감</remarks>
     public bool TranslateSendImage { get; set; }
     /// <summary>대사를 쪽 그림과 함께 ChatGPT(Codex 로그인)로 번역함. 못 받은 쪽은 고른 번역기로 (기본 끔, 사용자 결정)</summary>
-    /// <remarks>일본어 → 한국어만. 보내기 전 가리기를 켜 두면 안 씀 (가리지 않은 쪽 그림이 나가므로)</remarks>
+    /// <remarks>일본어 → 한국어만. 쪽 그림은 가리지 않고 보냄 — 보내기 전 가리기는 효과음·제목·그림 속 글에만 (사용자 결정)</remarks>
     public bool TranslateDialogueChatGpt { get; set; }
     /// <summary>앞 쪽 대사(원문→번역, 최근 30줄)를 문맥으로 같이 보냄 (쪽 사이 말투·호칭 유지)</summary>
     /// <remarks>DeepSeek·Grok만 씀. Google·DeepL은 안 씀</remarks>
@@ -80,7 +101,7 @@ public class AppSettings
     public bool TranslateKeepEdited { get; set; } = true;
     /// <summary>번역본에서 말풍선을 가져올 때 못 가져온 대사(검열이 닿은 글·짝 없는 쪽 등)는 번역해서 넣음 (효과음은 그대로)</summary>
     public bool EditionFillTranslate { get; set; } = true;
-    /// <summary>작업이 끝나면 화 전체 검수도 함 (시험 중, 기본 끔)</summary>
+    /// <summary>작업이 끝나면 화 전체 검수도 함 (기본 끔)</summary>
     /// <remarks>
     /// 끝난 장의 원문·번역을 LLM 번역기에 통째로 보내 이름·용어·말투가 쪽마다 흔들린 줄만 고침 (ChapterReview)
     /// 메인 창 [📑 번역 표] 메뉴로 따로 돌릴 수도 있음. DeepSeek·Grok에서만 됨 (다른 번역기면 안 된다고 알림)
@@ -309,7 +330,7 @@ public class AppSettings
     public double RegenRegionPad { get; set; } = 0.10;    // 검출 상자를 사방으로 넓히는 비율(상자 크기 기준)
     public double RegenRegionGrow { get; set; } = 0.6;    // 검출이 없는 조각을 넓히는 배율(조각 크기 기준, 사방)
 
-    // ── 글자 지운 자리 다시 그리기 (TextRegen, 시험 중. 사용자 결정) ──
+    // ── 글자 지운 자리 다시 그리기 (TextRegen, 사용자 결정) ──
     // 번역 때 LaMa로 지운 자리 중 바탕에 그림이 있는 곳(풍선 밖 대사·투명 풍선·빗금이 지나가는 풍선, BubbleSolver.RegenStats)만
     // SDXL 인페인트 한 단계(WorkflowBuilder.BuildTextRegen)로 다시 그림. 흰 풍선 안은 LaMa 그대로 (LaMa 만화판은 속도선·빗금·줄무늬를 뭉갬)
     // 검열 재생성(Regen*)과 값을 공유하지 않음: 부위 태그·2단계 다듬기가 글자 자리에 안 맞고 글자용 모델을 따로 고르려 해서
@@ -317,7 +338,7 @@ public class AppSettings
     /// <summary>무늬 있는 바탕(스크린톤·줄무늬·속도선) 위의 글자 자리를 둘레의 무늬를 옮겨 메움 (TextureFill, shift-map, 모델 없음)</summary>
     /// <remarks>기본 켬 (사용자 결정): LaMa는 그런 자리를 회색으로 뭉갬. 끄면 단색이 아닌 블록을 전부 LaMa로 지움. 설정 창에 칸 없음 (json만)</remarks>
     public bool EraseTextureFill { get; set; } = true;
-    /// <summary>글자 지운 자리를 SDXL로 다시 그림 (기본 끔, 시험 중). 번역을 켠 작업에서만 돎 (UsesTextRegen)</summary>
+    /// <summary>글자 지운 자리를 SDXL로 다시 그림 (기본 끔). 번역을 켠 작업에서만 돎 (UsesTextRegen)</summary>
     public bool TextRegen { get; set; }
     /// <summary>글자용 체크포인트 파일 이름. 비우면 재생성 체크포인트(RegenCheckpoint)를 따름 (TextRegenCheckpointInUse)</summary>
     public string TextRegenCheckpoint { get; set; } = "";
@@ -658,6 +679,10 @@ public class AppSettings
             if (p.GetValue(this) == null) p.SetValue(this, "");
         if (GpuVendor is not ("auto" or "nvidia" or "nvidia-old" or "amd")) GpuVendor = "auto";
         if (UiLanguage is not ("ko" or "en" or "ja")) UiLanguage = "";   // 모르는 값 = 안 고름 (Windows 언어를 따름)
+        // 갤러리: 주소는 호스트 이름만 남김 (못 쓰는 글은 빈 글 = 안 넣음)
+        GallerySite = Gallery.GalleryAddress.Host(GallerySite);
+        GalleryData = Gallery.GalleryAddress.Host(GalleryData);
+        if (GalleryLanguages is not ("ja,zh" or "ja" or "zh" or "en" or "ko" or "all")) GalleryLanguages = "ja,zh";
         if (DecensorReviewMode is not ("PerPage" or "Window")) DecensorReviewMode = "PerPage";
         CustomDecensorReach = Math.Clamp(CustomDecensorReach, 0, 512);
         SelfTrainEpochs = Math.Clamp(SelfTrainEpochs, 1, 50); SelfTrainLr = Math.Clamp(SelfTrainLr, 0.00001, 0.01);

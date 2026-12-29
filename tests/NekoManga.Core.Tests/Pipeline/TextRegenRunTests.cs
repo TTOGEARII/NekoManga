@@ -426,6 +426,7 @@ public class TextRegenRunTests
         var warn = await runner.TextRegenFileAsync(client, OutDir(s), ip, mp, 0, CancellationToken.None);
 
         Assert.Null(warn);
+        Assert.Equal(1, runner.RedrawnSpots);   // 작업 끝 요약이 세는 수
         using var saved = ImgIo.Read(ip, ImreadModes.Color);
         Assert.Equal(Gray128, saved.At<Vec3b>(230, 360));
         Assert.Equal(img.At<Vec3b>(100, 100), saved.At<Vec3b>(100, 100));
@@ -446,6 +447,7 @@ public class TextRegenRunTests
         var warn = await runner.TextRegenFileAsync(client, OutDir(s), ip, mp, 0, CancellationToken.None);
 
         Assert.Contains("LaMa", warn);
+        Assert.Equal(0, runner.RedrawnSpots);
         Assert.Equal(bytes, File.ReadAllBytes(ip));   // 쪽은 실패하지 않는다 — 지운 그림 그대로 다음 단계로 간다
     }
 
@@ -466,6 +468,7 @@ public class TextRegenRunTests
             var warn = await runner.TextRegenFileAsync(client, OutDir(s), ip, mp, 0, CancellationToken.None);
 
             Assert.Contains("쓰지 못했다냥", warn);
+            Assert.Equal(0, runner.RedrawnSpots);             // 못 쓴 것은 안 셈
             Assert.Equal(1, fake.Prompts);                    // 그리기는 했다
             Assert.Equal(bytes, File.ReadAllBytes(ip));       // 지운 그림은 그대로
             Assert.Empty(ComfyLeftovers(s));
@@ -887,6 +890,90 @@ public class TextRegenRunTests
         var (ip, mp) = WritePage(t, img, mask);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runner.TextRegenFileAsync(client, OutDir(s), ip, mp, 0, cts.Token));
+    }
+
+    // ── 작업으로: 그리기 전 그림을 결과 옆에 남김 ──
+
+    /// <summary>가짜 ComfyUI·가짜 번역으로 한 쪽을 돌림 — 번역 걸음은 글을 지운 그림(줄무늬)과 다시 그릴 자리를 냄</summary>
+    /// <returns>결과 자리</returns>
+    private static async Task<string> RunPage(TempDir t, AppSettings s, ComfyClient client, Rect hole, Func<string, string>? colorize = null)
+    {
+        s.EnableTranslate = true;
+        s.EnableAutoColor = colorize != null;
+        s.RegenCheckpoint = "regen.safetensors"; s.RegenControlNet = "regen-union.safetensors";
+        foreach (var f in new[] { "ComfyUI/main.py", "python_embeded/python.exe", "ComfyUI/models/checkpoints/regen.safetensors", "ComfyUI/models/controlnet/regen-union.safetensors" })
+            RuntimeTestHelpers.Touch(Path.Combine(s.ComfyRoot, f));
+        var file = t.At("vol1", "01.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        using (var page = Stripes(800, 600)) Assert.True(ImgIo.Write(file, page));
+        var log = new ProgressLog();
+        using var runner = new PipelineRunner(s)
+        {
+            ClientOverride = client, WorkRootOverride = t.At("work"), ColorizeOverride = colorize,
+            TranslatePageOverride = call =>
+            {
+                Directory.CreateDirectory(call.WorkDir);
+                var erased = Path.Combine(call.WorkDir, call.Key + ".inpainted.png");
+                File.Copy(call.Work, erased, true);
+                var mask = Path.Combine(call.WorkDir, call.Key + ".textregen.png");
+                using (var m = RectMask(800, 600, hole)) Assert.True(ImgIo.Write(mask, m));
+                return new Engine.PageTranslation(erased, [new Engine.TextBlockInfo(hole.X, hole.Y, hole.Right, hole.Bottom, "やあ", "안녕", 12, false, "#000000")], mask, 1, 800, 600);
+            },
+        };
+
+        await runner.RunAsync([file], log, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Null(log.FinalOf(file).Error);
+        return PipelineRunner.OutputPathFor(s, file);
+    }
+
+    [Fact]
+    public async Task Run_KeepsWhatWasThereBeforeTheRedraw_AndTheNextRunWithoutARedrawClearsIt()
+    {
+        using var t = new TempDir();
+        var (s, fake, client) = Setup(t);
+        var hole = new Rect(300, 200, 120, 60);
+
+        var outPath = await RunPage(t, s, client, hole);
+
+        Assert.Equal(1, fake.Prompts);
+        using (var img = ImgIo.Read(LetterSidecar.BasePathFor(outPath), ImreadModes.Color))
+        using (var page = RedrawnPage.Load(outPath, LetterSidecar.BasePathFor(outPath), img))
+        using (var stripes = Stripes(800, 600))
+        {
+            Assert.Equal(Gray128, img.At<Vec3b>(230, 360));   // 결과의 바탕은 다시 그린 그림
+            var spot = Assert.Single(page!.Spots);
+            Assert.True((spot & hole) == hole, $"{spot}");
+            using var before = page.Preview(0, before: true, img, 0);
+            using var was = new Mat(stripes, spot);
+            using var diff = new Mat();
+            Cv2.Absdiff(before, was, diff);
+            Assert.Equal(0, Cv2.Sum(diff).Val0);              // 그리기 전 그림 그대로
+        }
+
+        s.TextRegen = false;
+        Assert.Equal(outPath, await RunPage(t, s, client, hole));
+
+        Assert.Equal(1, fake.Prompts);
+        Assert.False(File.Exists(RedrawnPage.PngPathFor(outPath)));
+    }
+
+    [Fact]
+    public async Task Run_ColoredPage_KeepsNothing()
+    {
+        // 그리기 전 그림은 흑백이라 채색한 바탕에 얹으면 그 자리만 색이 빠짐
+        using var t = new TempDir();
+        var (s, fake, client) = Setup(t);
+
+        var outPath = await RunPage(t, s, client, new Rect(300, 200, 120, 60), work =>
+        {
+            var colored = Path.ChangeExtension(work, ".colored.png");
+            File.Copy(work, colored, true);
+            return colored;
+        });
+
+        Assert.Equal(1, fake.Prompts);
+        Assert.False(File.Exists(RedrawnPage.PngPathFor(outPath)));
     }
 
     // ── 시작 전 모델 확인 ──

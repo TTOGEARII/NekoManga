@@ -5,11 +5,7 @@ using System.Windows.Threading;
 using NekoManga.Core;
 using NekoManga.Core.Codex;
 using NekoManga.Core.Pipeline;
-using Button = Wpf.Ui.Controls.Button;
 using Path = System.IO.Path;
-using TextBox = System.Windows.Controls.TextBox;
-using Orientation = System.Windows.Controls.Orientation;
-using HorizontalAlignment = System.Windows.HorizontalAlignment;
 
 namespace NekoManga.App;
 
@@ -102,7 +98,7 @@ public partial class MainWindow
         try
         {
             var state = await Task.Run(() => new CodexAccount(App.Settings, _ => false).ReadAsync(ct, waitForGate: false, withModels: false), ct);
-            return state.LoggedIn ? null : Loc.T("ChatGPT 로그인이 필요하다냥 — ⚙ 설정 → 💬 번역 → ChatGPT 계정에서 로그인해 줘냥.");
+            return state.LoggedIn ? null : Loc.T("ChatGPT 로그인이 필요하다냥 — ⚙ 설정 → ✨ 추가 기능 → ChatGPT 계정에서 로그인해 줘냥.");
         }
         catch (OperationCanceledException) { throw; }
         catch (CodexBusyException) { throw; }
@@ -185,10 +181,12 @@ public partial class MainWindow
         BtnReviewSheet.IsEnabled = false; BtnRun.IsEnabled = false; BtnViewResult.IsEnabled = false; BtnEditThis.IsEnabled = false; BtnSfx.IsEnabled = false;
         BtnStop.IsEnabled = true;
         _sfxRunning = true;
+        HideSummary();   // 남은 후보 수가 달라짐
         SfxRunOutcome? outcome = null;
         TextRunOutcome? text = null;
         try
         {
+            using var alive = LongWork.Start();
             using var work = NekoManga.Core.Runtime.MemoryTrim.App.Hold();
             var settings = App.Settings.ShallowClone();
             // 효과음이 먼저 (효과음 실행이 쪽의 판을 봄 — 글을 먼저 넣으면 그 쪽이 '바뀐 쪽'이 됨)
@@ -272,28 +270,7 @@ public partial class MainWindow
     /// <summary>작업의 경고를 따로 보임 (상태 줄은 한 줄이라) — 닫을 때까지 기다림, 경고가 없으면 머리 글만 (알림)</summary>
     /// <param name="title">창 이름</param>
     /// <param name="head">위의 굵은 글 (끝 상태)</param>
-    private void ShowWarnings(string title, string head, IReadOnlyList<string> warnings)
-    {
-        var text = new TextBox
-        {
-            Text = string.Join(Environment.NewLine, warnings), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Width = 620, MaxHeight = 380, BorderThickness = new Thickness(0),
-        };
-        // 알림만이면 목록 칸 없이
-        if (warnings.Count == 0) text.Visibility = Visibility.Collapsed;
-        var top = new TextBlock { Text = head, TextWrapping = TextWrapping.Wrap, MaxWidth = 620, Margin = new Thickness(0, 0, 0, 10), FontWeight = FontWeights.SemiBold };
-        top.SetResourceReference(TextBlock.ForegroundProperty, "NekoText");
-        var ok = new Button { Content = Loc.T("확인"), IsDefault = true, IsCancel = true, Padding = new Thickness(16, 6, 16, 6), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        var w = new Window
-        {
-            Title = title, Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
-            Content = new StackPanel { Margin = new Thickness(20), Children = { top, text, ok } },
-        };
-        w.SetResourceReference(BackgroundProperty, "NekoBg");
-        ok.Click += (_, _) => w.Close();
-        w.ShowDialog();
-    }
+    private void ShowWarnings(string title, string head, IReadOnlyList<string> warnings) => new NoticeWindow(title, head, warnings) { Owner = this }.ShowDialog();
 
     /// <summary>런처 메뉴 — 목록의 쪽들에 가릴 곳을 미리 칠해 둠 (저장만, 보내지 않음)</summary>
     private void SfxPrepareMask_Click(object sender, RoutedEventArgs e)

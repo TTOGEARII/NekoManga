@@ -66,7 +66,7 @@ public sealed class SfxCodexImage : ISfxImageClient
             var read = await server.Rpc.RequestAsync("account/read", new JsonObject { ["refreshToken"] = true }, RpcWait, CancellationToken.None);
             ct.ThrowIfCancellationRequested();
             if (!(read.TryGetProperty("account", out var a) && a.ValueKind == JsonValueKind.Object && Str(a, "type") == "chatgpt"))
-                throw new CodexException(Loc.T("ChatGPT 로그인이 필요하다냥. ⚙ 설정 → 💬 번역 → ChatGPT 계정에서 로그인해 줘냥."));
+                throw new CodexException(Loc.T("ChatGPT 로그인이 필요하다냥. ⚙ 설정 → ✨ 추가 기능 → ChatGPT 계정에서 로그인해 줘냥."));
             return new SfxCodexImage(server, home, model, effort, mode);
         }
         catch
@@ -189,8 +189,8 @@ public sealed class SfxCodexImage : ISfxImageClient
     {
         var rpc = _server.Rpc;
         using var either = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var item = rpc.WaitNotificationAsync("item/completed",
-            p => Str(p, "threadId") == threadId && Str(p, "turnId") == turnId && Str(Obj(p, "item"), "type") == "imageGeneration", TurnWait, either.Token);
+        bool IsImage(JsonElement p) => Str(p, "threadId") == threadId && Str(p, "turnId") == turnId && Str(Obj(p, "item"), "type") == "imageGeneration";
+        var item = rpc.WaitNotificationAsync("item/completed", IsImage, TurnWait, either.Token);
         var done = rpc.WaitNotificationAsync("turn/completed", p => Str(p, "threadId") == threadId && Nested(p, "turn", "id") == turnId, TurnWait, either.Token);
         var first = await Task.WhenAny(item, done);
         JsonElement image = default, turn = default;
@@ -203,7 +203,9 @@ public sealed class SfxCodexImage : ISfxImageClient
         else
         {
             turn = Obj(await done, "turn");
-            if (turn.ValueKind == JsonValueKind.Object && turn.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+            // 둘이 거의 같이 오면 턴 끝을 기다리던 쪽이 먼저 깨기도 함 — 그림 항목이 와 있으면 그것
+            if (rpc.Arrived("item/completed", IsImage) is { } came) image = Obj(came, "item");
+            else if (turn.ValueKind == JsonValueKind.Object && turn.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
                 image = items.EnumerateArray().LastOrDefault(i => Str(i, "type") == "imageGeneration");
         }
         either.Cancel();
@@ -215,11 +217,28 @@ public sealed class SfxCodexImage : ISfxImageClient
             if (CodexAuth.IsExpired(why)) throw new CodexException(CodexAuth.ExpiredMessage, "turn/completed", authExpired: true);
             if (why != null && why.StartsWith("You've hit your usage limit.", StringComparison.Ordinal))
                 throw new CodexException(Loc.F($"ChatGPT 사용 한도에 걸렸다냥: {why}"), "turn/completed", usageLimit: true);
-            throw new CodexException(why != null ? Loc.F($"효과음 그림을 받지 못했다냥: {why}") : Loc.T("효과음 그림을 받지 못했다냥."), "turn/completed");
+            throw new CodexException(why != null ? Loc.F($"그림을 받지 못했다냥: {why}")
+                : Said(turn, threadId, turnId) is { } said ? Loc.F($"그림을 받지 못했다냥 — ChatGPT의 말: {said}")
+                : Loc.T("그림을 받지 못했다냥."), "turn/completed");
         }
         if (Str(image, "status") != "completed" || image.TryGetProperty("failure", out var f) && f.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
             throw Refused(image, turn);
         return Bytes(image);
+    }
+
+    /// <summary>알림에 붙이는 ChatGPT의 말의 길이</summary>
+    private const int SaidMax = 300;
+
+    /// <summary>그림 없이 끝난 턴에서 ChatGPT가 마지막에 한 말 (그리지 않은 까닭이 여기에만 있음)</summary>
+    /// <returns>빈칸을 줄여 300자까지, 말이 없으면 null</returns>
+    private string? Said(JsonElement turn, string threadId, string turnId)
+    {
+        static string? Words(JsonElement item) => Str(item, "type") == "agentMessage" && Str(item, "text") is { } t && !string.IsNullOrWhiteSpace(t) ? t : null;
+        string? text = turn.ValueKind == JsonValueKind.Object && turn.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array
+            ? items.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.Object).Select(Words).LastOrDefault(t => t != null) : null;
+        // 턴 끝의 항목이 비어 오면 앞서 온 말
+        text ??= _server.Rpc.Arrived("item/completed", p => Str(p, "threadId") == threadId && Str(p, "turnId") == turnId && Words(Obj(p, "item")) != null) is { } came ? Words(Obj(came, "item")) : null;
+        return text == null ? null : JsText.Sanitize(text, SaidMax);
     }
 
     /// <summary>실패한 그림 항목의 까닭을 지음 (항목·턴·서버 로그에서 자세한 글을 찾음)</summary>
@@ -228,7 +247,7 @@ public sealed class SfxCodexImage : ISfxImageClient
         string detail = FailureDetail(_server.StderrTail) ?? TurnError(turn)
             ?? (image.TryGetProperty("failure", out var f) && f.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined) ? f.ToString() : Str(image, "status") ?? "failed");
         detail = JsText.Cut(detail, 600);
-        return new SfxImageRefusedException(Loc.F($"그림 도구가 효과음 그림을 내지 않았다냥: {detail}"), IsSexual(detail));
+        return new SfxImageRefusedException(Loc.F($"그림 도구가 그림을 내지 않았다냥: {detail}"), IsSexual(detail));
     }
 
     /// <summary>성적 내용 판정으로 막힌 글인지 (Carrot isSexualImageModeration)</summary>
@@ -264,10 +283,10 @@ public sealed class SfxCodexImage : ISfxImageClient
         {
             int comma = result.StartsWith("data:image/", StringComparison.Ordinal) ? result.IndexOf(',') : -1;
             var b64 = comma >= 0 ? result[(comma + 1)..] : result;
-            if (b64.Length > MaxBase64) throw new CodexException(Loc.T("받은 효과음 그림 자료가 올바르지 않다냥."));
+            if (b64.Length > MaxBase64) throw new CodexException(Loc.T("받은 그림 자료가 올바르지 않다냥."));
             byte[] bytes;
             try { bytes = Convert.FromBase64String(b64); }
-            catch (FormatException) { throw new CodexException(Loc.T("받은 효과음 그림 자료가 올바르지 않다냥.")); }
+            catch (FormatException) { throw new CodexException(Loc.T("받은 그림 자료가 올바르지 않다냥.")); }
             // 빈 그림으로 풀리면 남긴 파일을 봄
             if (bytes.Length > 0) return bytes;
         }
@@ -279,7 +298,7 @@ public sealed class SfxCodexImage : ISfxImageClient
                 .Any(root => full.StartsWith(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
             if (inside && File.Exists(full) && new FileInfo(full).Length is > 0 and <= MaxSavedBytes) return File.ReadAllBytes(full);
         }
-        throw new CodexException(Loc.T("효과음 그림을 받지 못했다냥."));
+        throw new CodexException(Loc.T("그림을 받지 못했다냥."));
     }
 
     /// <summary>codex가 로그인 자리에 남긴 그 스레드의 그림 폴더를 지움 (못 지워도 넘어감)</summary>

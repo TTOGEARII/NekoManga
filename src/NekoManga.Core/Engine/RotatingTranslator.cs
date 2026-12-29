@@ -146,6 +146,35 @@ public static class LlmRefusal
         return BlockWords.Any(text.Contains);
     }
 
+    /// <summary>답이 그림 이야기를 하는지 (낱말 단위 — provisioned 같은 말은 아님)</summary>
+    private static readonly Regex ImageWords = new(@"\b(images?|image_url|vision|multi-?modal(ity)?|modalit(y|ies)|pictures?)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>서비스의 오류 글이 그림을 말하는지</summary>
+    /// <param name="body">응답 본문</param>
+    /// <param name="model">보낸 모델 이름 — 글에 이름이 되풀이되면 빼고 봄 (이름에 vision이 든 모델이 많음)</param>
+    internal static bool SaysImage(string? body, string model = "")
+    {
+        var text = body ?? "";
+        // 이름은 앞의 회사 이름이나 뒤의 꼬리(:free·:11b)를 떼고 부르기도 함
+        string bare = model.Split(':')[0];
+        foreach (var name in new[] { model, bare, bare[(bare.LastIndexOf('/') + 1)..] })
+            if (name.Length > 0) text = text.Replace(name, " ", StringComparison.OrdinalIgnoreCase);
+        return ImageWords.IsMatch(text);
+    }
+
+    /// <summary>쪽 그림을 넣은 요청의 HTTP 오류가 '이 모델은 그림을 못 읽는다'는 답인지</summary>
+    /// <remarks>까닭을 안 적고 400만 주는 서비스가 있어, 내용 거절·모델 없음이 아닌 400은 다 그렇게 봄. 404(그림 받는 곳이 없음)·415·422는 글이 그림을 말할 때만</remarks>
+    /// <param name="status">HTTP 상태 코드</param>
+    /// <param name="body">응답 본문</param>
+    /// <param name="model">보낸 모델 이름</param>
+    internal static bool RefusesImage(int status, string? body, string model = "") => status switch
+    {
+        400 => !IsContentBlock(400, body) && (SaysImage(body, model) || !IsModelMissing(400, body)),
+        404 or 415 or 422 => SaysImage(body, model) && !IsContentBlock(status, body),
+        413 => true,   // 너무 큼
+        _ => false,
+    };
+
     /// <summary>HTTP 오류가 '그런 모델이 없다'는 답인지 (404, 또는 400·422 본문이 모델이 없다고 말함)</summary>
     public static bool IsModelMissing(int status, string? body)
     {
@@ -188,9 +217,18 @@ public static class LlmRefusal
     }
 }
 
-/// <summary>작업이 끝난 뒤 번역기가 남기는 요약 (러너가 끝에 한 줄로 알림)</summary>
+/// <summary>도는 동안의 알림과 작업이 끝난 뒤의 요약을 남기는 번역기</summary>
 public interface ITranslationReport
 {
+    /// <summary>알릴 곳 (진행 줄)</summary>
+    Action<string>? Notify { get; set; }
+
+    /// <summary>고른 대로 안 된 것이 있어 사용자가 볼 만한 요약인지</summary>
+    bool NeedsALook { get; }
+
+    /// <summary>볼 것이 ChatGPT 계정·거절 쪽인지 (아니면 고른 번역기나 언어 쪽 — 고치는 설정 자리가 다름)</summary>
+    bool AtChatGpt => false;
+
     /// <summary>서비스마다 옮긴 줄 수와 빠진 까닭</summary>
     /// <returns>알릴 것이 없으면 null</returns>
     string? Summary();
@@ -237,8 +275,24 @@ public sealed class RotatingTranslator(IReadOnlyList<RotatingSlot> slots, ITrans
     /// <summary>쓸 서비스가 전부 쉬는 중일 때 한 요청이 기다리는 상한</summary>
     internal static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(90);
 
-    /// <summary>서비스를 빼거나 쉬게 하거나 돌아왔을 때 알릴 곳 (진행 줄)</summary>
-    public Action<string>? Notify { get; set; }
+    private Action<string>? _notify;
+    /// <summary>서비스를 빼거나 쉬게 하거나 돌아왔을 때 알릴 곳 (진행 줄). 서비스마다의 번역기에도 같이 걺</summary>
+    public Action<string>? Notify
+    {
+        get => _notify;
+        set
+        {
+            _notify = value;
+            foreach (var slot in slots)
+                if (slot.Translator is ITranslationReport told) told.Notify = value;
+        }
+    }
+
+    /// <summary>쪽 그림을 못 읽어 글만 보낸 서비스들</summary>
+    private IEnumerable<RotatingSlot> Blind => slots.Where(s => s.Translator is LlmTranslator { ImageRefused: true });
+
+    /// <summary>빠진 서비스나 쪽 그림을 못 읽은 서비스가 있는지, 쉬기만 하고 한 줄도 못 옮겼는지</summary>
+    public bool NeedsALook { get { lock (_gate) return _dropped.Count > 0 || Blind.Any() || _rests.Count > 0 && _lines.Values.Sum() == 0; } }
     /// <summary>지금 시각 (시험은 가짜 시계)</summary>
     internal Func<DateTime> Now { get; init; } = () => DateTime.UtcNow;
     /// <summary>기다리기 (시험은 가짜 — 실제로 안 기다림)</summary>
@@ -438,10 +492,12 @@ public sealed class RotatingTranslator(IReadOnlyList<RotatingSlot> slots, ITrans
             var used = order.Where(s => _lines.GetValueOrDefault(s.Id) > 0).Select(s => Loc.F($"{s.Name} {_lines[s.Id]}줄")).ToList();
             var gone = order.Where(s => _dropped.ContainsKey(s.Id)).Select(s => s.Name + "(" + Reason(_dropped[s.Id]) + ")").ToList();
             var rested = order.Where(s => _rests.GetValueOrDefault(s.Id) > 0).Select(s => Loc.F($"{s.Name} {_rests[s.Id]}번")).ToList();
-            if (used.Count == 0 && gone.Count == 0 && rested.Count == 0) return null;
+            var blind = Blind.Select(s => Loc.T(s.Name)).ToList();
+            if (used.Count == 0 && gone.Count == 0 && rested.Count == 0 && blind.Count == 0) return null;
             var text = Loc.T("무료 번역: ") + (used.Count > 0 ? string.Join(" · ", used) : Loc.T("옮긴 줄 없음"));
             if (gone.Count > 0) text += Loc.T(" · 빠진 서비스: ") + string.Join(", ", gone);
             if (rested.Count > 0) text += Loc.T(" · 잠깐 쉰 서비스: ") + string.Join(", ", rested);
+            if (blind.Count > 0) text += Loc.T(" · 그림을 못 읽어 글만 보낸 서비스: ") + string.Join(", ", blind);
             return text;
         }
     }

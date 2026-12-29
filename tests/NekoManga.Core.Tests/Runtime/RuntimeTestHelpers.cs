@@ -55,6 +55,9 @@ internal static class RuntimeTestHelpers
         [nameof(AppSettings.TextRegenControl)] = "Repaint",   // 글자 지운 자리 다시 그리기(2026-11-26) — Lineart|Repaint
         [nameof(AppSettings.LetterColorHex)] = "#FF0000",   // #RRGGBB·auto가 아닌 값은 검정으로 돌아온다(2026-11-19)
         [nameof(AppSettings.UiLanguage)] = "ja",
+        [nameof(AppSettings.GalleryLanguages)] = "zh",               // 갤러리 목록의 언어 — 그 밖은 ja,zh
+        [nameof(AppSettings.GallerySite)] = "gallery.example",       // 호스트 이름이 아니면 빈 글로 돌아온다
+        [nameof(AppSettings.GalleryData)] = "data.img.example",
     };
 
     /// <summary>모든 저장 속성이 기본값과 다른 설정. 값은 Load의 이관 규칙(허용 목록·범위)을 통과하는 것만 쓴다 —

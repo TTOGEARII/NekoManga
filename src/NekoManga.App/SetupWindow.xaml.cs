@@ -490,12 +490,15 @@ public partial class SetupWindow
         RefreshFeatureChips();   // 받는 동안 기능 단추를 끔
         UiText.Bind(BtnSkip, System.Windows.Controls.ContentControl.ContentProperty, () => Loc.T("숨기기"));
 
+        using var alive = LongWork.Start();   // 몇 GB를 받는 동안 PC가 절전에 들지 않게
+        var installing = _rows.Where(r => r.Needed).DefaultIfEmpty(_rows[0]).ToList();
         var progress = new Progress<InstallProgress>(p =>
         {
             var row = _rows.FirstOrDefault(r => r.Component.Id == p.ComponentId);
             if (row == null) return;
             row.Status = p.Message;
             row.Percent = p.Percent;
+            alive.Report(installing.Average(r => r.Percent) / 100);
         });
 
         try

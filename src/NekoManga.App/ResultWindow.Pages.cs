@@ -34,13 +34,14 @@ public partial class ResultWindow
     private sealed record PageData(Mat Img, LetterSidecar? Sidecar, Mat? Base,
         MaskSidecar? MaskSc = null, Mat? Mask = null, Mat? Pre = null, Mat? PreDisp = null, DiskStamp Stamp = default, string ViewPath = "", Mat? Retouch = null, bool RetouchUnreadable = false,
         Mat? Kinds = null,   // Kinds: 마스크의 종류 지도 (비치는 검열 조각을 가리는 데 씀 — 없을 수 있음)
-        Mat? Patched = null, SfxOverlay? Sfx = null, string? SfxProblem = null)   // 효과음·글: 패치를 얹은 base·완료 블록, 기록·그림을 못 읽은 까닭 (없으면 null)
+        Mat? Patched = null, SfxOverlay? Sfx = null, string? SfxProblem = null,   // 효과음·글: 패치를 얹은 base·완료 블록, 기록·그림을 못 읽은 까닭 (없으면 null)
+        RedrawnPage? Redrawn = null)   // 글자 지운 자리를 다시 그린 쪽의 그리기 전 그림 (없으면 null)
     {
         /// <summary>효과음·글 파일을 못 읽었는지</summary>
         public bool SfxUnreadable => SfxProblem != null;
 
         /// <summary>들고 있는 Mat을 전부 해제함</summary>
-        public void Dispose() { Img.Dispose(); Base?.Dispose(); Mask?.Dispose(); Pre?.Dispose(); PreDisp?.Dispose(); Retouch?.Dispose(); Kinds?.Dispose(); Patched?.Dispose(); Sfx?.Dispose(); }
+        public void Dispose() { Img.Dispose(); Base?.Dispose(); Mask?.Dispose(); Pre?.Dispose(); PreDisp?.Dispose(); Retouch?.Dispose(); Kinds?.Dispose(); Patched?.Dispose(); Sfx?.Dispose(); Redrawn?.Dispose(); }
     }
 
     /// <summary>원본 원고 경로 (--result 모드면 ViewPath)</summary>
@@ -83,6 +84,7 @@ public partial class ResultWindow
         var rest = Stat(r.ViewPath) + Stat(LetterSidecar.JsonPathFor(r.OutPath)) + Stat(LetterSidecar.BasePathFor(r.OutPath))
                  + Stat(MaskSidecar.JsonPathFor(r.OutPath)) + Stat(MaskSidecar.MaskPathFor(r.OutPath)) + Stat(MaskSidecar.PrePathFor(r.OutPath))
                  + Stat(RetouchSidecar.JsonPathFor(r.OutPath)) + Stat(RetouchSidecar.PngPathFor(r.OutPath))
+                 + Stat(RedrawnPage.JsonPathFor(r.OutPath))
                  + Stat(SfxSidecar.JsonPathFor(r.OutPath)) + Stat(TextSidecar.JsonPathFor(r.OutPath));   // 효과음·글 그림은 기록보다 먼저 쓰여 기록만 봄
         return new DiskStamp(result, result + rest);
     }
@@ -156,7 +158,8 @@ public partial class ResultWindow
                 kinds = MaskSidecar.LoadKinds(r.OutPath);   // 점선·조각 묶음이 비치는 검열 조각을 2차와 같게 보게 (못 읽으면 null — 전처럼 봄)
             }
         }
-        return new PageData(img, sc, b, msc, mask, pre, preDisp, stamp, path, retouch, retouchUnreadable, kinds, patched, sfx, sfxProblem);
+        var redrawn = sc != null && b != null ? RedrawnPage.Load(r.OutPath, sc.BasePath, b) : null;
+        return new PageData(img, sc, b, msc, mask, pre, preDisp, stamp, path, retouch, retouchUnreadable, kinds, patched, sfx, sfxProblem, redrawn);
     }
 
     /// <summary>페이지를 읽는 작업을 받음 (미리 읽어 둔 게 있으면 그것)</summary>
@@ -294,6 +297,7 @@ public partial class ResultWindow
             _sidecar = null; _letterBlocks = []; _letterCommon = 0; _letterDirty = false;
             ResetRetouch(); data.Retouch?.Dispose();
             DropSfx(); data.Patched?.Dispose(); data.Sfx?.Dispose();
+            ShowRedrawn(null); data.Redrawn?.Dispose();
             _baseImg?.Dispose(); _baseImg = null;
             _letterPreview = false;
             DropLetterLive();
@@ -307,6 +311,7 @@ public partial class ResultWindow
         }
         _sidecar = data.Sidecar;
         _letterBlocks = _sidecar?.Blocks.ToList() ?? [];
+        _kept = new KeptTexts(_letterBlocks);
         _letterCommon = _sidecar?.CommonSize ?? 0;
         _letterDirty = false;
         ResetRetouch();   // base를 빌려 쓰므로 base보다 먼저 놓음
@@ -324,6 +329,7 @@ public partial class ResultWindow
             if (_retouch == null) data.Retouch.Dispose();
         }
         _retouchUnreadable = data.RetouchUnreadable;
+        ShowRedrawn(data.Redrawn);
         if (_retouchUnreadable) statusAfter ??= Loc.T("손질 파일을 다른 프로그램이 쥐고 있어 못 읽었다냥 — 손질 탭은 쪽을 다시 열면 쓸 수 있다냥");
         _letterPreview = false;
         DropLetterLive();   // 앞 장의 편집 화면 그림·고치던 풍선
@@ -335,7 +341,8 @@ public partial class ResultWindow
         if (!TabDecensor.IsEnabled && TabMode.SelectedItem == TabDecensor) TabMode.SelectedIndex = 1;   // 꺼진 검열 지우기 탭에 있으면 식자 탭으로
         // 검토 대기 페이지(또는 마스크부터 열라는 요청)는 검열 지우기 탭의 마스크 보기로 시작
         if (TabDecensor.IsEnabled && (_startOnMask || IsWaitingPage)) { TabMode.SelectedItem = TabDecensor; RbViewMask.IsChecked = true; }
-        _startOnMask = false;
+        else if (_startOnRetouch && TabRetouch.IsEnabled) TabMode.SelectedItem = TabRetouch;
+        _startOnMask = _startOnRetouch = false;
         RefreshBlockCombo();
         UpdateMaskInfo();
         UpdateModeButtons();

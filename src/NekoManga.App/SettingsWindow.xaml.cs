@@ -156,13 +156,16 @@ public partial class SettingsWindow
         TxtOutputRoot.Text = s.OutputRoot;
         TxtLinkedComfy.Text = s.LinkedComfyRoot;
         TxtCivitaiKey.Text = s.CivitaiApiKey;
+        LoadGallery(s);
+        ChkKeepAwake.IsChecked = s.KeepAwake;
 
         TxtAboutVersion.Text = Loc.F($"버전 v{new UpdateService().CurrentVersion}");
         _decensorUiReady = true;
         RefreshDecensorUi();
 
         if ((Application.Current as App)?.DemoSettings == true)
-            SettingsTabs.SelectedIndex = 2; // 번역 탭 (UI 데모용)
+            SettingsTabs.SelectedIndex = TranslateTab;   // UI 데모용
+        InitFeatures();
         InitCodexCard();
         Closing += (_, _) => { if (!_discardOnClose) Apply(); };
     }
@@ -173,7 +176,13 @@ public partial class SettingsWindow
     /// <summary>화면 칸의 값을 설정에 쓰고 저장</summary>
     private void Apply()
     {
-        var s = App.Settings;
+        Fill(App.Settings);
+        App.Settings.Save();
+    }
+
+    /// <summary>입력: 채울 설정 / 기능: 화면 칸의 값을 씀 (저장은 안 함)</summary>
+    private void Fill(AppSettings s)
+    {
         s.ColorMegapixels = ParseD(TxtMegapixels.Text, s.ColorMegapixels, 0.3, 4.0);
         s.ColorSteps = ParseI(TxtSteps.Text, s.ColorSteps, 5, 100);
         s.ColorCfg = ParseD(TxtCfg.Text, s.ColorCfg, 1, 15);
@@ -316,7 +325,8 @@ public partial class SettingsWindow
         s.OutputRoot = TxtOutputRoot.Text.Trim();
         s.LinkedComfyRoot = TxtLinkedComfy.Text.Trim();
         s.CivitaiApiKey = TxtCivitaiKey.Text.Trim();
-        s.Save();
+        SaveGallery(s);
+        s.KeepAwake = ChkKeepAwake.IsChecked == true;
     }
 
     /// <summary>숫자 칸을 벗어날 때 범위로 자르고, 숫자가 아니면 마지막 유효값으로 되돌림</summary>
@@ -428,6 +438,7 @@ public partial class SettingsWindow
         RefreshTrainStatus();
         RefreshCodexCard();   // 카드 글은 코드가 채움 (도는 로그인의 진행 글도 지금 상태로 다시 그림)
         BuildFreeRows(dropResults: true);   // 무료 서비스 줄의 이름·안내·단추 글 (지난 확인 결과는 옛 언어라 버림)
+        ShowGalleryNames();
         // 켜거나 끄는 중(두 버튼 다 비활성)이 아닐 때만 상태를 다시 물음 → [켜기]가 다시 눌리는 것 방지
         if (BtnEngineStart.IsEnabled || BtnEngineStop.IsEnabled) _ = RefreshEngineStateAsync();
     }
@@ -437,6 +448,7 @@ public partial class SettingsWindow
     {
         Loc.Changed -= OnLanguageChanged;   // 정적 이벤트라 안 떼면 닫힌 창이 남음
         StopCodexCard();
+        _galleryCheck?.Cancel();
         base.OnClosed(e);
     }
 

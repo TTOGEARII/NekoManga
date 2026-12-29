@@ -272,6 +272,7 @@ public partial class ResultWindow
     /// <summary>올가미로 끄는 길을 오버레이에 그림 (복제 원본 자리·미리보기는 붓 커서와 함께 UpdateClonePreview)</summary>
     private void DrawRetouchShapes()
     {
+        DrawSpotShape();
         if (_lasso.Count > 1)
         {
             var line = new System.Windows.Shapes.Polyline { Stroke = Brushes.Gold, StrokeThickness = 2, StrokeDashArray = [4, 2] };
@@ -454,6 +455,7 @@ public partial class ResultWindow
         QueueRetouchText();
         UpdateModeButtons();
         UpdateRetouchInfo();
+        RefreshRedrawn();   // 되돌리기·모두 지우기로도 고른 쪽이 바뀜
     }
 
     /// <summary>그림의 그 자리 색을 붓 색으로 땀</summary>
@@ -514,12 +516,21 @@ public partial class ResultWindow
         if (IsLoaded) DrawShapes();
     }
 
-    /// <summary>되살리기에 쓸 원고를 base 크기로 준비함 (한 번만 읽음)</summary>
+    /// <summary>되살리기에 쓸 원고를 준비함</summary>
     /// <returns>쓸 수 있으면 true, 못 쓰면 상태 줄에 까닭을 남기고 false</returns>
     private bool EnsureOriginal()
     {
-        if (_retouchOriginal != null) return true;
-        if (_retouchOriginalTried || _baseImg == null) { TxtStatus.Text = Loc.T("이 장은 원고를 쓸 수 없어 되살리기를 못 한다냥"); return false; }
+        if (LoadOriginal() is not { } why) return true;
+        TxtStatus.Text = why;
+        return false;
+    }
+
+    /// <summary>되살리기에 쓸 원고를 base 크기로 읽어 둠 (한 번만 읽음)</summary>
+    /// <returns>못 쓰는 까닭 (화면 글), 쓸 수 있으면 null</returns>
+    private string? LoadOriginal()
+    {
+        if (_retouchOriginal != null) return null;
+        if (_retouchOriginalTried || _baseImg == null) return Loc.T("이 장은 원고를 쓸 수 없어 되살리기를 못 한다냥");
         _retouchOriginalTried = true;
         Mat? original = null;
         try
@@ -556,13 +567,12 @@ public partial class ResultWindow
                 _retouchKeep = keep;
             }
             _retouchOriginal = original;
-            return true;
+            return null;
         }
         catch (Exception ex)
         {
             original?.Dispose();
-            TxtStatus.Text = Loc.T("되살리기를 못 한다냥: ") + ex.Message;
-            return false;
+            return Loc.T("되살리기를 못 한다냥: ") + ex.Message;
         }
     }
 
@@ -702,8 +712,9 @@ public partial class ResultWindow
         var changed = redo ? _retouch.Redo() : _retouch.Undo();
         if (changed.Width == 0) return;
         Push(changed);
+        var text = FollowKept(redo);
         RetouchChanged();
-        TxtStatus.Text = redo ? Loc.T("다시 했다냥") : Loc.T("되돌렸다냥");
+        TxtStatus.Text = (redo ? Loc.T("다시 했다냥") : Loc.T("되돌렸다냥")) + (text == null ? "" : " — " + text);
     }
 
     /// <summary>탭이 손질일 때 아래 버튼 바를 맞춤</summary>
@@ -787,7 +798,8 @@ public partial class ResultWindow
     private void BtnRClear_Click(object sender, RoutedEventArgs e)
     {
         if (_retouch == null || _busy || _loading || _retouchStroke) return;
-        var changed = _retouch.Clear();
+        using var except = ClearableMask();   // 원문으로 되돌린 글은 남김
+        var changed = except == null ? _retouch.Clear() : _retouch.ClearAt(except, new CvRect(0, 0, except.Width, except.Height));
         if (changed.Width == 0) { TxtStatus.Text = Loc.T("이 장은 손질한 곳이 없다냥"); return; }
         Push(changed);
         RetouchChanged();

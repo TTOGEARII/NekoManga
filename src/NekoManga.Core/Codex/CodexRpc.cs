@@ -93,6 +93,15 @@ public sealed class CodexRpc : IAsyncDisposable
         return WriteAsync(msg.ToJsonString(Json), CancellationToken.None);
     }
 
+    /// <summary>입력: 알림 이름·params를 보고 고르기 / 반환: 이미 온 그 알림의 params (받아 둔 최근 알림 256개에서, 없으면 null)</summary>
+    public JsonElement? Arrived(string method, Func<JsonElement, bool> match)
+    {
+        lock (_gate)
+            for (var n = _replay.Last; n != null; n = n.Previous)
+                if (n.Value.Method == method && Matches(match, n.Value.Params)) return n.Value.Params;
+        return null;
+    }
+
     /// <summary>알림 하나를 기다림 — 받아 둔 최근 알림(256개)부터 봄 (답보다 먼저 온 알림도 놓치지 않게)</summary>
     /// <param name="match">params를 보고 고름</param>
     /// <returns>그 알림의 params</returns>
@@ -102,8 +111,7 @@ public sealed class CodexRpc : IAsyncDisposable
         var tcs = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate)
         {
-            for (var n = _replay.Last; n != null; n = n.Previous)
-                if (n.Value.Method == method && Matches(match, n.Value.Params)) return n.Value.Params;
+            if (Arrived(method, match) is { } here) return here;
             if (_fatal is { } dead) throw dead;
             _waiters.Add((method, match, tcs));
         }

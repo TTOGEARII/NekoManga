@@ -25,9 +25,10 @@ public partial class PipelineRunner
     /// <param name="regenMask">대상 마스크 (255 = 다시 그릴 자리)</param>
     /// <param name="pageIdx">쪽 번호 (올리는 파일 이름용)</param>
     /// <param name="blocks">번역 단계가 센 대상 블록 수 (진행 글에 보임)</param>
+    /// <param name="touched">있으면 붙인 자리를 255로 적음 (8U, 그림 크기)</param>
     /// <returns>그린 창 수·전체 창 수·멈춘 까닭</returns>
     internal async Task<TextRegenResult> TextRegenAsync(ComfyClient client, string comfyOutputDir, Mat img, Mat regenMask, int pageIdx, CancellationToken ct, IProgress<string>? status = null,
-        int blocks = 0)
+        int blocks = 0, Mat? touched = null)
     {
         var windows = TextRegenPlan.WindowsFor(regenMask, img.Size(), settings.TextRegenCropSize);
         bool mono = !TextRegenPlan.IsColorPage(img);   // 붙이기 전에 잼 (붙인 조각 색이 판정에 안 섞이게)
@@ -94,6 +95,9 @@ public partial class PipelineRunner
                 using var take = Grown(hole, reach);
                 using var dst = new Mat(img, w.Window);
                 bestOwner.CopyTo(dst, take);
+                if (touched == null) continue;
+                using var seen = new Mat(touched, w.Window);
+                Cv2.BitwiseOr(seen, take, seen);
             }
             return new TextRegenResult(windows.Count, windows.Count, null);
         }
@@ -167,9 +171,14 @@ public partial class PipelineRunner
             if (Cv2.CountNonZero(mask) == 0) return null;
             // 건너뛴 까닭은 그 장의 끝 줄에 남김 (누렇게 바랜 흑백 스캔도 채도 때문에 여기로 오는데, 진행 줄에만 적으면 까닭이 안 보임)
             if (TextRegenPlan.IsColorPage(img)) return Loc.T("컬러 쪽이라 글자 자리 다시 그리기는 건너뛴다냥");
-            var r = await TextRegenAsync(client, comfyOutputDir, img, mask, pageIdx, ct, status, blocks);
+            using var before = img.Clone();
+            using var touched = new Mat(img.Size(), MatType.CV_8UC1, Scalar.All(0));
+            var r = await TextRegenAsync(client, comfyOutputDir, img, mask, pageIdx, ct, status, blocks, touched);
             // 그린 데까지 씀. 못 써도 (읽기 전용·디스크 가득) 지운 그림 그대로 가도록, 던지는 Write 대신 TryWrite
             bool saved = r.Drawn == 0 || ImgIo.TryWrite(inpaintedPath, img);
+            if (saved) RedrawnSpots += r.Drawn;
+            // 그리기 전 그림도 남겨 결과 창에서 자리마다 고르게 함 (못 남기면 고르기만 못 함)
+            if (saved && r.Drawn > 0) RedrawnPage.Write(inpaintedPath, before, touched);
             if (r.Error != null) return TextRegenFailure(r, saved);
             _textRegenFailStreak = 0;
             return saved ? null : Loc.T("글자 자리를 다시 그린 그림을 쓰지 못했다냥 — LaMa 결과로 간다냥");
@@ -214,22 +223,29 @@ public partial class PipelineRunner
     /// 글자용 칸에 적으면 (--run이 끝나며 설정을 저장함) '비움 = 재생성의 ControlNet을 따름'이 말없이 풀림</remarks>
     internal void CheckTextRegenModels()
     {
-        _textRegenControlNet = null;
-        var models = Path.Combine(settings.ComfyRoot, "ComfyUI", "models");
-        var ck = Path.Combine(models, "checkpoints", settings.TextRegenCheckpointInUse);
-        if (!File.Exists(ck))
-            throw new FileNotFoundException(Loc.F($"글자 자리 다시 그리기의 체크포인트가 없다냥: {ck}\n설정 → 번역 → 지운 자리 다시 그리기 → 고급 옵션의 체크포인트를 맞춰 줘냥."));
-        if (settings.TextRegenCnStrength <= 0) return;   // 강도 0이면 그래프에 ControlNet이 없음
+        var missing = MissingTextRegenModel(settings, out _textRegenControlNet);
+        if (missing is not { } m) return;
+        throw new FileNotFoundException(m.IsControlNet
+            ? Loc.F($"글자 자리 다시 그리기의 ControlNet이 없다냥: {m.Path}\n설정 → 추가 기능 → 지운 자리 다시 그리기 → 고급 옵션의 ControlNet을 맞춰 줘냥.")
+            : Loc.F($"글자 자리 다시 그리기의 체크포인트가 없다냥: {m.Path}\n설정 → 추가 기능 → 지운 자리 다시 그리기 → 고급 옵션의 체크포인트를 맞춰 줘냥."));
+    }
+
+    /// <summary>글자 자리 다시 그리기에 쓸 모델 파일 가운데 없는 것 (설정 창의 '지금 쓸 수 있는지'도 봄)</summary>
+    /// <param name="standIn">설정의 promax 이름이 없어 대신 쓸 설치기의 promax 이름 (안 바꾸면 null)</param>
+    /// <returns>없는 파일의 경로와 ControlNet인지, 다 있으면 null</returns>
+    public static (string Path, bool IsControlNet)? MissingTextRegenModel(AppSettings s, out string? standIn)
+    {
+        standIn = null;
+        var models = Path.Combine(s.ComfyRoot, "ComfyUI", "models");
+        var ck = Path.Combine(models, "checkpoints", s.TextRegenCheckpointInUse);
+        if (!File.Exists(ck)) return (ck, false);
+        if (s.TextRegenCnStrength <= 0) return null;   // 강도 0이면 그래프에 ControlNet이 없음
         var cnDir = Path.Combine(models, "controlnet");
-        var cn = Path.Combine(cnDir, settings.TextRegenControlNetInUse);
-        // 설정의 promax 이름이 없으면 설치기의 promax 이름으로 대체
-        if (!File.Exists(cn) && settings.TextRegenControlNetInUse.Contains("promax", StringComparison.OrdinalIgnoreCase)
-            && File.Exists(Path.Combine(cnDir, settings.ColorControlNet)) && settings.ColorControlNet.Contains("promax", StringComparison.OrdinalIgnoreCase))
-        {
-            _textRegenControlNet = settings.ColorControlNet;
-            cn = Path.Combine(cnDir, _textRegenControlNet);
-        }
-        if (!File.Exists(cn))
-            throw new FileNotFoundException(Loc.F($"글자 자리 다시 그리기의 ControlNet이 없다냥: {cn}\n설정 → 번역 → 지운 자리 다시 그리기 → 고급 옵션의 ControlNet을 맞춰 줘냥."));
+        var cn = Path.Combine(cnDir, s.TextRegenControlNetInUse);
+        if (File.Exists(cn)) return null;
+        if (!s.TextRegenControlNetInUse.Contains("promax", StringComparison.OrdinalIgnoreCase)
+            || !File.Exists(Path.Combine(cnDir, s.ColorControlNet)) || !s.ColorControlNet.Contains("promax", StringComparison.OrdinalIgnoreCase)) return (cn, true);
+        standIn = s.ColorControlNet;
+        return null;
     }
 }

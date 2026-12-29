@@ -22,6 +22,9 @@ public sealed class BookQueue(AppSettings user)
     /// <summary>시험용: 기록에 적을 시각</summary>
     internal Func<DateTime>? NowOverride { get; set; }
 
+    /// <summary>번역기가 글을 하나도 못 낸 작품이 잇달아 나온 수 (작품을 하나씩 나눠 불러도 이어서 셈, 그 때문에 멈추면 0부터)</summary>
+    private int _empty;
+
     /// <summary>입력: 목록의 줄 / 반환: 번역 줄에서 돌 언어 (줄에 못 드는 작품이면 null)</summary>
     /// <remarks>확실히 읽힌 일본어·중국어 작품, 또는 글을 충분히 못 읽었지만 사용자가 미번역\&lt;언어&gt; 폴더에 넣어 둔 작품(그 폴더의 언어).
     /// 완료 자리의 작품과 번역 줄이 받는 쪽이 없는 작품은 안 듦</remarks>
@@ -78,7 +81,6 @@ public sealed class BookQueue(AppSettings user)
         var log = QueueLog.Load(artist);
         string? reason = null;
         bool stopped = false;
-        int empty = 0;
         for (int n = 0; n < ordered.Count; n++)
         {
             if (ct.IsCancellationRequested) { stopped = true; break; }
@@ -118,10 +120,11 @@ public sealed class BookQueue(AppSettings user)
             }
             // 번역기가 글을 낸 쪽이 있으면 살아 있는 것, 하나도 없는데 실패한 쪽이 있으면 막힌 것으로 셈.
             // 글 없는 쪽만 끝난 작품(표지·그림집)은 어느 쪽의 근거도 아님 — 번역기가 막혀도 그런 쪽은 끝남
-            if (result.WithText > 0) empty = 0;
-            else if (result.Failed + result.Untranslated > 0) empty++;
-            if (empty >= EmptyBooksToStop)
+            if (result.WithText > 0) _empty = 0;
+            else if (result.Failed + result.Untranslated > 0) _empty++;
+            if (_empty >= EmptyBooksToStop)
             {
+                _empty = 0;
                 stopped = true;
                 reason = Loc.T("두 작품이 잇달아 한 쪽도 번역되지 않아 줄을 멈췄다냥 — 번역기의 키·한도를 확인해 줘냥");
                 break;

@@ -98,6 +98,15 @@ public class AppSettingsTests
     }
 
 
+    [Fact]
+    public void Load_GalleryAddressPastedAsAUrl_BecomesTheHostName()
+    {
+        // 설정 파일에 손으로 적은 주소도 설정 창과 같은 꼴로 (주소를 짓는 코드가 호스트 이름만 받음)
+        using var t = new TempDir();
+        var s = LoadJson(t, "{\"GallerySite\": \"https://Gallery.example/\", \"GalleryData\": \"//data.img.example/x\"}");
+        Assert.Equal(("gallery.example", "data.img.example"), (s.GallerySite, s.GalleryData));
+    }
+
     [Theory]
     [InlineData("zh-Hans", "zh")]
     [InlineData("zh-TW", "zh")]
@@ -137,6 +146,10 @@ public class AppSettingsTests
     [InlineData(nameof(AppSettings.DecensorReviewMode), "\"Batch\"")]
     [InlineData(nameof(AppSettings.LetterAlign), "\"Justify\"")]
     [InlineData(nameof(AppSettings.SfxMode), "\"review\"")]               // 효과음 처리 — 대소문자가 다른 값은 모르는 값
+    [InlineData(nameof(AppSettings.GalleryLanguages), "\"ja, zh\"")]     // 갤러리 목록의 언어 — 정해진 여섯 가지만
+    [InlineData(nameof(AppSettings.GalleryLanguages), "null")]
+    [InlineData(nameof(AppSettings.GallerySite), "\"not an address\"")]
+    [InlineData(nameof(AppSettings.GalleryData), "null")]
     [InlineData(nameof(AppSettings.SfxCodexModel), "\"gpt 5 sol\"")]     // 효과음 번역 모델 — 빈칸 든 이름은 모델 이름이 아님
     [InlineData(nameof(AppSettings.SfxCodexModel), "\"\"")]
     [InlineData(nameof(AppSettings.SfxCodexEffort), "\"extreme\"")]      // 모르는 추론 강도

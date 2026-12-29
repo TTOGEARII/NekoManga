@@ -75,6 +75,24 @@ public class CodexRpcTests
         Assert.True(n.GetProperty("success").GetBoolean());
     }
 
+    [Fact]
+    public async Task Arrived_SeesWhatAnotherWaiterAlreadyTook_AndDoesNotWait()
+    {
+        // 그림 항목을 기다리던 쪽보다 턴 끝을 기다리던 쪽이 먼저 깨어도, 온 그림 항목을 놓치지 않게
+        using var fake = new FakeCodexPipe();
+        await using var rpc = new CodexRpc(fake.ClientIn, fake.ClientOut);
+        Assert.Null(rpc.Arrived("item/completed", _ => true));
+        var item = rpc.WaitNotificationAsync("item/completed", _ => true, Second, CancellationToken.None);
+        var done = rpc.WaitNotificationAsync("turn/completed", _ => true, Second, CancellationToken.None);
+        await fake.SendAsync("{\"method\":\"item/completed\",\"params\":{\"n\":1}}");
+        await fake.SendAsync("{\"method\":\"turn/completed\",\"params\":{}}");
+        await done;
+
+        Assert.Equal(1, rpc.Arrived("item/completed", _ => true)!.Value.GetProperty("n").GetInt32());
+        Assert.Null(rpc.Arrived("item/completed", p => p.GetProperty("n").GetInt32() == 2));
+        await item;
+    }
+
     [Theory]
     [InlineData("item/commandExecution/requestApproval", "{\"decision\":\"decline\"}")]
     [InlineData("item/fileChange/requestApproval", "{\"decision\":\"decline\"}")]

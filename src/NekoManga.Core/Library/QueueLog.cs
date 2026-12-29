@@ -1,9 +1,10 @@
 using System.Text.Json;
+using NekoManga.Core.Gallery;
 using NekoManga.Core.Pipeline;
 
 namespace NekoManga.Core.Library;
 
-/// <summary>번역 줄이 돈 작품의 기록 (작가 폴더의 .nekoorg\translated.json — NekoOrganize가 안 쓰는 이름)</summary>
+/// <summary>번역 줄이 돈 작품의 기록 (작가 폴더의 .nekoorg\translated.json — NekoOrganize가 안 쓰는 이름. 갤러리에서 받은 작가 폴더의 것은 앱의 설정 폴더에)</summary>
 /// <remarks>작품이 끝날 때마다 씀 (앱이 꺼져도 그 작품까지는 남음). 다시 고르면 끝난 작품은 건너뛰고 덜 끝난 작품은 남은 쪽만 돎.
 /// 디스크만으로는 글 없는 쪽과 번역에 실패해 검열 제거만 저장된 쪽을 못 가려서 번역까지 끝난 쪽을 적어 둠</remarks>
 internal sealed class QueueLog
@@ -39,7 +40,7 @@ internal sealed class QueueLog
     /// <summary>입력: 작가 폴더 / 반환: 기록 (파일이 없으면 빈 것, 깨졌으면 빈 것으로 시작하고 저장할 때 옛 파일을 비켜 둠)</summary>
     internal static QueueLog Load(string artist)
     {
-        var log = new QueueLog(Path.Combine(artist, ArtistNames.RecordFolder, FileName));
+        var log = new QueueLog(GalleryFolders.TranslatedLogOf(artist) ?? Path.Combine(artist, ArtistNames.RecordFolder, FileName));
         try
         {
             if (!File.Exists(log._path)) return log;

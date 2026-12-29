@@ -425,12 +425,12 @@ public class TextSendRunTests
         // 받은 그림을 쓸 수 없는 그림 걸음의 실패(까닭 없는 효과음 글)는 경고에 글 길의 까닭으로 — 기록에는 원래 글
         using var t = new TempDir();
         var a = Page(t, 0);
-        var images = new FakeImages { DrawFails = _ => new SfxDrawException("효과음 그림의 단색 바탕을 못 찾았다냥.") };
+        var images = new FakeImages { DrawFails = _ => new SfxDrawException("그림의 단색 바탕을 못 찾았다냥.") };
 
         var ran = await Run(t, [a], images: images);
 
         Assert.Equal((0, 1, 0, false, null), Counts(ran.Outcome));
-        Assert.Equal("효과음 그림의 단색 바탕을 못 찾았다냥.", Record(a).Refused.Single().Reason);
+        Assert.Equal("그림의 단색 바탕을 못 찾았다냥.", Record(a).Refused.Single().Reason);
         Assert.Equal(["00.png: 제목 「タイトル」 — 원문 그대로 뒀다냥: 받은 그림을 쓸 수 없었다냥 — 🔊 창에서 다시 보낼 수 있다냥"], ran.Outcome.Warnings);
     }
 
@@ -2564,8 +2564,8 @@ public class TextSendRunTests
         // 그림·지우기 거절의 경고는 효과음 글·서버 로그 대신 글 길의 까닭과 다음 할 일 — 설정 안내는 그 설정이 넣어 줄 대상에만
         Exception ex = what switch
         {
-            "sexual" => new SfxImageRefusedException("그림 도구가 효과음 그림을 내지 않았다냥: moderation_blocked sexual …", true),
-            "refused" => new SfxImageRefusedException("그림 도구가 효과음 그림을 내지 않았다냥: server log …", false),
+            "sexual" => new SfxImageRefusedException("그림 도구가 그림을 내지 않았다냥: moderation_blocked sexual …", true),
+            "refused" => new SfxImageRefusedException("그림 도구가 그림을 내지 않았다냥: server log …", false),
             "none" => new SfxDrawException("건너뛴 까닭"),
             _ => new SfxDrawException("건너뛴 까닭") { Skip = Enum.Parse<SfxEraseSkip>(what) },
         };

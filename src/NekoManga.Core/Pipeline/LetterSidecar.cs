@@ -57,6 +57,7 @@ public record LetterSidecar(
         File.Move(json, AsidePathFor(outPath), overwrite: true);
         try { File.Delete(BasePathFor(outPath)); }
         catch { /* 못 지우면 남을 뿐 */ }
+        RedrawnPage.Delete(outPath);   // 그 원고에 딸린 것
         return true;
     }
 
@@ -184,8 +185,8 @@ public record LetterSidecar(
         return PipelineRunner.RecordResultOwner(outPath, source);
     }
 
-    /// <summary>입력: 치워 둔 식자 정보의 블록 / 반환: 다음 번역이 되살리는 블록인지 (손으로 넣음·고친 번역·손 상자·직접 나눈 줄)</summary>
-    private static bool Carried(TextBlockInfo b) => b.Added || b.IsEdited() || b.ManualRect || b.ManualLines;
+    /// <summary>입력: 치워 둔 식자 정보의 블록 / 반환: 다음 번역이 되살리는 블록인지 (손으로 넣음·고친 번역·손 상자·직접 나눈 줄·원문으로 되돌림)</summary>
+    private static bool Carried(TextBlockInfo b) => b.Added || b.IsEdited() || b.ManualRect || b.ManualLines || b.KeptSource;
 
     /// <summary>식자 정보를 치워 둔 쪽에 결과를 못 넣을 때의 글</summary>
     internal static string AsideRefusal => Loc.T("식자 정보가 치워져 있다냥 — 번역을 켜고 다시 돌린 뒤 보내 줘냥");

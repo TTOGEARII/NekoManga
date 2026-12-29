@@ -712,6 +712,38 @@ public class PipelineRunnerUnreadableTests
         Assert.Equal(files, log.Items.Where(p => p.Done).Select(p => p.File));
     }
 
+    [Fact]
+    public async Task RunAsync_PerPage_SaysWhenOnlyTheReviewIsLeft_AndWhenWorkStartsAgain()
+    {
+        // 검토 대기만 남은 동안은 도는 일이 없음 — 메인 창이 그동안은 PC가 절전에 들어도 되게 놓음
+        using var t = new TempDir();
+        var s = DecensorSettings(t);
+        var a = WriteBarPage(t.At("vol1", "01.png"), x: 120);
+        var b = WriteBarPage(t.At("vol1", "02.png"), x: 60);
+        var log = new ProgressLog();
+        using var runner = RuleRunner(s);
+        runner.PageWaiting += _ => { };
+        var heard = new List<(bool Only, int Left)>();
+        using var idle = new SemaphoreSlim(0);
+        runner.OnlyWaiting += only =>
+        {
+            lock (heard) heard.Add((only, runner.WaitingFiles.Count));
+            if (only) idle.Release();
+        };
+        var run = Task.Run(() => runner.RunAsync([a, b], log, CancellationToken.None));
+
+        Assert.True(await idle.WaitAsync(TimeSpan.FromSeconds(60)), "두 장의 감지가 끝나면 할 일이 없다");
+        MarkNoCensor(PipelineRunner.OutputPathFor(s, a));
+        Assert.True(runner.ConfirmPage(a));
+        Assert.True(await idle.WaitAsync(TimeSpan.FromSeconds(60)), "첫 장을 마치면 다시 둘째 장의 검토만 남는다");
+        MarkNoCensor(PipelineRunner.OutputPathFor(s, b));
+        Assert.True(runner.ConfirmPage(b));
+        await run.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.All([a, b], f => Assert.Null(log.FinalOf(f).Error));
+        lock (heard) Assert.Equal([(true, 2), (false, 1), (true, 1), (false, 0)], heard);
+    }
+
     // ── 페이지별 검토: 확인한 순간 사이드카 json을 못 읽을 때 ──
 
     /// <summary>결과 창의 마스크 탭에서 '이 페이지는 검열 없음'을 체크해 저장한 것처럼 그 장의 사이드카를 고친다.</summary>

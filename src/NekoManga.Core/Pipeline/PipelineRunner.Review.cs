@@ -46,7 +46,9 @@ public partial class PipelineRunner
     // 확인된 장은 '확인 줄'에 확인한 순서대로([전부 진행]은 쪽 순서로) 들어가 한 장씩 확인 뒤 일(마스크 다시 읽기·학습 재료·확인 표시)을 하고 2차 큐로 넘어간다.
     // 전에는 장마다 따로 기다리다 한꺼번에 풀려 확인 뒤 일이 스레드풀에서 겹쳐 돌았고, 먼저 끝난 장이 먼저 2차로 갔다(실측 2026-11-13: 4장을 전부 진행하니 5→4→2→3쪽 순).
     private sealed record WaitingPage(ReviewPage Page, int Index, IProgress<PageProgress> Progress,
-        System.Threading.Channels.ChannelWriter<ReviewPage> Confirmed, CancellationToken Ct);
+        System.Threading.Channels.ChannelWriter<QueuedPage> Confirmed, Runtime.HoldCount Working, CancellationToken Ct);
+    /// <summary>확인 줄·2차 큐에 든 장 — 그 장의 일이 끝나면 Busy를 놓음</summary>
+    private readonly record struct QueuedPage(ReviewPage Page, IDisposable Busy);
     private readonly Dictionary<string, WaitingPage> _waiting = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>확인을 받고 2차 차례를 기다리는 장의 상태 글 — 목록의 행이 '검토 대기 (더블클릭해 수정)'로 남지 않게(실측 2026-11-13: 마지막 장은 6분 반 동안 그대로였다).</summary>
@@ -54,6 +56,9 @@ public partial class PipelineRunner
 
     /// <summary>감지된 페이지가 검토를 기다리기 시작할 때 (러너 스레드에서 호출 — UI는 Dispatcher로 옮길 것). PerPage 방식은 이 훅이 있어야 켜진다.</summary>
     public event Action<ReviewPage>? PageWaiting;
+
+    /// <summary>도는 일 없이 검토 대기만 남으면 true, 다시 도는 일이 생기면 false로 알림 (바뀔 때만, 러너나 확인한 스레드에서 부름)</summary>
+    public event Action<bool>? OnlyWaiting;
 
     /// <summary>지금 검토를 기다리는 원고 파일 경로들.</summary>
     public IReadOnlyList<string> WaitingFiles { get { lock (_waiting) return _waiting.Keys.ToList(); } }
@@ -89,25 +94,35 @@ public partial class PipelineRunner
         // 보고가 터져도 줄에는 넣는다: 대기 목록에서 이미 뺀 장이라 여기서 잃으면 다시 확인할 길이 없고 작업이 끝나지 않는다
         try { w.Progress.Report(new(w.Page.File, QueuedStage, 49)); }
         catch { }
-        return w.Confirmed.TryWrite(w.Page);
+        var busy = w.Working.Hold();   // 확인한 때부터 그 장이 2차를 마칠 때까지 도는 일로 셈
+        if (w.Confirmed.TryWrite(new(w.Page, busy))) return true;
+        busy.Dispose();
+        return false;
     }
 
     private async Task RunPerPageAsync(RunContext cx, List<ReviewPage> pages, CancellationToken ct)
     {
-        var queue = System.Threading.Channels.Channel.CreateUnbounded<ReviewPage>(
+        // 도는 일 = 1차 + 2차 큐로 가는 장들. 하나도 없는데 검토 대기가 남았으면 사용자만 기다리는 것임
+        bool only = false;
+        void Say(bool now) { if (only != now) { only = now; OnlyWaiting?.Invoke(now); } }
+        var working = new Runtime.HoldCount(() => Say(false), () => { if (WaitingFiles.Count > 0) Say(true); });
+        using var detecting = working.Hold();
+
+        var queue = System.Threading.Channels.Channel.CreateUnbounded<QueuedPage>(
             new System.Threading.Channels.UnboundedChannelOptions { SingleReader = true });
         var consumer = Task.Run(async () =>
         {
-            await foreach (var pg in queue.Reader.ReadAllAsync(ct))
+            await foreach (var (pg, busy) in queue.Reader.ReadAllAsync(ct))
             {
                 try { int at = pages.IndexOf(pg); await (cx.Phases ? RestoreStep(cx, pg, at) : Stage2(cx, pg, at)); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex) { Fail(cx, pg, ex); }
+                finally { busy.Dispose(); }
             }
         }, ct);
 
         // 확인 줄: 확인된 장을 받은 순서대로 하나씩 2차 큐로 넘긴다. open = 생산자 몫 1 + 검토 대기에 들어간 장마다 1 — 0이 되면 더 올 확인이 없으니 줄을 닫는다
-        var confirmed = System.Threading.Channels.Channel.CreateUnbounded<ReviewPage>(
+        var confirmed = System.Threading.Channels.Channel.CreateUnbounded<QueuedPage>(
             new System.Threading.Channels.UnboundedChannelOptions { SingleReader = true });
         int open = 1;
         void CloseOne() { if (Interlocked.Decrement(ref open) == 0) confirmed.Writer.TryComplete(); }
@@ -136,7 +151,7 @@ public partial class PipelineRunner
                 {
                     // 마스크가 없거나(검열 없음) 이미 확인된 마스크면 기다리지 않고 바로 2차 — 사용자 요청 "마스크 없는 페이지는 바로 넘어가게"
                     if (px == 0 && !pg.Skip) cx.Progress.Report(new(pg.File, cx.Phases ? Loc.T("검열 없음 — 번역 차례를 기다린다냥") : Loc.T("검열 없음 — 바로 진행한다냥"), 49));
-                    await queue.Writer.WriteAsync(pg, ct);
+                    await queue.Writer.WriteAsync(new(pg, working.Hold()), ct);
                     continue;
                 }
                 if (!pg.SidecarSaved)
@@ -149,10 +164,11 @@ public partial class PipelineRunner
                 Interlocked.Increment(ref open);
                 // '검토 대기' 보고는 대기 목록에 넣기 전에 — 넣자마자 온 확인의 '차례 대기' 보고보다 늦게 가면 행이 다시 '검토 대기'로 남는다
                 cx.Progress.Report(new(pg.File, Loc.F($"검토 대기 · {pg.Summary}"), 48, ReviewSummary: pg.Summary ?? ""));   // null이면(손으로 고친 사이드카) 화면이 '검토 대기'인 줄 모른다
-                lock (_waiting) _waiting[pg.File] = new(pg, i, cx.Progress, confirmed.Writer, ct);
+                lock (_waiting) _waiting[pg.File] = new(pg, i, cx.Progress, confirmed.Writer, working, ct);
                 PageWaiting?.Invoke(pg);
             }
             CloseOne();
+            detecting.Dispose();
             await confirmer;
         }
         catch
@@ -169,9 +185,10 @@ public partial class PipelineRunner
     }
 
     /// <summary>확인된 장 하나를 2차 큐로 — 결과 창이 저장한 마스크를 다시 읽고 학습 재료·확인 표시를 남긴다. 못 하면 그 장만 실패.</summary>
-    private async Task EnqueueConfirmedAsync(RunContext cx, ReviewPage pg,
-        System.Threading.Channels.ChannelWriter<ReviewPage> writer, CancellationToken ct)
+    private async Task EnqueueConfirmedAsync(RunContext cx, QueuedPage confirmed,
+        System.Threading.Channels.ChannelWriter<QueuedPage> writer, CancellationToken ct)
     {
+        var pg = confirmed.Page;
         try
         {
             ReloadMaskFromSidecar(pg);   // 결과 창의 '마스크 수정' 탭이 고쳐 저장한 마스크·건너뜀을 받아 온다
@@ -182,8 +199,8 @@ public partial class PipelineRunner
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         // 그 장만 실패로 — 밖으로 새면 확인 줄이 깨져 작업 전체가 실패로 끝나고, 이 장은 끝 줄 없이 '차례 대기'로 남는다
-        catch (Exception ex) { Fail(cx, pg, ex); return; }
-        await writer.WriteAsync(pg, ct);
+        catch (Exception ex) { Fail(cx, pg, ex); confirmed.Busy.Dispose(); return; }
+        await writer.WriteAsync(confirmed, ct);
     }
 
     private const int RedoPageIndex = 950;
@@ -280,7 +297,7 @@ public partial class PipelineRunner
         }
         // 확인 표시는 2차가 **성공한 뒤에만** (먼저 찍으면 OOM 등으로 실패해도 '확인됨'이 남아 다음 실행이 검토를 건너뛴다).
         // 그런데 2차가 이미 끝 줄(100%, Done)을 보낸 뒤라 실패 경고를 48%로 보고하면 행이 되돌아간다 → 2차가 적어 둔 끝 줄을 경고와 함께 다시 보낸다
-        if (!MarkSidecarConfirmed(cx, pg)) progress.Report(new(pg.File, pg.FinalStage + WarnSuffix(pg), 100, Done: true));
+        if (!MarkSidecarConfirmed(cx, pg)) progress.Report(new(pg.File, pg.FinalStage + WarnSuffix(pg), 100, Done: true, Warning: pg.Warning));
     }
 
     /// <summary>채색 없이 다시 렌더링할 때 채색 뒤 그림(<paramref name="coloredPath"/>)에서 시작할까 — 사이드카에 적힌 채색 여부, 없으면 두 그림을 읽어 가린다(<see cref="IsColorized"/>).

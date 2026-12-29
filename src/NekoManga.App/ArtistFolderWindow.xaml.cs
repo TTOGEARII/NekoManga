@@ -1,16 +1,11 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
-using System.Windows.Media.Imaging;
 using NekoManga.Core;
-using NekoManga.Core.Codex;
 using NekoManga.Core.Engine;
 using NekoManga.Core.Library;
-using NekoManga.Core.Pipeline;
 using NekoManga.Core.Runtime;
-using OpenCvSharp;
 using DragEventArgs = System.Windows.DragEventArgs;
 using DataFormats = System.Windows.DataFormats;
 using DragDropEffects = System.Windows.DragDropEffects;
@@ -34,11 +29,10 @@ public partial class ArtistFolderWindow
     /// <summary>시험용: ChatGPT 로그인 확인 (하네스가 대역을 꽂음 — 있으면 Codex 파일도 안 봄)</summary>
     private static Func<CancellationToken, Task<bool>>? QueueLoginCheck { get; set; }
 
-    /// <summary>ChatGPT 로그인 읽기를 기다리는 한도 (넘으면 제목 자동 번역 없이 시작)</summary>
-    private static readonly TimeSpan LoginLimit = TimeSpan.FromSeconds(10);
-
     /// <summary>첫 쪽 그림을 한꺼번에 읽는 수</summary>
     private static readonly SemaphoreSlim ThumbGate = new(3);
+    /// <summary>줄의 첫 쪽 그림의 높이 (px)</summary>
+    private const int ThumbHeight = 108;
 
     private readonly AppSettings _settings;
     private readonly ObservableCollection<ArtistGroupRow> _groups = [];
@@ -74,7 +68,8 @@ public partial class ArtistFolderWindow
     public List<MovedRecord> Moved { get; } = [];
 
     /// <summary>이 창의 번역 줄이 번역한 작품 수 (한 쪽이라도 번역까지 끝난 작품 — 메인 창이 닫힌 뒤에 봄)</summary>
-    public int Translated { get; private set; }
+    public int Translated => _translated.Count;
+    private readonly HashSet<string> _translated = new(StringComparer.OrdinalIgnoreCase);   // 이어서 다시 돈 작품을 두 번 안 셈
 
     // ── ① 폴더 고르기 ──
 
@@ -164,13 +159,7 @@ public partial class ArtistFolderWindow
                 PickNote(Loc.T("모델이 없어 언어를 읽을 수 없다냥 — 받은 뒤에 다시 골라 줘냥"));
                 return false;
             }
-            var installer = new ComponentInstaller(_settings);
-            foreach (var part in missing)
-            {
-                var name = Loc.T(part.DisplayName);
-                var progress = new Progress<InstallProgress>(p => PickNote(Loc.F($"모델을 받는 중이다냥… {name} {p.Percent:0}%")));
-                await installer.InstallAsync(part, progress, cts.Token);
-            }
+            await BookTools.GetModelsAsync(_settings, missing, PickNote, cts.Token);
             PickNote(null);
             return ReadingModels.Missing(_settings).Count == 0;
         }
@@ -226,6 +215,7 @@ public partial class ArtistFolderWindow
             if (p.Read is { } item) AddRow(item);
         });
         string? stopped = null;
+        using var alive = LongWork.Start();
         try
         {
             var plan = await _sorter.FindAsync(_folder, progress, cts.Token);
@@ -381,6 +371,7 @@ public partial class ArtistFolderWindow
     internal async Task GoAsync()
     {
         if (_busy || _plan == null || _sorter == null || _folder == null) return;
+        using var whole = LongWork.Start();   // 옮기고 다시 찾는 사이에 끝났다고 깜빡이지 않게 한 일로 봄
         // 번역할 작품과 그 언어 (옮기기 전의 경로로)
         var picked = _rows.Values.Where(r => r.CanTranslate && r.Translate).ToDictionary(r => r.Path, r => r.Language!.Value, StringComparer.OrdinalIgnoreCase);
         if (picked.Count == 0) return;
@@ -430,9 +421,7 @@ public partial class ArtistFolderWindow
         if (QueueFactory != null) return true;
         var missing = BookQueue.MissingModels(_settings, languages);
         if (missing.Count == 0) return true;
-        long mb = Math.Max(1, ReadingModels.Bytes(missing) / 1_000_000);
-        if (MessageBox.Show(this, Loc.F($"번역에 쓰는 모델 {missing.Count}개(약 {mb}MB)를 받아야 한다냥. 지금 받을까냥?"), Title,
-                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+        if (!BookTools.AskModels(this, missing))
         {
             Notice(Loc.T("번역에 쓰는 모델이 없어 번역을 시작하지 않았다냥"));
             return false;
@@ -442,13 +431,7 @@ public partial class ArtistFolderWindow
         UpdateFoot();
         try
         {
-            var installer = new ComponentInstaller(_settings);
-            foreach (var part in missing)
-            {
-                var name = Loc.T(part.DisplayName);
-                var progress = new Progress<InstallProgress>(p => TxtSummary.Text = Loc.F($"모델을 받는 중이다냥… {name} {p.Percent:0}%"));
-                await installer.InstallAsync(part, progress, cts.Token);
-            }
+            await BookTools.GetModelsAsync(_settings, missing, text => TxtSummary.Text = text, cts.Token);
             return BookQueue.MissingModels(_settings, languages).Count == 0;
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -486,9 +469,10 @@ public partial class ArtistFolderWindow
         RunNote(notes);
         BtnStopRun.Visibility = Visibility.Visible;
         BtnStopRun.IsEnabled = true;
+        BtnRetryRun.Visibility = Visibility.Collapsed;
         BtnBack.IsEnabled = false;
         // ChatGPT 로그인은 줄을 시작할 때 한 번만 봄 (제목 자동 번역) — 켜 뒀는데 못 봤으면 알림 (제목이 원문으로 남는 까닭)
-        bool? login = await TitleAutoAsync(cts.Token);
+        bool? login = await BookTools.TitleAutoAsync(_settings, QueueLoginCheck, () => TxtRunFoot.Text = Loc.T("ChatGPT 로그인을 확인하는 중이다냥…"), cts.Token);
         bool titleAuto = login == true;
         if (login == null && !cts.IsCancellationRequested)
         {
@@ -498,15 +482,12 @@ public partial class ArtistFolderWindow
         if (!_stopping) TxtRunFoot.Text = Loc.T("멈춰도 끝난 작품은 그대로다냥 — 같은 폴더를 다시 고르면 남은 작품부터 한다냥");
 
         bool ended = false;
+        LongWork? alive = null;
+        var clock = new QueueClock(books);
+        string left = "";
+        long leftAt = 0;
         var queue = QueueFactory?.Invoke(_settings) ?? new BookQueue(_settings);
-        // 러너가 새로 뽑은 표지 색 태그는 살아 있는 설정에 적음 (다음 작품이 다시 안 뽑게) — 작품마다의 설정 사본은 저장하지 않음
-        queue.ColorRefTagsCached = tags => Dispatcher.BeginInvoke(() =>
-        {
-            if (_settings.ColorRefTags.Trim().Length > 0) return;
-            _settings.ColorRefTags = tags;
-            try { _settings.Save(); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        });
+        BookTools.KeepColorTags(queue, _settings, Dispatcher);
         var progress = new Progress<QueueProgress>(p =>
         {
             // 끝난 뒤에 늦게 온 보고는 버림 (끝 상태는 줄의 결과로 맞춤)
@@ -515,14 +496,22 @@ public partial class ArtistFolderWindow
             row.Update(p);
             double done = p.Result != null ? p.Index + 1 : p.Index + Math.Clamp(p.Percent, 0, 100) / 100;
             BarRun.Value = 100.0 * done / Math.Max(1, p.Count);
-            TxtRunHead.Text = p.Result != null ? Loc.F($"번역 줄 · {p.Index + 1} / {p.Count}권") : Loc.F($"번역 줄 · {p.Index + 1} / {p.Count}권 · 지금: {row.Name}");
+            alive?.Report(done / Math.Max(1, p.Count));
+            // 남은 시간은 몇 초에 한 번만 바꿈 (글이 어른거리지 않게)
+            var remain = clock.Seen(p);
+            if (left.Length == 0 || Environment.TickCount64 - leftAt > LeftEveryMs)
+                (left, leftAt) = (remain is { } time ? " · " + TimeLeft.Text(time) : "", Environment.TickCount64);
+            TxtRunHead.Text = (p.Result != null ? Loc.F($"번역 줄 · {p.Index + 1} / {p.Count}권") : Loc.F($"번역 줄 · {p.Index + 1} / {p.Count}권 · 지금: {row.Name}")) + left;
             // 차례가 온 작품이 보이게 굴림
             if (starts) (ListRun.ItemContainerGenerator.ContainerFromItem(row) as FrameworkElement)?.BringIntoView();
         });
         QueueOutcome? outcome = null;
         string? error = null;
-        try { outcome = await Task.Run(() => queue.RunAsync(artist, books, titleAuto, progress, cts.Token)); }
-        catch (Exception ex) { error = ex.Message; }
+        using (alive = LongWork.Start())
+        {
+            try { outcome = await Task.Run(() => queue.RunAsync(artist, books, titleAuto, progress, cts.Token)); }
+            catch (Exception ex) { error = ex.Message; }
+        }
         ended = true;
 
         // 늦게 올 보고를 안 기다리고 줄의 결과로 줄마다 끝 상태를 맞춤. 줄이 던졌으면 줄마다 그때까지 받은 끝 상태를 그대로 둠 (끝난 작품을 '돌지 않음'으로 안 덮음)
@@ -535,9 +524,9 @@ public partial class ArtistFolderWindow
         }
         int Count(BookRunState state) => results.Count(r => r.Result.State == state);
         bool stopped = outcome is not { Stopped: false };
-        int left = Count(BookRunState.Waiting) + Count(BookRunState.Stopped) + Count(BookRunState.Failed);
+        int undone = Count(BookRunState.Waiting) + Count(BookRunState.Stopped) + Count(BookRunState.Failed);
         TxtRunHead.Text = stopped
-            ? Loc.F($"번역 줄이 멈췄다냥 — 완료 {Count(BookRunState.Done)}권 · 일부만 됨 {Count(BookRunState.Partial)}권 · 남은 작품 {left}권")
+            ? Loc.F($"번역 줄이 멈췄다냥 — 완료 {Count(BookRunState.Done)}권 · 일부만 됨 {Count(BookRunState.Partial)}권 · 남은 작품 {undone}권")
             : Loc.F($"번역 줄이 끝났다냥 — 완료 {Count(BookRunState.Done)}권 · 일부만 됨 {Count(BookRunState.Partial)}권 · 건너뜀 {Count(BookRunState.Skipped)}권");
         if (!stopped) BarRun.Value = 100;
         if (error != null) notes.Insert(0, Loc.F($"번역 줄이 오류로 멈췄다냥 — {error}"));
@@ -547,34 +536,23 @@ public partial class ArtistFolderWindow
         TxtRunFoot.Text = Loc.T("번역된 작품은 [결과 보기]로 바로 볼 수 있다냥");
         BtnStopRun.Visibility = Visibility.Collapsed;
         BtnBack.IsEnabled = true;
-        Translated += results.Count(r => r.Result.Translated > 0);
+        _unfinished = [.. results.Where(r => r.Result.State is BookRunState.Waiting or BookRunState.Stopped or BookRunState.Failed or BookRunState.Partial).Select(r => r.Book)];
+        BtnRetryRun.Visibility = _unfinished.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _translated.UnionWith(results.Where(r => r.Result.Translated > 0).Select(r => r.Book.Book.Path));
         _running = _stopping = false;
         Idle();
     }
 
-    /// <summary>제목 자동 번역을 할지: 설정이 켜져 있고 Codex가 있고 ChatGPT에 로그인돼 있을 때만 (한도까지만 기다림 — 못 읽으면 자동 없이 시작)</summary>
-    /// <returns>true = 함 · false = 안 함(설정을 껐거나 Codex가 없거나 멈춤) · null = 하려 했는데 로그인을 못 봄(로그아웃·한도 넘음·읽기 실패)</returns>
-    private async Task<bool?> TitleAutoAsync(CancellationToken ct)
+    /// <summary>남은 시간 글을 바꾸는 간격</summary>
+    private const int LeftEveryMs = 5000;
+    /// <summary>지난 줄에서 다 못 끝낸 작품들</summary>
+    private IReadOnlyList<QueueBook> _unfinished = [];
+
+    /// <summary>[못 끝낸 작품만 다시 ▶] — 남은 쪽만 이어서 돎 (끝난 쪽은 번역 줄의 기록이 뺌)</summary>
+    private async void BtnRetryRun_Click(object sender, RoutedEventArgs e)
     {
-        if (!_settings.TitleAutoTranslate) return false;
-        try
-        {
-            var s = _settings;
-            // Codex가 없으면 띄우지 않음 (파일만 봄)
-            if (QueueLoginCheck == null && (CodexLaunch.Home() == null || CodexCli.FindExe(s.RuntimeRoot) == null)) return false;
-            TxtRunFoot.Text = Loc.T("ChatGPT 로그인을 확인하는 중이다냥…");
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limit.CancelAfter(LoginLimit);
-            var token = limit.Token;
-            var read = QueueLoginCheck?.Invoke(token)
-                       ?? Task.Run(async () => (await new CodexAccount(s, _ => false).ReadAsync(token, waitForGate: false, withModels: false)).LoggedIn, token);
-            // 한도 안에 읽었으면 로그인돼 있는지대로
-            if (await Task.WhenAny(read, Task.Delay(Timeout.Infinite, token)) == read) return await read ? true : null;
-            // 취소를 늦게 듣는 읽기는 버림 (뒤늦은 오류는 삼킴)
-            _ = read.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-            return null;
-        }
-        catch (Exception) { return ct.IsCancellationRequested ? false : null; }   // 바쁨·읽기 실패·한도 넘음은 제목 자동 번역 없이 (멈춘 것이면 알릴 것도 없음)
+        if (_busy || _folder == null || _unfinished.Count == 0) return;
+        await RunQueueAsync(_folder, _unfinished, []);
     }
 
     /// <summary>[멈추기] (번역 줄)</summary>
@@ -601,39 +579,14 @@ public partial class ArtistFolderWindow
     private void BtnView_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || (sender as FrameworkElement)?.Tag is not ArtistRunRow row) return;
-        var s = InPlace();
-        // 창 안에서 ◀ ▶로 넘겨 보게 작품의 쪽을 다 넘김
-        var pages = row.Book.Book.Pages.Where(p => ImgIo.IsImageFile(p.Name)).Select(p =>
-        {
-            string source = Path.Combine(row.Path, p.Name), result = PipelineRunner.OutputPathFor(s, source);
-            return new ResultWindow.PageRef(PipelineRunner.ResolveResultPath(result, source), result, source);
-        }).ToList();
-        if (pages.Count == 0) return;
-        new ResultWindow(pages, 0) { Owner = this }.ShowDialog();
-        MemoryTrim.App.Request();   // 결과 창이 쥐던 그림·모델의 몫을 돌려줌
+        BookTools.ShowResults(this, _settings, row.Path, row.Book.Book.Pages.Select(p => p.Name));
     }
 
     /// <summary>줄의 [폴더 열기] — 결과 폴더가 있으면 그것, 없으면 작품 폴더</summary>
     private void BtnFolder_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not ArtistRunRow row) return;
-        try
-        {
-            string dir = row.Path;
-            if (row.Book.Book.Pages.FirstOrDefault(p => ImgIo.IsImageFile(p.Name)) is { } first
-                && PipelineRunner.OutputDirFor(InPlace(), Path.Combine(row.Path, first.Name)) is { } results && Directory.Exists(results)) dir = results;
-            if (!Directory.Exists(dir)) { TxtRunFoot.Text = Loc.F($"폴더가 없다냥 — {dir}"); return; }
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });   // loc:none
-        }
-        catch (Exception ex) { TxtRunFoot.Text = Loc.F($"폴더를 열지 못했다냥 — {ex.Message}"); }
-    }
-
-    /// <summary>반환: 결과 자리를 셈할 설정 사본 (번역 줄은 늘 작품 폴더 안에 씀 — 고정 출력 폴더를 안 씀)</summary>
-    private AppSettings InPlace()
-    {
-        var s = _settings.ShallowClone();
-        s.OutputRoot = "";
-        return s;
+        if (BookTools.OpenFolder(_settings, row.Path, row.Book.Book.Pages.FirstOrDefault(p => ImgIo.IsImageFile(p.Name))?.Name) is { } problem) TxtRunFoot.Text = problem;
     }
 
     // ── 화면 ──
@@ -739,32 +692,10 @@ public partial class ArtistFolderWindow
         try
         {
             await ThumbGate.WaitAsync(ct);
-            try { row.Thumb = await Task.Run(() => ct.IsCancellationRequested ? null : ThumbOf(path), ct); }
+            try { row.Thumb = await Task.Run(() => ct.IsCancellationRequested ? null : Pictures.FromFile(path, ThumbHeight), ct); }
             finally { ThumbGate.Release(); }
         }
         catch (OperationCanceledException) { }   // 목록을 갈아 끼웠거나 창을 닫음
-    }
-
-    /// <summary>입력: 쪽 그림 / 반환: 작게 줄인 그림 (못 읽으면 null — webp도 읽게 OpenCV로 읽음)</summary>
-    private static BitmapSource? ThumbOf(string path)
-    {
-        try
-        {
-            using var img = ImgIo.Read(path, ImreadModes.ReducedColor2);   // 절반 크기로 풂 (작게 보일 그림)
-            if (img.Empty()) return null;
-            const int height = 108;
-            using var small = new Mat();
-            Cv2.Resize(img, small, new OpenCvSharp.Size(Math.Max(1, (int)Math.Round((double)img.Width * height / img.Height)), height), 0, 0, InterpolationFlags.Area);
-            Cv2.ImEncode(".png", small, out var bytes);   // loc:none
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.StreamSource = new MemoryStream(bytes);
-            bmp.EndInit();
-            bmp.Freeze();
-            return bmp;
-        }
-        catch { return null; }   // 그림 하나를 못 읽어도 줄은 그대로 보임
     }
 
     /// <summary>닫기: 번역 줄이 도는 중이면 묻고 멈춘 뒤에, 옮기는 중이면 끝난 뒤에, 찾는 중·모델 받는 중이면 멈춘 뒤에 닫음</summary>

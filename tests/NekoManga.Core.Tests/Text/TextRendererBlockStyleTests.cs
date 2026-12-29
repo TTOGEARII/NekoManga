@@ -312,6 +312,26 @@ public class TextRendererBlockStyleTests
     }
 
     [Fact]
+    public void Render_GivesBackTheLinesItDrew_ForEveryBlock()
+    {
+        // 결과 창의 번역 칸이 풍선에 그려진 줄대로 보임 — 글을 고치는 중이라 그림에서 뺀 풍선의 줄도 있어야 함
+        using var page = SolidPage(1000, 1457, 255);
+        var blocks = new[]
+        {
+            Block(400, 400, 560, 700, "HHHH HHHH HHHH HHHH"),
+            Block(100, 100, 300, 300, "HHHH") with { Hidden = true },
+            Block(700, 900, 900, 1200, "HH HH\nHH") with { ManualLines = true },
+        };
+
+        using var img = TextRenderer.Render(page, blocks, 1, 1, Arial(), out _, out _, out _, out var lines, skip: 2);
+
+        Assert.Equal(TextRenderer.DrawnLines(page, blocks, 1, 1, Arial(), 0), lines[0]);
+        Assert.True(lines[0].Length > 1);
+        Assert.Empty(lines[1]);
+        Assert.Equal(["HH HH", "HH"], lines[2]);
+    }
+
+    [Fact]
     public void ManualLines_WithFixedSize_KeepBothTheLinesAndTheSize()
     {
         using var page = SolidPage(1000, 1457, 255);

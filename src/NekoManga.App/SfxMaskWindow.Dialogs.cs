@@ -41,13 +41,18 @@ public partial class SfxMaskWindow
             b.Padding = new Thickness(14, 6, 14, 6);
             row.Children.Add(b);
         }
-        var w = new Window
+        var bar = new Wpf.Ui.Controls.TitleBar { Title = title, ShowMinimize = false, ShowMaximize = false };
+        DockPanel.SetDock(bar, Dock.Top);
+        var w = new Wpf.Ui.Controls.FluentWindow
         {
             Title = title, Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner, SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, MinWidth = 380,
-            Content = new StackPanel { Margin = new Thickness(20), Children = { body, row } },
+            ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, MinWidth = 380, MinHeight = 0,   // 틀의 기본 최소 높이(320)면 아래가 빔
+            ExtendsContentIntoTitleBar = true, WindowBackdropType = Wpf.Ui.Controls.WindowBackdropType.None,
+            Content = new DockPanel { Children = { bar, new StackPanel { Margin = new Thickness(20, 8, 20, 20), Children = { body, row } } } },
         };
         w.SetResourceReference(BackgroundProperty, "NekoBg");
+        // 창틀이 없어진 뒤에 크기를 다시 잼 (안 그러면 없어진 창틀 몫만큼 안 그려진 자리가 남음)
+        w.SourceInitialized += (_, _) => w.Dispatcher.BeginInvoke(w.InvalidateMeasure, System.Windows.Threading.DispatcherPriority.Loaded);
         return w;
     }
 

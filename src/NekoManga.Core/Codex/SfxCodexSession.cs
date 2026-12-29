@@ -111,7 +111,7 @@ public sealed class SfxCodexSession : ISfxPageTranslator, IDialogueCodex
             bool needsAuth = read.TryGetProperty("requiresOpenaiAuth", out var r) && r.ValueKind == JsonValueKind.True;
             // 로그인을 요구하는데 계정이 없으면 멈춤 (Carrot)
             if (needsAuth && !(read.TryGetProperty("account", out var a) && a.ValueKind == JsonValueKind.Object))
-                throw new CodexException(Loc.T("ChatGPT 로그인이 필요하다냥. ⚙ 설정 → 💬 번역 → ChatGPT 계정에서 로그인해 줘냥."));
+                throw new CodexException(Loc.T("ChatGPT 로그인이 필요하다냥. ⚙ 설정 → ✨ 추가 기능 → ChatGPT 계정에서 로그인해 줘냥."));
             var models = await CodexAccount.ListModelsAsync(server, ct);
             var warnings = new List<string>();
             // 목록이 있는데 고른 모델이 없으면 경고만 하고 그대로 보냄

@@ -51,6 +51,36 @@ public class EmbeddedTranslatorTests
         Assert.Equal(250, once.At<Vec3b>(90, 210).Item0);     // 식자할 블록 O는 지운 그대로
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]   // 늦은 블록 없는 그림도 못 지었을 때
+    public void DropLate_PutsTheVoiceBack_AndTakesItOutOfTheRedraw(bool hasToday)
+    {
+        // 그림 위의 목소리 글(V)은 본 단계에서 지워지며 다시 그릴 자리에 들어감. 늦은 블록을 버려 원문으로 돌아가면 거기서도 빠져야 함
+        // (안 빠지면 되돌아온 원문 위에 SDXL이 그림을 그려 글이 번역도 없이 사라짐)
+        using var original = SolidPage(400, 200);
+        Rect v = new(110, 60, 60, 60), o = new(260, 60, 60, 60);
+        foreach (var r in new[] { v, o }) Cv2.Rectangle(original, r, Scalar.Black, -1);
+        using var img = original.Clone();
+        using var regen = new Mat(200, 400, MatType.CV_8UC1, Scalar.Black);
+        foreach (var r in new[] { v, o })
+        {
+            Cv2.Rectangle(img, r, new Scalar(250, 250, 250), -1);
+            Cv2.Rectangle(regen, r, Scalar.White, -1);
+        }
+        using var today = img.Clone();
+        EmbeddedTranslator.RestoreDrawn(today, original, [v], [o], null);
+        Cv2.Rectangle(img, new Rect(10, 10, 30, 30), new Scalar(99, 99, 99), -1);   // 늦은 블록이 지운 자리
+
+        EmbeddedTranslator.DropLate(img, hasToday ? today : null, original, [v], [o], regen);
+
+        Assert.Equal(0, img.At<Vec3b>(90, 140).Item0);        // 원문으로 돌아옴
+        Assert.Equal(250, img.At<Vec3b>(90, 290).Item0);      // 식자할 블록은 지운 그대로
+        if (hasToday) Assert.NotEqual(99, img.At<Vec3b>(20, 20).Item0);
+        Assert.Equal(0, regen.At<byte>(90, 140));
+        Assert.Equal(255, regen.At<byte>(90, 290));
+    }
+
     /// <summary>부를 때마다 다음 답을 내는 가짜 LLM (다시 물으면 답이 달라질 수 있는 번역기)</summary>
     private sealed class AskedTwice(params IReadOnlyList<string>[] answers) : ITranslator
     {

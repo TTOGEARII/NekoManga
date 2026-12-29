@@ -309,8 +309,9 @@ public partial class ResultWindow
                 if (lr == MessageBoxResult.Yes) { if (!(ApplyLettering() && Save())) return false; }
                 else
                 {
-                    // 아니요면 고친 글은 버리고 손질은 레이어 파일로 남김
+                    // 아니요면 고친 글은 버리고 손질은 레이어 파일로 남김 (글과 같이 바뀐 손질은 글을 따라 되돌림)
                     dropLetter = letterEdits;
+                    if (letterEdits) RevertLayerSinceSave();
                     if (retouchEdits) { if (SaveRetouchSidecar()) dropRetouch = true; else retouchUnsaved = true; }
                 }
             }

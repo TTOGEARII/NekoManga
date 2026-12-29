@@ -118,9 +118,13 @@ public partial class MainWindow
         var jobDone = _jobDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);   // 도는 중에 창을 닫으면 멈추고 닫음 (OnClosing)
         BtnReviewSheet.IsEnabled = false; BtnRun.IsEnabled = false; BtnViewResult.IsEnabled = false; BtnEditThis.IsEnabled = false;
         BtnStop.IsEnabled = true;
+        HideSummary();
         try
         {
-            TxtStatus.Text = await ChapterReviewAsync(_rows.Select(OutPathOf).ToList(), App.Settings.ShallowClone(), cts.Token);
+            using var alive = LongWork.Start();
+            var note = await ChapterReviewAsync(_rows.Select(OutPathOf).ToList(), App.Settings.ShallowClone(), cts.Token);
+            TxtStatus.Text = note.Text;
+            ShowNotes([note]);
             RefreshThumbsAfterReletter();
             ShowPreview(FileList.SelectedItem as FileRow);   // 큰 미리보기도 새 결과물로
         }
@@ -135,32 +139,58 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>[번역 표] → 검수가 고친 줄 보기, 요약 띠의 [고친 줄 보기]: 목록의 장에서 검수가 고친 줄을 모아 창으로 보임</summary>
+    private async void Reviewed_Click(object sender, RoutedEventArgs e) => await ShowReviewedAsync();
+
+    private bool _reviewedOpening;   // 고친 줄을 모으는 중 (두 번 눌러 창이 겹치지 않게)
+
+    private async Task ShowReviewedAsync()
+    {
+        if (_reviewedOpening) return;
+        if (OtherWorkRuns() is { } busy) { TxtStatus.Text = busy; return; }
+        var outPaths = _rows.Select(OutPathOf).ToList();
+        IReadOnlyList<ReviewedLine> lines;
+        _reviewedOpening = true;
+        try { lines = await Task.Run(() => ReviewedLines.Of(outPaths)); }
+        finally { _reviewedOpening = false; }
+        // 읽는 사이 작업을 시작했거나 결과 창을 열었으면 안 엶 (창의 저장과 여기의 고침이 서로 덮음)
+        if (OtherWorkRuns() is { } since) { TxtStatus.Text = since; return; }
+        if (lines.Count == 0) { TxtStatus.Text = Loc.T("검수가 고친 줄이 없다냥"); return; }
+        var window = new ReviewedWindow(lines, App.Settings.ShallowClone()) { Owner = this };
+        window.ShowDialog();
+        if (!window.Changed) return;
+        NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 다시 식자하며 쓴 메모리를 돌려줌
+        RefreshThumbsAfterReletter();
+        ShowPreview(FileList.SelectedItem as FileRow);
+    }
+
     /// <summary>화 전체 검수가 도는 중이면 true (결과 창을 못 열게 막음)</summary>
     private bool _chapterReviewing;
 
     /// <summary>화 전체 검수의 몸통 (메뉴와, 설정 TranslateChapterReview를 켠 작업 끝의 자동 검수가 같이 씀)</summary>
     /// <param name="outPaths">검수할 결과 파일 경로들</param>
     /// <param name="settings">이 검수가 쓸 설정 (복사본)</param>
-    /// <returns>상태 줄에 쓸 글 (번역기 오류는 던지지 않고 이 글로 알림, 사용자가 멈춘 것만 던짐)</returns>
-    private async Task<string> ChapterReviewAsync(IReadOnlyList<string> outPaths, AppSettings settings, CancellationToken ct)
+    /// <returns>요약의 한 줄 — 상태 줄에도 그 글을 씀 (번역기 오류는 던지지 않고 이 줄로 알림, 사용자가 멈춘 것만 던짐)</returns>
+    private async Task<JobNote> ChapterReviewAsync(IReadOnlyList<string> outPaths, AppSettings settings, CancellationToken ct)
     {
         // 결과 창이 열려 있으면 안 함: 창이 제 블록을 들고 있어 검수 뒤에 창이 저장하면 고침이 말없이 사라짐
-        if (OwnedWindows.OfType<ResultWindow>().Any()) return Loc.T("화 전체 검수: 결과 창이 열려 있어 하지 않았다냥 — 창을 닫고 [📑 번역 표]에서 돌려 줘냥");
+        if (OwnedWindows.OfType<ResultWindow>().Any()) return new(JobNoteKind.Look, Loc.T("화 전체 검수: 결과 창이 열려 있어 하지 않았다냥 — 창을 닫고 [📑 번역 표]에서 돌려 줘냥"));
         // 지시문을 받는 LLM 번역기만 가능, 아니면 다른 번역기로 넘기지 않고 알림
         if (TranslatorFactory.Create(settings) is not IChatModel model)
-            return Loc.T("화 전체 검수는 LLM 번역기로만 된다냥 — 설정 → 번역에서 번역 방식과 API 키를 확인해 줘냥");
+            return new(JobNoteKind.Look, Loc.T("화 전체 검수는 LLM 번역기로만 된다냥 — 설정 → 번역에서 번역 방식과 API 키를 확인해 줘냥"), JobNoteGo.TranslateSettings);
         var status = new Progress<string>(t => TxtStatus.Text = t);
         ChapterReview.Report r;
         _chapterReviewing = true;   // 도는 동안 결과 창을 못 열게 함 (OpenResultFor), 사용자 고침과 검수 고침이 서로 덮지 않게
         try { r = await Task.Run(() => ChapterReview.RunOnResultsAsync(model, outPaths, settings, status, ct), ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) { return Loc.T("화 전체 검수를 못 했다냥 — 결과는 그대로다냥: ") + ex.Message; }
+        catch (Exception ex) { return new(JobNoteKind.Look, Loc.T("화 전체 검수를 못 했다냥 — 결과는 그대로다냥: ") + ex.Message); }
         finally { _chapterReviewing = false; }
 
         // 식자 정보를 못 읽어 뺀 장은 어느 길로 끝나든 알림 (json을 못 읽었거나 식자 전 원고가 없는 장)
         string unreadable = r.Unreadable > 0 ? Loc.F($" · 식자 정보나 식자 전 원고를 못 읽은 {r.Unreadable}장은 뺐다냥") : "";
-        if (r.Lines == 0) return Loc.T("화 전체 검수: 검수할 번역이 없다냥 — 식자까지 끝난 장이 없다냥") + unreadable;
-        if (r.Open == 0) return Loc.T("화 전체 검수: 고칠 수 있는 줄이 없다냥 — 내가 고친 글이거나, 이 기능 전에 번역한 결과다냥(다시 번역하면 된다냥)") + unreadable;
+        var missed = r.Unreadable > 0 ? JobNoteKind.Look : JobNoteKind.Info;
+        if (r.Lines == 0) return new(missed, Loc.T("화 전체 검수: 검수할 번역이 없다냥 — 식자까지 끝난 장이 없다냥") + unreadable);
+        if (r.Open == 0) return new(missed, Loc.T("화 전체 검수: 고칠 수 있는 줄이 없다냥 — 내가 고친 글이거나, 이 기능 전에 번역한 결과다냥(다시 번역하면 된다냥)") + unreadable);
         string text = r.Stopped
             ? (r.Changed > 0 ? Loc.F($"화 전체 검수를 멈췄다냥 — 그 전에 {r.Changed}줄은 고쳐 다시 식자했다냥(결과 창 식자 탭의 ↻ 표시)") : Loc.T("화 전체 검수를 멈췄다냥 — 결과는 그대로다냥"))
             : r.Changed > 0
@@ -175,7 +205,8 @@ public partial class MainWindow
         if (r.Rejected > 0) text += Loc.F($" · 못 쓰는 답 {r.Rejected}줄은 버렸다냥");
         if (r.Skipped > 0) text += Loc.F($" · 다른 언어로 번역된 {r.Skipped}장은 뺐다냥");
         if (r.Failures.Count > 0) text += Loc.F($" · 다시 식자하지 못한 장 {r.Failures.Count}: ") + string.Join(" / ", r.Failures.Take(3));
-        return text;
+        // 고친 줄이 있으면 바로 보러 가게
+        return new(r.TooMany || r.Unread || r.Failures.Count > 0 || r.Unreadable > 0 ? JobNoteKind.Look : JobNoteKind.Good, text, r.Changed > 0 ? JobNoteGo.Reviewed : JobNoteGo.None);
     }
 
     /// <summary>다시 식자한 결과물의 썸네일을 새로 읽음 (ViewPath가 결과물인 행만)</summary>

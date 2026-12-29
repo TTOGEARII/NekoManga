@@ -12,7 +12,8 @@ namespace NekoManga.Core.Pipeline;
 /// <param name="ReviewSummary">검토 대기로 남은 장이면 그 장의 감지 요약(아니면 null) — 화면이 '검토 대기 (더블클릭해 수정) · 요약'으로 다시 짓는다.
 /// 전에는 화면이 <c>Stage</c>가 "검토 대기 · "로 시작하는지를 봤다 — 상태 글은 화면 언어를 따라 바뀌므로(Loc) 견주는 데 쓰지 않는다.</param>
 /// <param name="TranslateFailed">번역이 실패해 검열을 지운 그림을 번역 없이 저장한 장 (끝 줄에서, 실패가 아니라 결과물이 있음). 메인 창이 이 표시로 셈 (글을 견주지 않음)</param>
-public record PageProgress(string File, string Stage, double Percent, bool Done = false, string? Error = null, string? ReviewSummary = null, bool TranslateFailed = false, bool DecensorOnly = false);
+/// <param name="Warning">끝난 장에 달린 경고 (끝 줄에서 — Stage의 ⚠ 뒤와 같은 글), 없으면 null</param>
+public record PageProgress(string File, string Stage, double Percent, bool Done = false, string? Error = null, string? ReviewSummary = null, bool TranslateFailed = false, bool DecensorOnly = false, string? Warning = null);
 
 /// <summary>페이지 처리 파이프라인
 ///
@@ -22,7 +23,7 @@ public record PageProgress(string File, string Stage, double Percent, bool Done 
 ///        → [식자: 번역문을 C#으로 렌더]
 ///        → 완성본
 ///
-/// 번역·기본 검열제거는 전부 프로세스 안(ONNX)에서 돌고, 채색·재생성·커스텀 검열제거와 글자 자리 다시 그리기(시험 중, 기본 끔)만 ComfyUI가 필요하다.
+/// 번역·기본 검열제거는 전부 프로세스 안(ONNX)에서 돌고, 채색·재생성·커스텀 검열제거와 글자 자리 다시 그리기(기본 끔)만 ComfyUI가 필요하다.
 /// 검열 감지·기본 복원은 2026-11-09에 Aletheia Lens 이식(AletheiaDecensor)으로 교체했고, 옛 경로('이전 방식' 엔진 = CensorNet/규칙 + LaMa)는
 /// 2026-11-12 사용자 선택으로 삭제 — CensorNet·규칙 감지기는 Aletheia의 보완(흰 막대·색 검열)으로만 남는다.</summary>
 public partial class PipelineRunner(AppSettings settings) : IDisposable
@@ -71,12 +72,23 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     internal Action<Mat, Mat>? RepairOverride { get; set; }
     /// <summary>시험용: 채색(ComfyUI)을 갈아 끼움 (작업 그림 경로 → 채색한 그림 경로). 있으면 ComfyUI를 안 띄움</summary>
     internal Func<string, string>? ColorizeOverride { get; set; }
+    /// <summary>시험용: ComfyUI 서버 대신 쓸 클라이언트. 있으면 서버를 안 띄움</summary>
+    internal ComfyClient? ClientOverride { get; set; }
     private string? _refImageName;   // IPAdapter용으로 업로드한 표지 (서버에 없으면 null)
     /// <summary>표지에서 새로 뽑은 캐릭터 색 태그를 받는 곳 (러너 스레드에서 부름)</summary>
     /// <remarks>러너가 설정 사본으로 돌 때 씀: 사본을 저장하면 그사이 사용자가 바꾼 설정을 옛 값으로 덮음</remarks>
     public Action<string>? ColorRefTagsCached { get; set; }
     /// <summary>마지막 작업의 번역기 요약 (무료 돌려쓰기가 쓴 서비스·빠진 서비스). 없으면 null</summary>
     public string? TranslatorNote { get; private set; }
+    /// <summary>마지막 작업의 번역기 요약에 고른 대로 안 된 것이 있는지</summary>
+    public bool TranslatorNoteLook { get; private set; }
+    /// <summary>그것이 ChatGPT 계정·거절 쪽의 일인지 (고치는 설정 자리가 다름)</summary>
+    public bool TranslatorNoteAtChatGpt { get; private set; }
+    /// <summary>마지막 작업에서 SDXL로 다시 그린 글자 자리 수 (저장된 것만)</summary>
+    public int RedrawnSpots { get; private set; }
+    /// <summary>마지막 작업에서 자리마다 고를 수 있게 그리기 전 그림을 남긴 쪽들 (원고 경로, 끝난 차례)</summary>
+    public IReadOnlyList<string> RedrawnFiles => _redrawnFiles;
+    private readonly List<string> _redrawnFiles = [];
     /// <summary>마지막 작업이 원본 언어를 가린 결과의 알림 글 (원본 언어가 '자동'인 작업만, 아니면 null)</summary>
     public string? SourceNote { get; private set; }
     /// <summary>원본 언어 '자동'이 표본을 뽑을 책의 쪽 전부 (차례대로). 없으면 이번 작업의 쪽</summary>
@@ -195,7 +207,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     private async Task RunCoreAsync(IReadOnlyList<string> files, IProgress<PageProgress> progress, CancellationToken ct)
     {
         if (files.Count == 0) return;
-        SourceNote = null;
+        (SourceNote, RedrawnSpots) = (null, 0);
+        _redrawnFiles.Clear();
         var pathSettings = settings.ShallowClone();   // 결과 경로는 지금의 출력 폴더로 (준비 중 설정 창에서 바꿔도 이 작업은 시작 때 폴더에 씀)
         var cx = await PrepareAsync(files, progress, needTranslator: settings.EnableTranslate, ct);
         cx.PathSettings = pathSettings;
@@ -241,10 +254,12 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             // 먼저 쓴 검열 제거 결과만 남은 쪽은 끝 줄로 알림 (파일은 안 씀 → 창 닫기의 기다림 안에 끝남)
             foreach (var pg in pages)
                 if (pg.Provisional && pg.Error == null)
-                    progress.Report(new(pg.File, Loc.T("끝나기 전에 멈춰 검열 제거만 저장했다냥") + WarnSuffix(pg), 100, Done: true, DecensorOnly: true));
+                    progress.Report(new(pg.File, Loc.T("끝나기 전에 멈춰 검열 제거만 저장했다냥") + WarnSuffix(pg), 100, Done: true, DecensorOnly: true, Warning: pg.Warning));
             // 미리 읽던 다음 쪽이 남았으면 (멈춤·실패) 끝나기를 기다려 치움: 이 뒤에 모델이 내려감
             if (cx.Translator != null) await cx.Translator.DropPrefetchedAsync();
             TranslatorNote = cx.Translator?.TranslationSummary();
+            TranslatorNoteLook = cx.Translator?.TranslationNeedsALook ?? false;
+            TranslatorNoteAtChatGpt = cx.Translator?.TranslationLookAtChatGpt ?? false;
             // 대사 번역이 쥔 ChatGPT 세션을 놓음 (작업 끝의 제목 걸음이 Codex 문을 잡을 수 있게)
             if (cx.Translator != null) await cx.Translator.CloseJobAsync();
             await DropSfxAheadAsync(cx);
@@ -472,8 +487,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         if (needComfy)
         {
             var status = new Progress<string>(m => Report(progress, files, m, 10));
-            await _server.EnsureRunningAsync(status, ct);   // 이 러너의 사용을 잡음 (놓기는 RunAsync 끝·Dispose)
-            cx.Client = new ComfyClient(_server.BaseUrl);
+            if (ClientOverride == null) await _server.EnsureRunningAsync(status, ct);   // 이 러너의 사용을 잡음 (놓기는 RunAsync 끝·Dispose)
+            cx.Client = ClientOverride ?? new ComfyClient(_server.BaseUrl);
             cx.ComfyOutputDir = Path.Combine(settings.ComfyRoot, "ComfyUI", "output");
 
             // 커스텀 워크플로: 화면 저장 포맷이면 여기서 API 포맷으로 바꾸고, 서버에 없는 노드·모델 파일을 첫 페이지 전에 알린다
@@ -786,8 +801,11 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             // 글을 옮긴 장·효과음이나 제목·글만 있는 장도 블록 없이 식자 정보를 남김 (결과 창에서 손질하고 효과음 창·제목 걸음이 번역한 글을 얹게)
             if (blocks.Count > 0) progress.Report(new(name, Loc.T("식자 중이다냥"), 92));
             // 번역본 가져오기는 결과가 번역본 쪽이라 글 기록을 안 얹음, 식자가 실패하면 켠 글 기록을 되돌림 (남은 옛 결과물에 끝난 제목이 안 얹히게)
-            try { LetterAndSave(work, file, blocks, outPath, settings, pg.LetterCommon, pg.SrcW, pg.SrcH, IsOurWorkPng(cx.WorkDir, work), sfxDraw, texts: cx.Donors == null); }
+            int shown;
+            try { shown = LetterAndSave(work, file, blocks, outPath, settings, pg.LetterCommon, pg.SrcW, pg.SrcH, IsOurWorkPng(cx.WorkDir, work), sfxDraw, texts: cx.Donors == null); }
             catch when (textOn) { TurnTextBackOff(pg); throw; }
+            if (shown > 0) Warn(cx, pg, Loc.F($"원문으로 되돌려 둔 글 {shown}개를 번역으로 다시 보인다냥 (그림의 크기가 달라져 되살린 글을 못 얹었다냥)"));
+            KeepRedrawn(cx, pg, work);
             // 새로 채색한 쪽에 끝난 글의 지운 조각을 얹었으면 알림 (조각은 넣을 때의 바탕 색 그대로)
             if (freshColor && TextPatchesOn(pg)) Warn(cx, pg, Loc.T("채색을 새로 해 끝난 제목·그림 속 글의 지운 조각이 옛 색으로 얹혔다냥 — 🔊 창에서 다시 보내 줘냥"));
         }
@@ -811,7 +829,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             TurnTextOff(cx, pg);   // 번역본 가져오기면 결과 있는 글 기록을 끔
             // 번역본 가져오기만 켰으면 검열 얘기가 아님
             pg.FinalStage = cx.Donors != null && !settings.EnableDecensor ? Loc.T("옮길 글 없음 — 원본 그대로다냥") : Loc.T("검열 없음 — 원본 그대로다냥");
-            progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true, TranslateFailed: pg.TranslateFailed));
+            progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true, TranslateFailed: pg.TranslateFailed, Warning: pg.Warning));
             return;
         }
         else
@@ -837,7 +855,16 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         TurnTextOff(cx, pg);   // 번역본 가져오기면 결과 있는 글 기록을 끔
 
         pg.FinalStage = Loc.T("완료");
-        progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true, TranslateFailed: pg.TranslateFailed));
+        progress.Report(new(name, pg.FinalStage + WarnSuffix(pg), 100, Done: true, TranslateFailed: pg.TranslateFailed, Warning: pg.Warning));
+    }
+
+    /// <summary>글자 지운 자리를 다시 그린 쪽이면 그리기 전 그림을 결과 옆에 남김 (결과 창이 자리마다 고르게), 아니면 지난 것을 지움</summary>
+    /// <remarks>못 남겨도 결과물은 맞으니 알리기만 함</remarks>
+    /// <param name="work">식자한 바탕 그림 (글 지운 그림이거나 채색한 그림)</param>
+    private void KeepRedrawn(RunContext cx, ReviewPage pg, string work)
+    {
+        try { if (RedrawnPage.Keep(work, pg.OutPath)) _redrawnFiles.Add(pg.File); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Warn(cx, pg, Loc.T("다시 그리기 전 그림을 남기지 못해 이 장은 손질 탭에서 고를 수 없다냥: ") + ex.Message); }
     }
 
     /// <summary>식자 없이 결과물을 새로 썼을 때 이 원고의 옛 식자 정보를 옆으로 치움 (<see cref="LetterSidecar.SetAside"/>)</summary>
@@ -952,6 +979,12 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                 ((IProgress<string>)status).Report(Loc.F($"손으로 넣은 글 {handAdded}개는 그대로 둔다냥"));
             }
         }
+        // 전에 원문으로 되돌린 자리는 이번에도 원문으로 (손질 레이어에 그 원문이 남아 있음, 목표 언어를 바꿔도 같음)
+        if (EarlierBlocksOrNone(pg.OutPath, pg.File, target: null) is { } earlier)
+        {
+            pg.Blocks = TextBlockInfo.CarryKeptSource(pg.Blocks, earlier, out int keptSource);
+            if (keptSource > 0) ((IProgress<string>)status).Report(Loc.F($"원문으로 되돌린 글 {keptSource}개는 그대로 둔다냥"));
+        }
         // 창에서 보낸 끝난 결과가 숨긴 대사는 다시 숨김 (지운 조각과 그림 사이에 끼지 않게, 되돌리면 되살림)
         pg.Blocks = TextSendRun.HideAgain(pg.Blocks, text, pg.SrcW, pg.SrcH);
         // 다른 번역기로 메웠거나 못 옮긴 줄이 있으면 그 장의 경고로 남김
@@ -999,7 +1032,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         if (tr.Unmatched > 0) Warn(cx, pg, Loc.F($"식자한 글 {tr.Unmatched}개는 지울 원문을 그림에서 못 찾았다냥 — 그 자리에 원문이 남았는지 확인해 줘냥"));
         if (settings.UsesTextRegen && tr.RegenMaskPath != null)
         {
-            // 글자 자리 다시 그리기 (시험 중)는 ComfyUI를 씀: 이 다시 렌더링이 엔진을 쓰는 실행 (재생성·채색)일 때만 돌고, 아니면 그 자리는 LaMa 결과 (알림)
+            // 글자 자리 다시 그리기는 ComfyUI를 씀: 이 다시 렌더링이 엔진을 쓰는 실행 (재생성·채색)일 때만 돌고, 아니면 그 자리는 LaMa 결과 (알림)
             if (cx.Client == null) Warn(cx, pg, Loc.T("글자 자리 다시 그리기(SDXL)는 이 다시 렌더링에서 돌지 않았다냥 — 그 자리는 LaMa로 메웠다냥"));
             else if (await TextRegenFileAsync(cx.Client, cx.ComfyOutputDir, tr.InpaintedPath, tr.RegenMaskPath, i, cx.Ct, status, tr.RegenBlocks) is { } regenWarn) Warn(cx, pg, regenWarn);
         }
@@ -1048,7 +1081,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// json이 잠겨 있으면 기다렸다 다시 읽고 끝내 못 읽으면 던짐 (그 장의 실패: 삼키면 2차가 새 블록으로 덮어 고친 글이 사라짐). 깨진 json은 unreadable로 알리고 null</remarks>
     /// <param name="unreadable">깨진 json이라 못 읽었으면 true</param>
     /// <returns>전의 블록, 없으면 null</returns>
-    internal static IReadOnlyList<TextBlockInfo>? PreviousBlocks(string outPath, string file, string target, out bool unreadable)
+    internal static IReadOnlyList<TextBlockInfo>? PreviousBlocks(string outPath, string file, string? target, out bool unreadable)
     {
         unreadable = false;
         LetterSidecar? record;
@@ -1058,13 +1091,13 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         record ??= LetterSidecar.LoadAside(outPath);
         if (record == null || !record.BelongsTo(file)) return null;
         if (record.SrcLen > 0 && record.SrcLen != MaskSidecar.LengthOf(file)) return null;   // 같은 이름의 원고가 다른 그림으로 바뀜
-        return string.Equals(record.Target, target, StringComparison.OrdinalIgnoreCase) ? record.Blocks : null;
+        return target == null || string.Equals(record.Target, target, StringComparison.OrdinalIgnoreCase) ? record.Blocks : null;
     }
 
     /// <summary>전의 블록을 구함, 못 읽으면 없는 셈 (손으로 넣은 글 옮기기용)</summary>
     /// <remarks>잠겼거나 깨져도 그 장을 멈추지 않음</remarks>
     /// <returns>전의 블록, 없거나 못 읽으면 null</returns>
-    internal static IReadOnlyList<TextBlockInfo>? EarlierBlocksOrNone(string outPath, string file, string target)
+    internal static IReadOnlyList<TextBlockInfo>? EarlierBlocksOrNone(string outPath, string file, string? target)
     {
         try { return PreviousBlocks(outPath, file, target, out _); }
         catch (IOException) { return null; }
@@ -1411,7 +1444,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="workIsOurPng">작업 그림이 이 작업이 쓴 글자 지운 png인지 (<see cref="IsOurWorkPng"/>)</param>
     /// <param name="sfx">얹을 효과음 기록 (<see cref="SfxRecordsFor"/>), 없으면 null</param>
     /// <param name="texts">디스크의 글 기록(제목·그림 속 글)도 얹을지 (번역본 가져오기 작업은 false)</param>
-    internal static void LetterAndSave(string work, string file, IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings settings, double commonSize,
+    /// <returns>원문으로 되돌려 뒀지만 번역으로 다시 보인 글 수 (되살린 원문이 든 손질 레이어를 못 얹은 쪽)</returns>
+    internal static int LetterAndSave(string work, string file, IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings settings, double commonSize,
         int srcW, int srcH, bool workIsOurPng, SfxSidecar? sfx = null, bool texts = true)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
@@ -1423,6 +1457,10 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         }
         // 손질 레이어·효과음·글 그림을 먼저 읽음 (쥐여 있으면 아무것도 쓰기 전에 던짐)
         using var retouch = baseImg.Empty() ? null : RetouchSidecar.Load(outPath, file, baseImg.Width, baseImg.Height);
+        // 되살린 원문은 레이어에만 있음: 못 얹으면 (채색해 크기가 달라짐 등) 숨긴 번역을 다시 보임 (빈 자리로 두지 않게)
+        int shown = 0;
+        var given = blocks;
+        if (retouch == null) blocks = TextBlockInfo.DropKeptSource(blocks, out shown);
         var sfxLayers = baseImg.Empty() ? null : SfxOverlay.Load(SfxFiles.ForOut(outPath), sfx, baseImg, settings.LetterFontFamily);
         // 디스크의 글 기록을 더함 (효과음 것은 WithText가 맡음), 번역본 가져오기 작업은 안 읽음
         using var overlay = texts && !baseImg.Empty() ? SfxOverlay.WithText(sfxLayers, SfxFiles.ForOut(outPath, TextSidecar.FilesKind), file, baseImg, settings.LetterFontFamily) : sfxLayers;
@@ -1433,10 +1471,12 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             else ImgIo.Write(basePath, baseImg);
             new LetterSidecar(file, srcW, srcH, basePath, [.. blocks], SrcLen: MaskSidecar.LengthOf(file), CommonSize: commonSize, Target: settings.TranslateTarget).Save(outPath);
             LetterSidecar.DropAside(outPath);   // 새 식자 정보가 생겨 번역 없이 돌릴 때 치워 둔 옛 것은 이제 안 씀
+            if (shown > 0) RetouchSidecar.TakeKept(outPath, file, given, srcW, srcH);
         }
         // 손질·지운 조각은 식자 앞에, 생성 그림은 대사 뒤에 얹음 (base 파일은 손질·효과음 없이 이미 씀) — 풍선은 효과음 없는 그림으로 잼
         using var draw = baseImg.Type() == MatType.CV_8UC3 ? LetterLayers.Compose(baseImg, retouch, overlay) : null;
         TextRenderer.RenderBlocks(baseImg, Path.GetFileName(work), file, srcW, srcH, blocks, outPath, settings, commonSize, draw, overlay is { } top ? top.ApplyLayers : null);
+        return shown;
     }
 
     /// <summary>ONNX 세션을 닫고 이 러너의 ComfyUI 사용을 놓음</summary>

@@ -10,11 +10,14 @@ Drag in your images and click one button.
 - 💬 **Translation and lettering** — Reads Japanese or Chinese speech bubbles, translates them, erases the original text, and letters the translation in its place.
   - Three translation methods: Local LLM (Ollama, on your own GPU) · Free LLM (OpenRouter, Groq, Gemini, NVIDIA and Google Translate in order, moving on when one is unavailable — free models only) · Paid LLM (DeepSeek, Grok, DeepL). Out of the box it uses Google Translate with no key.
   - A glossary keeps names and other fixed terms consistent. LLM translators also support a translation guide (honorifics, tone) and whole-chapter review.
+  - Sign in to ChatGPT to translate dialogue together with the page image (Japanese → Korean), and to redraw titles and sound effects in lettering that resembles the original.
+  - When erasing text over artwork leaves a smudge, SDXL can redraw just that area. You can put any area back individually.
   - If the same manga already has a translated edition, NekoManga can take that edition's speech bubbles instead of translating (for example, the Korean edition's bubbles onto an uncensored edition).
 - 🙈 **Censorship removal** — Finds bars and mosaics and removes them. You can correct the detected areas before removal.
   - Restoration: Basic (fast) · Regeneration (SDXL) · Custom ComfyUI workflow
   - Regeneration lifts translucent black censors and reuses the drawing beneath.
 - 🎨 **Automatic colorization** — Turns black-and-white pages into color. Add a color cover and the characters' colors follow it.
+- 🗂 **Translate a whole artist folder** — Pick a folder of mixed works; NekoManga sorts them by language and translates the ones you choose into Korean, one by one. If you stop, it picks up at the remaining pages next time.
 
 With censorship removal and translation both on, censorship is removed first, and translation and lettering run on the cleaned page. If translation fails, the censorship removal result is still saved.
 
@@ -61,6 +64,9 @@ Censor marks in the translated edition are found with the censor detector and le
 
 To translate into English, open **⚙ Settings → 💬 Translation** and set **Translation language** to English. **Source language** can be Japanese, Chinese (Chinese editions of Japanese manga), or Auto-detect. Choose the interface language (Korean, English, 日本語) under **⚙ Settings → ℹ About**.
 With Auto-detect, each job first reads a few pages to tell Japanese from Chinese.
+
+ChatGPT translation, sound effects, chapter review and redrawing erased areas are under **⚙ Settings → ✨ Extras**. Each card shows whether the feature is ready and what is missing.
+When a job ends, a summary above the list tells you what each feature did and what it couldn't do.
 
 ## For ComfyUI users
 

@@ -55,6 +55,8 @@ public class ChatGptTranslatorTests
         }
 
         public string? Summary() => Report;
+        public bool NeedsALook { get; set; }
+        public Action<string>? Notify { get; set; }
     }
 
     /// <summary>가짜 Google: 받은 요청 수를 세고 늘 같은 번역 하나로 답함</summary>
@@ -95,6 +97,9 @@ public class ChatGptTranslatorTests
         if (limit is { } l) t.TurnLimit = l;
         return t;
     }
+
+    /// <summary>세션을 못 여는 자리 (감싼 번역기만 답하게)</summary>
+    private static Task<IDialogueCodex> NoSession(AppSettings s, CancellationToken ct) => Task.FromException<IDialogueCodex>(new CodexException("로그인 없음"));
 
     /// <summary>쪽 그림이 붙은 대사 요청의 옵션 (원고 1000×1500을 그대로 보냄, 줄마다 상자 하나)</summary>
     private static TranslateOptions Page(int lines, bool markSfx = false) => new([], [], Sfx: false)
@@ -457,17 +462,18 @@ public class ChatGptTranslatorTests
     }
 
     [Fact]
-    public async Task Translate_SendMaskOn_NeverStartsASession()
+    public async Task Translate_SendMaskOn_AsksAllTheSame()
     {
-        // 가리지 않은 쪽 그림이 나가면 안 됨
+        // 보내기 전 가리기는 효과음·제목·그림 속 글에만 씀 (사용자 결정 — 전에는 대사를 한 쪽도 안 보내면서 알아보기 어려웠음)
         var t = Make(s => s.SfxSendMask = true);
+        Assert.True(t.Asking);
 
-        var one = await Ask(t, ["一"]);
-        await Ask(t, ["二"]);
+        Assert.Equal(["챗1"], await Ask(t, ["一"]));
 
-        Assert.Equal(["안:一"], one);
-        Assert.Equal(0, _starts);
-        Assert.Equal(ChatGptTranslator.MaskNotice, Assert.Single(_notes));
+        Assert.Equal(1, _starts);
+        Assert.Empty(_notes);
+        Assert.Equal("대사 번역: ChatGPT 1쪽 · 고른 번역기 0쪽", t.Summary());
+        Assert.False(t.NeedsALook);
     }
 
     [Theory]
@@ -695,13 +701,6 @@ public class ChatGptTranslatorTests
     }
 
     [Fact]
-    public void Asking_SendMaskOn_FalseFromTheStart()
-    {
-        // 처음부터 안 물을 작업이면 쪽 그림을 지을 까닭이 없음
-        Assert.False(Make(s => s.SfxSendMask = true).Asking);
-    }
-
-    [Fact]
     public async Task Translate_UserCharacter_WinsOverWhatTheJobLearnedForTheSameName()
     {
         var t = Make();
@@ -727,14 +726,45 @@ public class ChatGptTranslatorTests
     }
 
     [Fact]
-    public async Task Summary_NeverAsked_SaysWhy()
+    public async Task Summary_APageWithoutItsPicture_CountsForTheInner_AndIsWorthALook()
     {
-        var t = Make(s => s.SfxSendMask = true);
+        var t = Make();
+        Assert.False(t.NeedsALook);
 
         await Ask(t, ["一"], Page(1) with { Scan = null });
 
-        Assert.Equal("대사 번역: ChatGPT 0쪽 · 고른 번역기 1쪽 (보내기 전 가리기 켜짐)", t.Summary());
-        Assert.Equal(ChatGptTranslator.MaskNotice, Assert.Single(_notes));
+        Assert.Equal("대사 번역: ChatGPT 0쪽 · 고른 번역기 1쪽", t.Summary());
+        Assert.True(t.NeedsALook);
+    }
+
+    [Fact]
+    public async Task NeedsALook_FollowsTheInner_EvenWhenChatGptDidEveryPage()
+    {
+        var t = Make();
+        await Ask(t, ["一"]);
+        Assert.False(t.NeedsALook);
+
+        _inner.NeedsALook = true;
+
+        Assert.True(t.NeedsALook);
+    }
+
+    [Theory]
+    [InlineData("no session", true)]     // 로그인이 없음·만료·한도 — 계정 카드에서 고침
+    [InlineData("refused", true)]        // ChatGPT가 거절한 쪽
+    [InlineData("language", false)]      // 언어는 번역 탭에서 고침
+    [InlineData("inner", false)]         // 고른 번역기 쪽의 일
+    [InlineData("fine", false)]
+    public async Task AtChatGpt_SaysWhoseTroubleItIs(string what, bool atChatGpt)
+    {
+        ITranslationReport t = Make(start: what == "no session" ? NoSession : null);
+        if (what == "refused") _codex.Next.Enqueue(Says("거절한다"));
+        _inner.NeedsALook = what == "inner";
+
+        await ((ChatGptTranslator)t).TranslateAsync(["一"], what == "language" ? "zh" : "ja", "ko", Page(1), CancellationToken.None);
+
+        Assert.Equal(what != "fine", t.NeedsALook);
+        Assert.Equal(atChatGpt, t.AtChatGpt);
     }
 
     [Fact]
@@ -840,7 +870,7 @@ public class ChatGptTranslatorTests
     public async Task Checked_InnerAnswered_NeverVaries_BadLineIsNotAskedAgain()
     {
         // 답이 안 바뀌는 번역기에 같은 쪽을 또 묻지 않음 (걸린 줄은 전처럼 메우기로)
-        var t = Make(s => s.SfxSendMask = true);
+        var t = Make(start: NoSession);
         _inner.Answers = ts => [.. ts.Select((_, i) => i == 1 ? "あ" : "좋아")];
         var fill = new Inner { Answers = ts => [.. ts.Select(_ => "메움")] };
 
@@ -856,13 +886,12 @@ public class ChatGptTranslatorTests
     {
         // Google의 답이 걸린 줄을 Google로 다시 묻거나 메우지 않음 (감싼 번역기가 Google이어도)
         var reply = new GoogleReply("あ");
-        var t = Make(s => s.SfxSendMask = true, inner: new GoogleTranslator(reply));
+        var t = Make(start: NoSession, inner: new GoogleTranslator(reply));
         var fill = new Inner();
         var marks = new string[1];
 
         await EmbeddedTranslator.TranslateCheckedAsync(t, ["一"], Page(1), "ja", "ko", CancellationToken.None, fill, marks);
 
-        Assert.Equal(0, _starts);
         Assert.Equal(1, reply.Requests);
         Assert.Empty(fill.Calls);
         Assert.Equal(ReviewMark.Failed, marks[0]);

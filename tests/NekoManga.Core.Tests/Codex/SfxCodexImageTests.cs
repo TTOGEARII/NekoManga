@@ -10,7 +10,7 @@ public class SfxCodexImageTests : IDisposable
 {
     private static readonly byte[] A = [0x89, 0x50, 0x4E, 0x47, 1, 2, 3], B = [0x89, 0x50, 0x4E, 0x47, 4, 5, 6], C = [0x89, 0x50, 0x4E, 0x47, 7, 8, 9];
     private static readonly byte[] Ref1 = [10, 11, 12], Ref2 = [20, 21];
-    private const string NotReceived = "효과음 그림을 받지 못했다냥.";
+    private const string NotReceived = "그림을 받지 못했다냥.";
 
     private readonly TempDir _dir = new();
     private readonly string? _home = Environment.GetEnvironmentVariable("NEKO_CODEX_HOME");
@@ -160,6 +160,59 @@ public class SfxCodexImageTests : IDisposable
     }
 
 
+    // 그림 없이 끝난 턴: ChatGPT가 까닭을 말했으면 그 말을 알림에 붙임 (전에는 버려서 왜 안 됐는지 알 수 없었음)
+    [Theory]
+    [InlineData("I can't create that image.", "I can't create that image.")]
+    [InlineData("  첫 줄\n\n 둘째 줄  ", "첫 줄 둘째 줄")]
+    public async Task Generate_TurnEndsWithWordsOnly_SaysThem(string said, string shown)
+    {
+        OnTurn(TurnDone("completed", null, Said(said)));
+        var (client, _) = await ClientAsync();
+        await using var _c = client;
+
+        var ex = await Assert.ThrowsAsync<CodexException>(() => client.GenerateAsync("x", [Ref1], Ct));
+
+        Assert.Equal("그림을 받지 못했다냥 — ChatGPT의 말: " + shown, ex.Message);
+        Assert.False(ex.AuthExpired || ex.UsageLimit);
+    }
+
+    // 턴 끝의 항목이 비어 와도 앞서 온 말을 씀, 남의 턴의 말은 안 씀
+    [Fact]
+    public async Task Generate_WordsCameBeforeTheTurnEnded_AreUsed()
+    {
+        OnTurn(ItemDone(Said("다른 턴의 말"), turnId: "tu0"), ItemDone(Said("앞말")), ItemDone(Said("까닭은 이렇다")), TurnDone("completed", null));
+        var (client, _) = await ClientAsync();
+        await using var _c = client;
+
+        var ex = await Assert.ThrowsAsync<CodexException>(() => client.GenerateAsync("x", [Ref1], Ct));
+
+        Assert.EndsWith("ChatGPT의 말: 까닭은 이렇다", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(300, 300, "")]
+    [InlineData(301, 297, "...")]
+    public async Task Generate_LongWords_AreCut(int length, int kept, string dots)
+    {
+        OnTurn(TurnDone("completed", null, Said(new string('가', length))));
+        var (client, _) = await ClientAsync();
+        await using var _c = client;
+
+        var ex = await Assert.ThrowsAsync<CodexException>(() => client.GenerateAsync("x", [Ref1], Ct));
+
+        Assert.EndsWith(": " + new string('가', kept) + dots, ex.Message);
+    }
+
+    [Fact]
+    public async Task Generate_BlankWords_AreNotShown()
+    {
+        OnTurn(TurnDone("completed", null, Said(" \n ")));
+        var (client, _) = await ClientAsync();
+        await using var _c = client;
+
+        Assert.Equal(NotReceived, (await Assert.ThrowsAsync<CodexException>(() => client.GenerateAsync("x", [Ref1], Ct))).Message);
+    }
+
     // 그 턴의 그림 항목이 먼저 오면 그것 — 뒤에 온 턴 끝의 그림은 안 씀
     [Fact]
     public async Task Generate_ImageItemFirst_ReturnsItsBytes()
@@ -230,7 +283,7 @@ public class SfxCodexImageTests : IDisposable
         await using var _c = client;
 
         var ex = await Assert.ThrowsAsync<CodexException>(() => client.GenerateAsync("draw it", [Ref1], Ct));
-        Assert.Equal("받은 효과음 그림 자료가 올바르지 않다냥.", ex.Message);
+        Assert.Equal("받은 그림 자료가 올바르지 않다냥.", ex.Message);
     }
 
     // 그림 항목 알림 없이 턴이 끝나면 턴 항목 가운데 마지막 그림
@@ -349,7 +402,7 @@ public class SfxCodexImageTests : IDisposable
 
         var ex = await Assert.ThrowsAsync<CodexException>(() => client.GenerateAsync("draw it", [Ref1], Ct));
         Assert.Equal((expired, limit), (ex.AuthExpired, ex.UsageLimit));
-        Assert.Equal(expired ? CodexAuth.ExpiredMessage : limit ? "ChatGPT 사용 한도에 걸렸다냥: " + error : "효과음 그림을 받지 못했다냥: " + error, ex.Message);
+        Assert.Equal(expired ? CodexAuth.ExpiredMessage : limit ? "ChatGPT 사용 한도에 걸렸다냥: " + error : "그림을 받지 못했다냥: " + error, ex.Message);
     }
 
     [Fact]

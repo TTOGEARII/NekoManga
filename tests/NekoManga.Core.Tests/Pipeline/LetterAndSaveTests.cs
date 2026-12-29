@@ -35,6 +35,54 @@ public class LetterAndSaveTests
         return path;
     }
 
+    [Theory]
+    [InlineData("no layer", true)]
+    [InlineData("another size", true)]      // 채색하며 그림이 커진 쪽 — 손질 레이어가 안 맞아 안 얹힘
+    [InlineData("the layer", false)]
+    public void ATextPutBackToTheSource_WithoutItsLayer_ShowsTheTranslationAgain(string layer, bool shown)
+    {
+        // 되살린 원문은 손질 레이어에만 있음: 레이어를 못 얹는데 글을 숨긴 채 두면 원문도 번역도 없는 빈 자리가 됨
+        using var t = new TempDir();
+        string work = MakeWork(t), src = MakeSource(t), outPath = t.At(Path.Combine("out", "p.png"));
+        List<TextBlockInfo> blocks = [Blocks()[0] with { Hidden = true, KeptSource = true }, Blocks()[1] with { Hidden = true }];
+        if (layer != "no layer")
+        {
+            using var drawn = new Mat(layer == "another size" ? 400 : 800, layer == "another size" ? 300 : 600, MatType.CV_8UC4, new Scalar(0, 0, 0, 255));
+            RetouchSidecar.Save(outPath, src, drawn);
+        }
+
+        Assert.Equal(shown ? 1 : 0, PipelineRunner.LetterAndSave(work, src, blocks, outPath, Settings(), commonSize: 0, srcW: 600, srcH: 800, workIsOurPng: true));
+
+        var now = LetterSidecar.Load(outPath)!.Blocks;
+        Assert.Equal((!shown, !shown), (now[0].Hidden, now[0].KeptSource));
+        Assert.True(now[1].Hidden);   // 사용자가 숨긴 글은 그대로
+        using var result = ImgIo.Read(outPath, ImreadModes.Grayscale);
+        using var box = new Mat(result, new Rect(40, 40, 220, 120));
+        Cv2.MinMaxLoc(box, out double dark, out double _);
+        Assert.True(dark < 60);   // 어느 쪽이든 글이 보임 (번역이거나 레이어의 검은 그림)
+    }
+
+    [Fact]
+    public void ATextShownAgain_IsAlsoTakenOutOfTheLayerThatDidNotFit()
+    {
+        // 채색을 켰다 끄면 레이어의 크기가 다시 맞음: 되살린 원문이 남아 있으면 그 위에 번역이 겹쳐 그려짐
+        using var t = new TempDir();
+        string work = MakeWork(t), src = MakeSource(t), outPath = t.At(Path.Combine("out", "p.png"));
+        List<TextBlockInfo> blocks = [Blocks()[0] with { Hidden = true, KeptSource = true }, Blocks()[1]];
+        using (var layer = new Mat(400, 300, MatType.CV_8UC4, Scalar.All(0)))   // 원본의 절반 크기
+        {
+            layer.Rectangle(new Rect(20, 20, 110, 60), new Scalar(0, 0, 0, 255), -1);      // 되살린 원문 (첫 글의 자리)
+            layer.Rectangle(new Rect(160, 160, 20, 20), new Scalar(0, 0, 255, 255), -1);   // 다른 글 위의 손질
+            RetouchSidecar.Save(outPath, src, layer);
+        }
+
+        PipelineRunner.LetterAndSave(work, src, blocks, outPath, Settings(), commonSize: 0, srcW: 600, srcH: 800, workIsOurPng: true);
+
+        using var left = RetouchSidecar.Load(outPath, src, 300, 400)!;
+        Assert.Equal(0, left.At<Vec4b>(50, 70).Item3);
+        Assert.Equal(255, left.At<Vec4b>(170, 170).Item3);
+    }
+
     [Fact]
     public void LetterAndSave_MakesWhatTheOldStepsMade()
     {

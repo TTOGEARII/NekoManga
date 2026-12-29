@@ -17,7 +17,7 @@ public sealed class ChatGptTranslator : ITranslator, ITranslationReport, IAsyncD
     private const string SfxTag = "<SFX> ";
 
     /// <summary>이 작업에서 ChatGPT에 더 안 묻는 까닭</summary>
-    private enum Stop { Language, Mask, NoSession, UsageLimit, AuthExpired, Failures }
+    private enum Stop { Language, NoSession, UsageLimit, AuthExpired, Failures }
 
     /// <summary>ChatGPT가 답한 줄들. 부르는 쪽이 이 요청을 누가 답했는지 가름 (감싼 번역기의 답·두 번역기의 줄이 섞인 답은 보통 목록으로 돌려줌)</summary>
     internal sealed class ByChatGpt(IEnumerable<string> lines) : List<string>(lines);
@@ -31,8 +31,6 @@ public sealed class ChatGptTranslator : ITranslator, ITranslationReport, IAsyncD
     private Stop? _stop;
     /// <summary>멈춘 까닭에 붙일 글 (서비스가 준 실패 글 등 — 보여 줄 때 지음), 없으면 null</summary>
     private Func<string>? _stopDetail;
-    /// <summary>처음부터 안 묻는 까닭(보내기 전 가리기)을 아직 안 알렸는지 (첫 대사 쪽에서 알림)</summary>
-    private bool _maskUntold;
     private volatile bool _closed;
     /// <summary>쪽 수: ChatGPT가 다 옮김 · ChatGPT가 일부 줄을 거절해 섞임 · 감싼 번역기가 다 옮김</summary>
     private int _chatPages, _mixedPages, _innerPages;
@@ -44,8 +42,6 @@ public sealed class ChatGptTranslator : ITranslator, ITranslationReport, IAsyncD
     private ChatGptTranslator(AppSettings s, ITranslator inner, Func<AppSettings, CancellationToken, Task<IDialogueCodex>> start)
     {
         (_s, _inner, _start) = (s, inner, start);
-        // 가리지 않은 쪽 그림이 나가면 안 됨: 처음부터 안 물음
-        if (s.SfxSendMask) (_stop, _maskUntold) = (Stop.Mask, true);
         DumpPath = Environment.GetEnvironmentVariable("NEKO_TRANSLATE_DBG") is { Length: > 0 } dump ? dump : null;
     }
 
@@ -54,9 +50,6 @@ public sealed class ChatGptTranslator : ITranslator, ITranslationReport, IAsyncD
 
     /// <summary>보낸 글과 받은 답을 적을 파일 (지시문을 고칠 때 확인용), 없으면 null</summary>
     internal string? DumpPath { get; set; }
-
-    /// <summary>보내기 전 가리기 때문에 안 쓸 때의 알림 (설정 칸 이름을 그대로 부름)</summary>
-    internal static string MaskNotice => Loc.T("'보내기 전 가리기'가 켜져 있어 대사는 ChatGPT로 보내지 않고 고른 번역기로 번역한다냥.");
 
     /// <summary>설정에서 켰으면 감싼 번역기를, 아니면 받은 번역기 그대로 돌려줌</summary>
     /// <param name="inner">설정에서 고른 번역기</param>
@@ -80,14 +73,14 @@ public sealed class ChatGptTranslator : ITranslator, ITranslationReport, IAsyncD
     /// <summary>이 작업에서 아직 ChatGPT에 묻는지. 아니면 쪽 그림을 지어 줄 까닭이 없음</summary>
     public bool Asking => _stop == null && !_closed;
 
-    /// <summary>알릴 곳 (진행 줄). 감싼 돌려쓰기에도 같이 걺</summary>
+    /// <summary>알릴 곳 (진행 줄). 감싼 번역기에도 같이 걺</summary>
     public Action<string>? Notify
     {
         get => _notify;
         set
         {
             _notify = value;
-            if (_inner is RotatingTranslator rotating) rotating.Notify = value;
+            if (_inner is ITranslationReport told) told.Notify = value;
         }
     }
 
@@ -103,12 +96,6 @@ public sealed class ChatGptTranslator : ITranslator, ITranslationReport, IAsyncD
         await _one.WaitAsync(ct);
         try
         {
-            // 처음부터 안 묻는 작업이면 첫 대사 쪽에서 까닭을 알림
-            if (_maskUntold)
-            {
-                _maskUntold = false;
-                _notify?.Invoke(MaskNotice);
-            }
             // 쪽 그림 없이 온 쪽(더 안 묻는 작업·원고를 못 쓴 쪽)은 안 물음
             lines = options.Scan == null ? null : await AskAsync(texts, sourceLang, targetLang, options, ct);
             Count(texts, lines);
@@ -248,6 +235,12 @@ public sealed class ChatGptTranslator : ITranslator, ITranslationReport, IAsyncD
         catch (Exception) { }
     }
 
+    /// <summary>ChatGPT가 못 옮긴 쪽·줄이 있거나 감싼 번역기에 볼 것이 있는지</summary>
+    public bool NeedsALook => _stop != null || _mixedPages + _innerPages > 0 || _inner is ITranslationReport { NeedsALook: true };
+
+    /// <summary>그것이 ChatGPT 쪽의 일인지 (로그인·한도로 더 안 물었거나, 거절한 쪽이 있음 — 언어가 안 맞는 것과 감싼 번역기의 일은 아님)</summary>
+    public bool AtChatGpt => _stop is not (null or Stop.Language) || _stop == null && _mixedPages + _innerPages > 0;
+
     public string? Summary()
     {
         // 섞인 쪽(ChatGPT가 일부 줄을 거절해 그 줄만 고른 번역기가 옮긴 쪽)이 있을 때만 따로 셈
@@ -266,7 +259,6 @@ public sealed class ChatGptTranslator : ITranslator, ITranslationReport, IAsyncD
         string reason = stop switch
         {
             Stop.Language => Loc.T("일본어 → 한국어만"),
-            Stop.Mask => Loc.T("보내기 전 가리기 켜짐"),
             Stop.UsageLimit => Loc.T("사용 한도"),
             Stop.AuthExpired => Loc.T("로그인 만료"),
             Stop.Failures => Loc.T("요청 실패"),

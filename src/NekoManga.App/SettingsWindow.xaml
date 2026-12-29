@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        xmlns:local="clr-namespace:NekoManga.App"
         Title="설정" Height="740" Width="1040" MinHeight="620" MinWidth="960"
         WindowStartupLocation="CenterOwner"
         ExtendsContentIntoTitleBar="True"
@@ -77,6 +78,12 @@
         <!-- 카드 끝의 설명 한 줄 -->
         <Style x:Key="SetHint" TargetType="TextBlock" BasedOn="{StaticResource HintText}">
             <Setter Property="Margin" Value="0,8,0,2"/>
+        </Style>
+        <!-- 추가 기능 카드의 설명 (스위치 옆) -->
+        <Style x:Key="FeatureText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource NekoText}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="LineHeight" Value="19"/>
         </Style>
         <!-- 접히는 카드의 제목 띠 (결과 창 것과 달리 Focusable=True라 키보드로도 펼 수 있음) -->
         <Style x:Key="SetCardToggle" TargetType="ToggleButton" BasedOn="{StaticResource SideCardToggle}">
@@ -478,10 +485,10 @@
                                     <CheckBox x:Name="ChkRegenTagsBySex" Content="확실한 부위에는 그쪽 태그만 넣는다냥 (아니면 같이)" Foreground="{DynamicResource NekoText}" Margin="0,6,0,0"
                                               ToolTip="조각마다 부위 감지를 보고 한쪽 성별뿐이면 그쪽 태그만 넣는다냥. 모르는 조각은 결과 창의 남/여 표시로 직접 고른다냥. 꺼 두면 늘 같이 넣는다냥."/>
                                     <!-- 2026-11-15 자리별 태그: 그리는 방식이 바뀐다 — 사용자가 전/후를 보고 정하기 전까지 기본 끔 -->
-                                    <CheckBox x:Name="ChkRegenTagsPerPiece" Content="남녀 부위가 같이 있으면 자리마다 그 성별의 태그만 넣는다냥 (시험 중)" Foreground="{DynamicResource NekoText}" Margin="0,6,0,0"
-                                              ToolTip="한 범위에 남녀 조각이 같이 있으면 자리를 나눠 각각의 태그를 넣는다냥. 조금 느려진다냥. 결과를 보고 정하라냥."/>
+                                    <CheckBox x:Name="ChkRegenTagsPerPiece" Content="남녀 부위가 같이 있으면 자리마다 그 성별의 태그만 넣는다냥" Foreground="{DynamicResource NekoText}" Margin="0,6,0,0"
+                                              ToolTip="한 범위에 남녀 조각이 같이 있으면 자리를 나눠 각각의 태그를 넣는다냥. 조금 느려진다냥."/>
                                     <!-- 2026-11-16 사용자 "인체 부위도 제대로 안나오는게 있는데": 떨어진 자리끼리 합쳐 쪽 전체를 0.4배로 줄여 보내던 것 — 결과가 바뀌므로 사용자가 전/후를 보고 정하기 전까지 기본 끔 -->
-                                    <CheckBox x:Name="ChkRegenSplitRegions" Content="떨어진 검열 자리는 따로 다시 그린다냥 (시험 중)" Foreground="{DynamicResource NekoText}" Margin="0,6,0,0"
+                                    <CheckBox x:Name="ChkRegenSplitRegions" Content="떨어진 검열 자리는 따로 다시 그린다냥" Foreground="{DynamicResource NekoText}" Margin="0,6,0,0"
                                               ToolTip="검열 자리가 흩어져 있으면 묶어 그리느라 그림이 흐려질 수 있다냥. 켜면 떨어진 자리를 따로 원래 크기로 그린다냥. 그만큼 오래 걸린다냥."/>
                                     <TextBlock Text="네거티브" Style="{StaticResource FieldLabel}" Margin="0,8,0,2"/>
                                     <TextBox x:Name="TxtRegenNeg" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="48"/>
@@ -539,7 +546,7 @@
                                         <TextBlock Text="조각 그리기 ControlNet" Style="{StaticResource SetLabel}"/>
                                         <ComboBox x:Name="CmbRegenInpaintControl" ToolTip="위의 조각 그리기 CN 강도가 0이면 1단계는 ControlNet 없이 그려서 이 선택은 효과가 없다냥">
                                             <ComboBoxItem Tag="Lineart" Content="선화에 조각 자리를 검게 칠한다냥 (기본)" ToolTip="조각 자리를 검게 칠한 선화를 ControlNet에 넣는다냥. union이 아니면 늘 이 방식이다냥."/>
-                                            <ComboBoxItem Tag="Repaint" Content="리페인트 — union promax의 repaint (실험용)" ToolTip="조각 자리를 비운 원고를 repaint로 넣는다냥. 실측에서는 더 나빴다냥 — 비교용이다냥."/>
+                                            <ComboBoxItem Tag="Repaint" Content="리페인트 — union promax의 repaint" ToolTip="조각 자리를 비운 원고를 repaint로 넣는다냥. 실측에서는 더 나빴다냥 — 비교용이다냥."/>
                                         </ComboBox>
                                     </DockPanel>
                                     <CheckBox x:Name="ChkRegenEraseTight" Content="조각에서 검은 막대만 지우고 그린다냥 (막대 사이의 윤곽은 남긴다냥)" Foreground="{DynamicResource NekoText}" Margin="0,6,0,0"
@@ -757,64 +764,8 @@
                                     <!-- 원본 언어가 자동일 때만 보임 -->
                                     <TextBlock x:Name="TxtSourceAutoNote" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,12,3" Visibility="Collapsed"
                                                Text="자동은 작업을 시작할 때 원고를 몇 쪽 읽어 일본어 책인지 중국어 책인지 가린다냥 — 일본어 책은 위 엔진, 중국어 책은 전용 엔진(PP-OCRv6 manga, 모델 22MB)으로 읽는다냥."/>
-                                    <!-- 풍선 밖 효과음 (시험 기능): Keep/Replace는 SfxMode, Dialogue는 TranslateBubbleOnly=false (전부 대사로) -->
-                                    <DockPanel Style="{StaticResource SetRow}" Margin="0,6,12,3">
-                                        <TextBlock Text="풍선 밖 효과음" Style="{StaticResource SetLabel}"/>
-                                        <ComboBox x:Name="CmbSfxMode"
-                                                  ToolTip="그림 위의 소리 글(풍선 밖 효과음)을 어떻게 할지다냥. '지우고 덮기'는 시험 중이라 결과를 보고 쓰라냥 — 원문을 지우고 그 자리에 굵은 글씨로 번역을 넣는다냥. 번역은 용어집 → 내장 의성어 사전 → 번역기 순이다냥">
-                                            <ComboBoxItem Tag="Keep" Content="그대로 둔다냥 (번역하지 않음)"/>
-                                            <ComboBoxItem Tag="Replace" Content="지우고 번역으로 덮는다냥 (시험 중)"/>
-                                            <ComboBoxItem Tag="Review" Content="프롬프트 이미지생성 방식 — 효과음 창에서 골라 번역한다냥 (시험 중)"/>
-                                            <ComboBoxItem Tag="Dialogue" Content="대사처럼 번역한다냥 (풍선 밖 글도 전부)"/>
-                                        </ComboBox>
-                                    </DockPanel>
                                     <TextBlock Style="{StaticResource SetHint}"
-                                               Text="원본 언어는 일본어와 중국어(일본 만화의 중국어 번역본)다냥.&#10;· 감지→인식→번역→지우기 전부 내장 AI다냥."/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- ChatGPT 계정 (효과음 Carrot 방식의 Codex — SettingsWindow.Codex.cs) -->
-                        <Border Style="{StaticResource SideCard}">
-                            <StackPanel>
-                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="ChatGPT 계정"/></Border>
-                                <StackPanel Style="{StaticResource SideBody}">
-                                    <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap"
-                                               Text="풍선 밖 효과음(프롬프트 이미지생성 방식)과 제목·그림 속 글을 옮길 때 쓰는 Codex 계정이다냥.&#10;· ChatGPT 구독으로 로그인한다냥."/>
-                                    <DockPanel Margin="0,8,0,0">
-                                        <Ellipse x:Name="DotCodex" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,6,0" Fill="{DynamicResource NekoHint}"/>
-                                        <TextBlock x:Name="TxtCodexPlan" DockPanel.Dock="Right" Style="{StaticResource HintText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                                        <TextBlock x:Name="TxtCodexStatus" Foreground="{DynamicResource NekoText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    </DockPanel>
-                                    <WrapPanel Margin="0,8,0,0">
-                                        <ui:Button x:Name="BtnCodexAccount" Click="BtnCodexAccount_Click" Padding="12,5"/>
-                                        <ui:Button x:Name="BtnCodexCancel" Content="취소" Click="BtnCodexCancel_Click" Padding="12,5" Margin="8,0,0,0" Visibility="Collapsed"/>
-                                    </WrapPanel>
-                                    <ProgressBar x:Name="BarCodex" Height="4" Margin="0,8,0,0" Visibility="Collapsed"/>
-                                    <TextBlock x:Name="TxtCodexProgress" Style="{StaticResource HintText}" Margin="0,4,0,0" Visibility="Collapsed"/>
-                                    <TextBlock x:Name="TxtCodexPanel" Foreground="{DynamicResource NekoPink}" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                                    <StackPanel x:Name="PnlCodexModels" Margin="0,6,0,0" Visibility="Collapsed">
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="Codex 모델" Style="{StaticResource SetLabel}"/>
-                                            <ComboBox x:Name="CmbCodexModel" MinWidth="220" HorizontalAlignment="Left" SelectionChanged="CmbCodexModel_SelectionChanged"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="추론 강도" Style="{StaticResource SetLabel}"/>
-                                            <ComboBox x:Name="CmbCodexEffort" MinWidth="140" HorizontalAlignment="Left"/>
-                                        </DockPanel>
-                                        <TextBlock x:Name="TxtCodexModelWarn" Style="{StaticResource HintText}" TextWrapping="Wrap" Visibility="Collapsed"
-                                                   Text="고른 모델이 지금 계정 목록에 없다냥. 고른 값은 그대로 둔다냥 — 다시 로그인하거나 쓸 모델을 골라 줘냥."/>
-                                    </StackPanel>
-                                    <CheckBox x:Name="ChkSfxSendMask" Content="보내기 전 가리기" Margin="0,10,0,0" Foreground="{DynamicResource NekoText}"
-                                              ToolTip="Codex로 그림을 보내는 작업을 시작할 때 보낼 쪽마다 가릴 곳을 확인한다냥.&#10;· 가린 자리는 보내는 사본에서만 흰색이 되고 원고는 그대로다냥&#10;· 가린 자리와 겹친 효과음은 보내지 않고 남긴다냥"/>
-                                    <CheckBox x:Name="ChkDialogueChatGpt" Content="대사를 ChatGPT로 번역 (시험 중)" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
-                                              ToolTip="번역할 때 ChatGPT에 로그인되어 있으면 대사를 쪽 그림과 함께 ChatGPT로 보내 번역한다냥.&#10;· 손글씨·더듬는 말을 그림에서 읽고, 이름과 말투를 쪽마다 이어 간다냥&#10;· 쪽마다 20초쯤 걸리고 ChatGPT 사용량이 든다냥 (일본어 → 한국어만)&#10;· ChatGPT가 못 준 쪽(거절·사용 한도)은 고른 번역기로 번역한다냥&#10;· &apos;보내기 전 가리기&apos;를 켜 두면 쓰지 않는다냥"/>
-                                    <CheckBox x:Name="ChkTitleAuto" Content="제목 자동 번역" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
-                                              ToolTip="번역할 때 ChatGPT에 로그인되어 있으면 표지·화 제목 쪽의 제목을 원래 모양을 닮은 그림으로 다시 그려 넣는다냥.&#10;· 한 작업에 제목 6개까지, 제목 하나에 1~3분쯤 걸린다냥."/>
-                                    <CheckBox x:Name="ChkTitlePlaceUnfitted" Content="지운 바탕이 원본과 어긋나도 제목 넣기" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
-                                              ToolTip="Codex가 지운 바탕이 원본 경계와 조금 어긋나도 제목을 넣는다냥.&#10;· 글자 둘레에 이음새가 보일 수 있고, 🔊 창의 [원문으로 되돌리기]로 되돌릴 수 있다냥.&#10;· 끄면 그런 제목은 원문 그대로 두고 자동으로 다시 보내지 않는다냥 — 🔊 창에서 골라 다시 보낼 수 있다냥."/>
-                                    <CheckBox x:Name="ChkTitleReadback" Content="그린 제목의 글자 수 확인" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
-                                              ToolTip="제목·글을 그린 뒤 그 그림을 ChatGPT에 다시 읽혀 글자 수가 번역과 같은지 본다냥.&#10;· 글자가 더 그려지거나 빠졌으면 두 번까지 다시 그리고, 끝내 다르면 넣지 않고 알린다냥.&#10;· 제목마다 요청이 한 번 넘게 더 든다냥 — 바른 제목이 자꾸 안 들어가면 꺼 줘냥."/>
+                                               Text="원본 언어는 일본어와 중국어(일본 만화의 중국어 번역본)다냥.&#10;· 감지→인식→번역→지우기 전부 내장 AI다냥.&#10;· ChatGPT 번역·풍선 밖 효과음·화 전체 검수·지운 자리 다시 그리기는 ✨ 추가 기능 탭에 있다냥."/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -839,17 +790,12 @@
                                     <CheckBox x:Name="ChkEditionFill" Margin="0,8,0,0" Foreground="{DynamicResource NekoText}"
                                               Content="번역본에서 못 가져온 글은 번역해서 넣는다냥"
                                               ToolTip="번역본에서 말풍선을 가져올 때, 검열 띠가 닿았거나 번역본에 없어 못 가져온 대사는 번역기로 번역해 넣는다냥. 효과음은 그대로 둔다냥. 끄면 원문으로 남는다냥"/>
-                                    <!-- 화 전체 검수 (시험 중, 기본 끔): 작업이 끝나면 한 번 더 물음. 메인 창 [📑 번역 표] 메뉴로 따로도 돌릴 수 있음 -->
-                                    <CheckBox x:Name="ChkChapterReview" Margin="0,8,0,0" Foreground="{DynamicResource NekoText}"
-                                              Content="작업이 끝나면 화 전체를 검수한다냥 (LLM 번역기, 시험 중)"
-                                              ToolTip="끝난 장들의 원문과 번역을 번역기에 통째로 한 번 더 보낸다냥. 이름·용어 표기와 말투가 쪽마다 흔들린 줄만 고치고, 고친 줄은 결과 창에 ↻로 표시된다냥. 메인 창의 [📑 번역 표]에서 따로 돌릴 수도 있다냥"/>
                                     <TextBlock Style="{StaticResource SetHint}" Text="인물 이름·고정 표현을 용어집에 적으면 번역이 흔들리지 않는다냥. 한 줄에 하나, 원문=번역."/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
 
                         <!-- 번역 지침: LLM 번역기의 대사 요청에 같이 보냄 (TranslateHonorifics·TranslateTone·TranslateCharacters·TranslateNotes) -->
-                        <!-- 쪽 그림 보내기(TranslateSendImage)는 선택 기능이라 기본 끔 (사용자 결정) -->
                         <Border Style="{StaticResource SideCard}">
                             <StackPanel>
                                 <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="번역 지침 (LLM 번역기)"/></Border>
@@ -874,107 +820,7 @@
                                              ToolTip="누가 어떤 말투를 쓰는지 적어 두면 쪽이 바뀌어도 말투가 흔들리지 않는다냥. #으로 시작하면 설명 줄이다냥. 앞에서부터 60줄까지 쓴다냥"/>
                                     <TextBlock Style="{StaticResource SetHint}" Text="작품 메모 — 줄거리·분위기·지켜야 할 표현을 자유롭게 적는다냥 (4,000자까지 쓴다냥)"/>
                                     <TextBox x:Name="TxtTranslateNotes" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="56" MaxHeight="140" VerticalScrollBarVisibility="Auto"/>
-                                    <CheckBox x:Name="ChkSendImage" Margin="0,8,0,0" Foreground="{DynamicResource NekoText}"
-                                              Content="쪽 그림도 같이 보낸다냥 (시험 중 — 그림을 읽는 모델만)"
-                                              ToolTip="번역기가 그림을 보고 누가 말하는지·분위기를 알 수 있다냥. 원고 그림이 번역 서비스로 올라간다냥. 그림을 못 읽는 모델이면 그 쪽이 오류로 끝난다냥 — 그때는 꺼 달라냥"/>
                                     <TextBlock Style="{StaticResource SetHint}" Text="같은 낱말이 자꾸 소리대로 옮겨지면 위 용어집에 원문=번역으로 적어 두라냥 — 지침보다 확실하다냥."/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- 글자 지운 자리 다시 그리기(TextRegen): LaMa가 뭉갠 자리만 SDXL로 다시 그림 (불러오기·저장은 SettingsWindow.TextRegen.cs) -->
-                        <!-- 값은 전부 TextRegen*, 검열 재생성(Regen*) 칸과 나누지 않음 (사용자 결정) -->
-                        <Border Style="{StaticResource SideCard}">
-                            <StackPanel>
-                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="지운 자리 다시 그리기 (SDXL · 시험 중)"/></Border>
-                                <StackPanel Style="{StaticResource SideBody}">
-                                    <CheckBox x:Name="ChkTextRegen" Foreground="{DynamicResource NekoText}"
-                                              Content="풍선 밖·투명 풍선의 글자 자리를 SDXL로 다시 그린다냥 (ComfyUI 필요)"
-                                              ToolTip="그림 위의 글을 지운 자리가 뿌옇게 뭉개지는 것을 SDXL로 다시 그린다냥. 흰 풍선 안은 그대로 둔다냥. 그리는 창 하나에 1분쯤 걸리고, 실패하면 지운 그대로 간다냥"/>
-                                    <TextBlock Style="{StaticResource SetHint}" Text="속도선·빗금·톤 위의 글자 자리가 주변 그림과 이어지게 다시 그린다냥.&#10;· 시험 중이라 결과를 보고 쓰라냥.&#10;· 켜 두면 번역 작업 동안 내장 AI는 CPU로 돈다냥('내장 AI 가속'이 자동일 때)."/>
-                                </StackPanel>
-                                <ToggleButton x:Name="BtnTextRegenAdv" Style="{StaticResource SetCardToggle}" Content="고급 옵션 — 글자용 모델·인페인트"/>
-                                <StackPanel x:Name="PnlTextRegenAdv" Style="{StaticResource SideBody}"
-                                            Visibility="{Binding IsChecked, ElementName=BtnTextRegenAdv, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Style="{StaticResource HintText}" Text="검열 제거의 재생성과 따로 쓰는 값이다냥.&#10;· 파일 칸을 비워 두면 재생성의 모델을 쓴다냥.&#10;· 재생성·채색과 다른 체크포인트를 쓰면 모델을 번갈아 읽어 느려진다냥."/>
-                                    <DockPanel Style="{StaticResource SetRow}">
-                                        <TextBlock Text="체크포인트 파일" Style="{StaticResource SetLabel}"/>
-                                        <ui:Button Content="재생성과 같게" Click="BtnTextRegenCkptClear_Click" DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" ToolTip="칸을 비운다냥 — 비어 있으면 재생성의 모델을 쓴다냥"/>
-                                        <ui:Button Content="찾기…" Click="BtnTextRegenCkptPick_Click" DockPanel.Dock="Right" Padding="10,4" Margin="8,0,0,0"/>
-                                        <TextBox x:Name="TxtTextRegenCkpt" IsReadOnly="True" ToolTip="safetensors · ckpt · pt 파일이다냥.&#10;· models 폴더 밖의 파일은 복사해 넣는다냥."/>
-                                    </DockPanel>
-                                    <DockPanel Style="{StaticResource SetRow}">
-                                        <TextBlock Text="ControlNet 파일" Style="{StaticResource SetLabel}"/>
-                                        <ui:Button Content="재생성과 같게" Click="BtnTextRegenCnClear_Click" DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" ToolTip="칸을 비운다냥 — 비어 있으면 재생성의 모델을 쓴다냥"/>
-                                        <ui:Button Content="찾기…" Click="BtnTextRegenCnPick_Click" DockPanel.Dock="Right" Padding="10,4" Margin="8,0,0,0"/>
-                                        <TextBox x:Name="TxtTextRegenCn" IsReadOnly="True" ToolTip="safetensors · ckpt · pt 파일이다냥.&#10;· models 폴더 밖의 파일은 복사해 넣는다냥."/>
-                                    </DockPanel>
-                                    <TextBlock Text="프롬프트" Style="{StaticResource FieldLabel}" Margin="0,8,0,2"/>
-                                    <TextBox x:Name="TxtTextRegenPrompt" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="40"/>
-                                    <TextBlock Text="네거티브" Style="{StaticResource FieldLabel}" Margin="0,8,0,2"/>
-                                    <TextBox x:Name="TxtTextRegenNeg" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="40"/>
-                                    <UniformGrid Columns="2" Margin="0,8,0,0">
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="스텝" Style="{StaticResource SetLabel}"/>
-                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenSteps" Width="70" HorizontalAlignment="Left"/>
-                                            <TextBlock Text="1 ~ 150" Style="{StaticResource SetRange}"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="CFG" Style="{StaticResource SetLabel}"/>
-                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenCfg" Width="70" HorizontalAlignment="Left"/>
-                                            <TextBlock Text="0 ~ 30" Style="{StaticResource SetRange}"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="샘플러" Style="{StaticResource SetLabel}"/>
-                                            <TextBox x:Name="TxtTextRegenSampler" Width="150" HorizontalAlignment="Left"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="스케줄러" Style="{StaticResource SetLabel}"/>
-                                            <TextBox x:Name="TxtTextRegenScheduler" Width="150" HorizontalAlignment="Left"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="시드" Style="{StaticResource SetLabel}"/>
-                                            <TextBox x:Name="TxtTextRegenSeed" Width="150" HorizontalAlignment="Left" ToolTip="-1이면 그릴 때마다 새로 뽑는다냥"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="구멍 넓히기" Style="{StaticResource SetLabel}"/>
-                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenGrow" Width="70" HorizontalAlignment="Left" ToolTip="글자 자리를 이만큼(px) 넓혀 그린다냥 — 글자 가장자리의 잔상까지 덮는다냥"/>
-                                            <TextBlock Text="0 ~ 64" Style="{StaticResource SetRange}"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="CN 강도" Style="{StaticResource SetLabel}"/>
-                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenCnStr" Width="70" HorizontalAlignment="Left" ToolTip="0이면 ControlNet 없이 프롬프트만으로 그린다냥"/>
-                                            <TextBlock Text="0 ~ 2" Style="{StaticResource SetRange}"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="CN 끝" Style="{StaticResource SetLabel}"/>
-                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenCnEnd" Width="70" HorizontalAlignment="Left"/>
-                                            <TextBlock Text="0 ~ 1" Style="{StaticResource SetRange}"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="디노이즈" Style="{StaticResource SetLabel}"/>
-                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenDenoise" Width="70" HorizontalAlignment="Left" ToolTip="낮을수록 먼저 메운 그림을 살려 다듬고, 1이면 새로 그린다냥(없는 선을 지어내기 쉽다냥)"/>
-                                            <TextBlock Text="0.05 ~ 1" Style="{StaticResource SetRange}"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="자를 크기" Style="{StaticResource SetLabel}"/>
-                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenCrop" Width="70" HorizontalAlignment="Left" ToolTip="가까운 글자 자리들을 이 크기의 창으로 묶어 SDXL에 보낸다냥 — 1024가 가장 맞는다냥"/>
-                                            <TextBlock Text="512 ~ 2048" Style="{StaticResource SetRange}"/>
-                                        </DockPanel>
-                                        <DockPanel Style="{StaticResource SetRow}">
-                                            <TextBlock Text="빈 조각 다시 그리기" Style="{StaticResource SetLabel}"/>
-                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenRetries" Width="70" HorizontalAlignment="Left" ToolTip="그린 자리가 둘레보다 눈에 띄게 희면 새 시드로 이 횟수까지 다시 그린다냥. 0이면 끈다냥"/>
-                                            <TextBlock Text="0 ~ 5" Style="{StaticResource SetRange}"/>
-                                        </DockPanel>
-                                    </UniformGrid>
-                                    <DockPanel Style="{StaticResource SetRow}">
-                                        <TextBlock Text="ControlNet 종류" Style="{StaticResource SetLabel}"/>
-                                        <ComboBox x:Name="CmbTextRegenControl" ToolTip="CN 강도가 0이면 ControlNet 없이 그려서 이 선택은 효과가 없다냥">
-                                            <ComboBoxItem Tag="Lineart" Content="선화에 글자 자리를 검게 칠한다냥 (기본)"/>
-                                            <ComboBoxItem Tag="Repaint" Content="리페인트 — union promax의 repaint (실험용)"/>
-                                        </ComboBox>
-                                    </DockPanel>
-                                    <ui:Button Content="기본값 복원" Click="BtnTextRegenReset_Click" Margin="0,10,0,4" Padding="12,5"/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -1068,6 +914,278 @@
                                     </UniformGrid>
                                     <TextBlock Style="{StaticResource SetHint}"
                                                Text="크기 배율 1.0 = 위에서 고른 크기 그대로다냥(원문 글자 크기 또는 말풍선에 맞춘 크기).&#10;· 줄간격·어절 간격 1.0 = 기본. 글자 색은 #RRGGBB(기본 검정), auto면 원문 색이다냥.&#10;· 외곽선 0 = 없음."/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ── 추가 기능: 켜고 끄는 기능마다 카드 하나 — 스위치, 하는 일과 드는 것, 지금 쓸 수 있는지 (SettingsWindow.Features.cs) ── -->
+            <TabItem Header="✨ 추가 기능" Style="{StaticResource SideNavTab}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="14,12,14,4">
+                    <StackPanel>
+                        <!-- ChatGPT 계정: 아래 세 기능이 같이 씀 (SettingsWindow.Codex.cs) -->
+                        <Border x:Name="CardChatGpt" Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="ChatGPT 계정"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap"
+                                               Text="대사·제목·효과음을 ChatGPT로 옮길 때 쓰는 계정이다냥.&#10;· ChatGPT 구독으로 로그인한다냥."/>
+                                    <DockPanel Margin="0,8,0,0">
+                                        <Ellipse x:Name="DotCodex" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,6,0" Fill="{DynamicResource NekoHint}"/>
+                                        <TextBlock x:Name="TxtCodexPlan" DockPanel.Dock="Right" Style="{StaticResource HintText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                        <TextBlock x:Name="TxtCodexStatus" Foreground="{DynamicResource NekoText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <ui:Button x:Name="BtnCodexAccount" Click="BtnCodexAccount_Click" Padding="12,5"/>
+                                        <ui:Button x:Name="BtnCodexCancel" Content="취소" Click="BtnCodexCancel_Click" Padding="12,5" Margin="8,0,0,0" Visibility="Collapsed"/>
+                                    </WrapPanel>
+                                    <ProgressBar x:Name="BarCodex" Height="4" Margin="0,8,0,0" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="TxtCodexProgress" Style="{StaticResource HintText}" Margin="0,4,0,0" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="TxtCodexPanel" Foreground="{DynamicResource NekoPink}" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                    <StackPanel x:Name="PnlCodexModels" Margin="0,6,0,0" Visibility="Collapsed">
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="Codex 모델" Style="{StaticResource SetLabel}"/>
+                                            <ComboBox x:Name="CmbCodexModel" MinWidth="220" HorizontalAlignment="Left" SelectionChanged="CmbCodexModel_SelectionChanged"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="추론 강도" Style="{StaticResource SetLabel}"/>
+                                            <ComboBox x:Name="CmbCodexEffort" MinWidth="140" HorizontalAlignment="Left"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="TxtCodexModelWarn" Style="{StaticResource HintText}" TextWrapping="Wrap" Visibility="Collapsed"
+                                                   Text="고른 모델이 지금 계정 목록에 없다냥. 고른 값은 그대로 둔다냥 — 다시 로그인하거나 쓸 모델을 골라 줘냥."/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+
+                        <!-- 대사를 쪽 그림과 함께 ChatGPT로 (일본어 → 한국어) -->
+                        <Border Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="대사를 ChatGPT로 번역"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <DockPanel>
+                                        <ui:ToggleSwitch x:Name="ChkDialogueChatGpt" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0"
+                                                         ToolTip="번역할 때 ChatGPT에 로그인되어 있으면 대사를 쪽 그림과 함께 ChatGPT로 보내 번역한다냥.&#10;· 손글씨·더듬는 말을 그림에서 읽고, 이름과 말투를 쪽마다 이어 간다냥&#10;· 쪽마다 20초쯤 걸리고 ChatGPT 사용량이 든다냥 (일본어 → 한국어만)&#10;· ChatGPT가 못 준 쪽(거절·사용 한도)은 고른 번역기로 번역한다냥&#10;· 쪽 그림은 가리지 않고 보낸다냥 (&apos;보내기 전 가리기&apos;는 효과음·제목·그림 속 글에만 쓴다냥)"/>
+                                        <TextBlock Style="{StaticResource FeatureText}" Text="쪽 그림을 같이 보고 손글씨·더듬는 말·말투까지 살려 번역한다냥.&#10;· 쪽마다 20초쯤 걸리고 ChatGPT 사용량이 든다냥 (일본어 → 한국어만)&#10;· ChatGPT가 못 준 쪽은 고른 번역기로 번역한다냥"/>
+                                    </DockPanel>
+                                    <local:FeatureLine x:Name="LineDialogue" Margin="0,8,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 표지·화 제목을 그림으로 다시 그려 넣음 -->
+                        <Border Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="제목 자동 번역"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <DockPanel>
+                                        <ui:ToggleSwitch x:Name="ChkTitleAuto" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0"/>
+                                        <TextBlock Style="{StaticResource FeatureText}" Text="번역할 때 ChatGPT에 로그인되어 있으면 표지·화 제목 쪽의 제목을 원래 모양을 닮은 그림으로 다시 그려 넣는다냥.&#10;· 한 작업에 제목 6개까지, 제목 하나에 1~3분쯤 걸린다냥."/>
+                                    </DockPanel>
+                                    <local:FeatureLine x:Name="LineTitles" Margin="0,8,0,0"/>
+                                    <CheckBox x:Name="ChkTitlePlaceUnfitted" Content="지운 바탕이 원본과 어긋나도 제목 넣기" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
+                                              ToolTip="Codex가 지운 바탕이 원본 경계와 조금 어긋나도 제목을 넣는다냥.&#10;· 글자 둘레에 이음새가 보일 수 있고, 🔊 창의 [원문으로 되돌리기]로 되돌릴 수 있다냥.&#10;· 끄면 그런 제목은 원문 그대로 두고 자동으로 다시 보내지 않는다냥 — 🔊 창에서 골라 다시 보낼 수 있다냥."/>
+                                    <CheckBox x:Name="ChkTitleReadback" Content="그린 제목의 글자 수 확인" Margin="0,6,0,0" Foreground="{DynamicResource NekoText}"
+                                              ToolTip="제목·글을 그린 뒤 그 그림을 ChatGPT에 다시 읽혀 글자 수가 번역과 같은지 본다냥.&#10;· 글자가 더 그려지거나 빠졌으면 두 번까지 다시 그리고, 끝내 다르면 넣지 않고 알린다냥.&#10;· 제목마다 요청이 한 번 넘게 더 든다냥 — 바른 제목이 자꾸 안 들어가면 꺼 줘냥."/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 풍선 밖 효과음: Keep/Replace/Review는 SfxMode, Dialogue는 TranslateBubbleOnly=false (전부 대사로) -->
+                        <Border Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="풍선 밖 효과음"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <ComboBox x:Name="CmbSfxMode">
+                                            <ComboBoxItem Tag="Keep" Content="그대로 둔다냥 (번역하지 않음)"/>
+                                            <ComboBoxItem Tag="Replace" Content="지우고 번역으로 덮는다냥"/>
+                                            <ComboBoxItem Tag="Review" Content="프롬프트 이미지생성 방식 — 🔊 창에서 골라 번역한다냥"/>
+                                            <ComboBoxItem Tag="Dialogue" Content="대사처럼 번역한다냥 (풍선 밖 글도 전부)"/>
+                                        </ComboBox>
+                                    <TextBlock Style="{StaticResource FeatureText}" Margin="0,8,0,0" Text="그림 위의 소리 글(풍선 밖 효과음)을 어떻게 할지다냥.&#10;· 지우고 덮기: 원문을 지우고 그 자리에 굵은 글씨로 번역을 넣는다냥 (용어집 → 내장 의성어 사전 → 번역기 차례)&#10;· 프롬프트 이미지생성: 번역이 끝난 뒤 🔊 창에서 고르면 ChatGPT가 원문 글자를 닮은 그림으로 다시 그린다냥&#10;· 대사처럼: 풍선 밖의 글도 전부 대사로 번역한다냥"/>
+                                    <local:FeatureLine x:Name="LineSounds" Margin="0,8,0,0"/>
+                                    <CheckBox x:Name="ChkSfxSendMask" Content="보내기 전 가리기" Margin="0,10,0,0" Foreground="{DynamicResource NekoText}"
+                                              ToolTip="효과음·제목·그림 속 글을 ChatGPT로 보낼 때 쪽마다 가릴 곳을 확인한다냥.&#10;· 대사 번역은 가리지 않고 보낸다냥&#10;· 가린 자리는 보내는 사본에서만 흰색이 되고 원고는 그대로다냥&#10;· 가린 자리와 겹친 효과음은 보내지 않고 남긴다냥"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 작업 끝의 화 전체 검수 -->
+                        <Border Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="화 전체 검수"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <DockPanel>
+                                        <ui:ToggleSwitch x:Name="ChkChapterReview" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0"/>
+                                        <TextBlock Style="{StaticResource FeatureText}" Text="끝난 장들의 원문과 번역을 한 번 더 통째로 보내, 이름·용어·말투가 쪽마다 흔들린 줄만 고친다냥.&#10;· 고친 줄은 ↻로 표시되고 하나씩 되돌릴 수 있다냥&#10;· 메인 창의 [📑 번역 표]에서 따로 돌릴 수도 있다냥"/>
+                                    </DockPanel>
+                                    <local:FeatureLine x:Name="LineReview" Margin="0,8,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 쪽 그림을 고른 LLM 번역기에 같이 보냄 -->
+                        <Border Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="쪽 그림도 같이 보내기"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <DockPanel>
+                                        <ui:ToggleSwitch x:Name="ChkSendImage" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0"/>
+                                        <TextBlock Style="{StaticResource FeatureText}" Text="고른 번역기가 그림을 보고 누가 말하는지·분위기를 알 수 있다냥.&#10;· 원고 그림이 번역 서비스로 올라간다냥"/>
+                                    </DockPanel>
+                                    <local:FeatureLine x:Name="LineImage" Margin="0,8,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 글자 지운 자리 다시 그리기(TextRegen): 불러오기·저장은 SettingsWindow.TextRegen.cs. 값은 검열 재생성(Regen*) 칸과 나누지 않음 (사용자 결정) -->
+                        <Border Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="지운 자리 다시 그리기 (SDXL)"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <DockPanel>
+                                        <ui:ToggleSwitch x:Name="ChkTextRegen" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0"/>
+                                        <TextBlock Style="{StaticResource FeatureText}" Text="그림 위의 글을 지운 자리가 뿌옇게 뭉개지는 것을 SDXL로 다시 그린다냥. 흰 풍선 안은 그대로 둔다냥.&#10;· 자리 하나에 20초~1분쯤 걸리고, 못 그린 자리는 지운 그대로 둔다냥&#10;· 켜 두면 번역 작업 동안 내장 AI는 CPU로 돈다냥(&apos;내장 AI 가속&apos;이 자동일 때)"/>
+                                    </DockPanel>
+                                    <local:FeatureLine x:Name="LineRedraw" Margin="0,8,0,0"/>
+                                </StackPanel>
+                                <ToggleButton x:Name="BtnTextRegenAdv" Style="{StaticResource SetCardToggle}" Content="고급 옵션 — 글자용 모델·인페인트"/>
+                                <StackPanel x:Name="PnlTextRegenAdv" Style="{StaticResource SideBody}"
+                                            Visibility="{Binding IsChecked, ElementName=BtnTextRegenAdv, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Style="{StaticResource HintText}" Text="검열 제거의 재생성과 따로 쓰는 값이다냥.&#10;· 파일 칸을 비워 두면 재생성의 모델을 쓴다냥.&#10;· 재생성·채색과 다른 체크포인트를 쓰면 모델을 번갈아 읽어 느려진다냥."/>
+                                    <DockPanel Style="{StaticResource SetRow}">
+                                        <TextBlock Text="체크포인트 파일" Style="{StaticResource SetLabel}"/>
+                                        <ui:Button Content="재생성과 같게" Click="BtnTextRegenCkptClear_Click" DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" ToolTip="칸을 비운다냥 — 비어 있으면 재생성의 모델을 쓴다냥"/>
+                                        <ui:Button Content="찾기…" Click="BtnTextRegenCkptPick_Click" DockPanel.Dock="Right" Padding="10,4" Margin="8,0,0,0"/>
+                                        <TextBox x:Name="TxtTextRegenCkpt" IsReadOnly="True" ToolTip="safetensors · ckpt · pt 파일이다냥.&#10;· models 폴더 밖의 파일은 복사해 넣는다냥."/>
+                                    </DockPanel>
+                                    <DockPanel Style="{StaticResource SetRow}">
+                                        <TextBlock Text="ControlNet 파일" Style="{StaticResource SetLabel}"/>
+                                        <ui:Button Content="재생성과 같게" Click="BtnTextRegenCnClear_Click" DockPanel.Dock="Right" Padding="10,4" Margin="6,0,0,0" ToolTip="칸을 비운다냥 — 비어 있으면 재생성의 모델을 쓴다냥"/>
+                                        <ui:Button Content="찾기…" Click="BtnTextRegenCnPick_Click" DockPanel.Dock="Right" Padding="10,4" Margin="8,0,0,0"/>
+                                        <TextBox x:Name="TxtTextRegenCn" IsReadOnly="True" ToolTip="safetensors · ckpt · pt 파일이다냥.&#10;· models 폴더 밖의 파일은 복사해 넣는다냥."/>
+                                    </DockPanel>
+                                    <TextBlock Text="프롬프트" Style="{StaticResource FieldLabel}" Margin="0,8,0,2"/>
+                                    <TextBox x:Name="TxtTextRegenPrompt" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="40"/>
+                                    <TextBlock Text="네거티브" Style="{StaticResource FieldLabel}" Margin="0,8,0,2"/>
+                                    <TextBox x:Name="TxtTextRegenNeg" TextWrapping="Wrap" AcceptsReturn="True" MinHeight="40"/>
+                                    <UniformGrid Columns="2" Margin="0,8,0,0">
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="스텝" Style="{StaticResource SetLabel}"/>
+                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenSteps" Width="70" HorizontalAlignment="Left"/>
+                                            <TextBlock Text="1 ~ 150" Style="{StaticResource SetRange}"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="CFG" Style="{StaticResource SetLabel}"/>
+                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenCfg" Width="70" HorizontalAlignment="Left"/>
+                                            <TextBlock Text="0 ~ 30" Style="{StaticResource SetRange}"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="샘플러" Style="{StaticResource SetLabel}"/>
+                                            <TextBox x:Name="TxtTextRegenSampler" Width="150" HorizontalAlignment="Left"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="스케줄러" Style="{StaticResource SetLabel}"/>
+                                            <TextBox x:Name="TxtTextRegenScheduler" Width="150" HorizontalAlignment="Left"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="시드" Style="{StaticResource SetLabel}"/>
+                                            <TextBox x:Name="TxtTextRegenSeed" Width="150" HorizontalAlignment="Left" ToolTip="-1이면 그릴 때마다 새로 뽑는다냥"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="구멍 넓히기" Style="{StaticResource SetLabel}"/>
+                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenGrow" Width="70" HorizontalAlignment="Left" ToolTip="글자 자리를 이만큼(px) 넓혀 그린다냥 — 글자 가장자리의 잔상까지 덮는다냥"/>
+                                            <TextBlock Text="0 ~ 64" Style="{StaticResource SetRange}"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="CN 강도" Style="{StaticResource SetLabel}"/>
+                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenCnStr" Width="70" HorizontalAlignment="Left" ToolTip="0이면 ControlNet 없이 프롬프트만으로 그린다냥"/>
+                                            <TextBlock Text="0 ~ 2" Style="{StaticResource SetRange}"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="CN 끝" Style="{StaticResource SetLabel}"/>
+                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenCnEnd" Width="70" HorizontalAlignment="Left"/>
+                                            <TextBlock Text="0 ~ 1" Style="{StaticResource SetRange}"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="디노이즈" Style="{StaticResource SetLabel}"/>
+                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenDenoise" Width="70" HorizontalAlignment="Left" ToolTip="낮을수록 먼저 메운 그림을 살려 다듬고, 1이면 새로 그린다냥(없는 선을 지어내기 쉽다냥)"/>
+                                            <TextBlock Text="0.05 ~ 1" Style="{StaticResource SetRange}"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="자를 크기" Style="{StaticResource SetLabel}"/>
+                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenCrop" Width="70" HorizontalAlignment="Left" ToolTip="가까운 글자 자리들을 이 크기의 창으로 묶어 SDXL에 보낸다냥 — 1024가 가장 맞는다냥"/>
+                                            <TextBlock Text="512 ~ 2048" Style="{StaticResource SetRange}"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="빈 조각 다시 그리기" Style="{StaticResource SetLabel}"/>
+                                            <TextBox DockPanel.Dock="Left" x:Name="TxtTextRegenRetries" Width="70" HorizontalAlignment="Left" ToolTip="그린 자리가 둘레보다 눈에 띄게 희면 새 시드로 이 횟수까지 다시 그린다냥. 0이면 끈다냥"/>
+                                            <TextBlock Text="0 ~ 5" Style="{StaticResource SetRange}"/>
+                                        </DockPanel>
+                                    </UniformGrid>
+                                    <DockPanel Style="{StaticResource SetRow}">
+                                        <TextBlock Text="ControlNet 종류" Style="{StaticResource SetLabel}"/>
+                                        <ComboBox x:Name="CmbTextRegenControl" ToolTip="CN 강도가 0이면 ControlNet 없이 그려서 이 선택은 효과가 없다냥">
+                                            <ComboBoxItem Tag="Lineart" Content="선화에 글자 자리를 검게 칠한다냥 (기본)"/>
+                                            <ComboBoxItem Tag="Repaint" Content="리페인트 — union promax의 repaint"/>
+                                        </ComboBox>
+                                    </DockPanel>
+                                    <ui:Button Content="기본값 복원" Click="BtnTextRegenReset_Click" Margin="0,10,0,4" Padding="12,5"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 갤러리 찾기 (SettingsWindow.Gallery.cs): 앱에는 주소가 안 들어 있고 사용자가 넣은 것만 씀 -->
+                        <Border Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="갤러리 찾기"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <DockPanel>
+                                        <ui:ToggleSwitch x:Name="ChkGallery" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0"/>
+                                        <TextBlock Style="{StaticResource FeatureText}" Text="갤러리 사이트에서 작품을 찾아 작가 폴더에 받고 바로 번역하는 창이다냥.&#10;· 꺼 두면 아무 데도 연결하지 않는다냥"/>
+                                    </DockPanel>
+                                    <local:FeatureLine x:Name="LineGallery" Margin="0,8,0,0"/>
+                                    <StackPanel Margin="0,8,0,0" Visibility="{Binding IsChecked, ElementName=ChkGallery, Converter={StaticResource BoolToVis}}">
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="사이트 주소" Style="{StaticResource SetLabel}"/>
+                                            <TextBox x:Name="TxtGallerySite" ToolTip="작품 화면이 열리는 사이트의 주소다냥. 주소창의 글을 그대로 붙여 넣어도 된다냥"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="자료 주소" Style="{StaticResource SetLabel}"/>
+                                            <TextBox x:Name="TxtGalleryData" ToolTip="그 사이트의 작품 목록과 작품 정보가 오는 주소다냥"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="받는 폴더" Style="{StaticResource SetLabel}"/>
+                                            <ui:Button x:Name="BtnGalleryRoot" DockPanel.Dock="Right" Content="선택" Click="BtnGalleryRoot_Click" Padding="12,4" Margin="8,0,0,0"/>
+                                            <TextBox x:Name="TxtGalleryRoot" IsReadOnly="True"/>
+                                        </DockPanel>
+                                        <DockPanel Style="{StaticResource SetRow}">
+                                            <TextBlock Text="태그 목록" Style="{StaticResource SetLabel}"/>
+                                            <ui:Button x:Name="BtnGalleryNames" DockPanel.Dock="Right" Content="선택" Click="BtnGalleryNames_Click" Padding="12,4" Margin="8,0,0,0"/>
+                                            <TextBox x:Name="TxtGalleryNames" IsReadOnly="True"
+                                                     ToolTip="작가·태그 이름과 작품 수가 든 목록 파일(tags.txt 같은 JSON)을 고르면, 찾기 칸에서 치는 말에 맞는 이름이 뜬다냥.&#10;· 고른 파일은 앱이 사본을 따로 둔다냥"/>
+                                        </DockPanel>
+                                        <ui:Button x:Name="BtnGalleryCheck" Content="연결 확인" Click="BtnGalleryCheck_Click" Padding="12,5" Margin="0,8,0,0" HorizontalAlignment="Left"
+                                                   ToolTip="넣은 주소로 작품 목록·작품 정보·표지 하나가 읽히는지 본다냥"/>
+                                        <TextBlock x:Name="TxtGalleryCheck" Style="{StaticResource HintText}" FontWeight="SemiBold" Margin="0,6,0,0" Visibility="Collapsed"/>
+                                        <TextBlock Style="{StaticResource SetHint}" Text="주소는 앱에 안 들어 있다냥 — 쓰려는 사이트의 주소를 직접 넣어 줘냥.&#10;· 받는 폴더는 고른 곳 안에 nekono_hitomi라는 이름으로 만든다냥."/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 오래 도는 일 (LongWork.cs) -->
+                        <Border Style="{StaticResource SideCard}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SideCardHead}"><TextBlock Style="{StaticResource SideTitle}" Text="긴 작업"/></Border>
+                                <StackPanel Style="{StaticResource SideBody}">
+                                    <DockPanel>
+                                        <ui:ToggleSwitch x:Name="ChkKeepAwake" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="16,0,0,0"/>
+                                        <TextBlock Style="{StaticResource FeatureText}" Text="작업·번역 줄·받기가 도는 동안 PC가 절전에 들지 않게 한다냥.&#10;· 화면은 꺼져도 된다냥"/>
+                                    </DockPanel>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

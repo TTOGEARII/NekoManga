@@ -35,6 +35,10 @@ public class FileRow : INotifyPropertyChanged
     public bool Failed { get; set; }
     /// <summary>번역이 실패해 검열 제거 그림만 저장한 행 (실패는 아니라 끝 집계가 따로 셈)</summary>
     public bool Untranslated { get; set; }
+    /// <summary>끝난 장에 달린 경고 (요약이 보임), 없으면 null</summary>
+    public string? Warning { get; set; }
+    /// <summary>실패한 까닭 (요약이 보임), 없으면 null</summary>
+    public string? Error { get; set; }
     /// <summary>끝나기 전에 멈췄거나 역식이 실패해 검열 제거만 된 결과가 남은 행 (끝난 장이 아니라 다음 [시작]이 이어서 함, 끝 집계가 따로 셈)</summary>
     public bool DecensorOnly { get; set; }
 
@@ -89,6 +93,7 @@ public partial class MainWindow
 
         TxtVersion.Text = $"v{_update.CurrentVersion}";
         RefreshComfyBadges();
+        RefreshGalleryButton();
         Loaded += async (_, _) =>
         {
             if (((App)System.Windows.Application.Current).PreloadDir is { } dir && Directory.Exists(dir))
@@ -113,6 +118,7 @@ public partial class MainWindow
         }
         finally { _syncingSwitches = false; }
         RefreshComfyBadges();
+        RefreshGalleryButton();
     }
 
     /// <summary>ComfyUI가 필요한 기능(채색·재생성·커스텀 검열) 카드에 설치 필요 배지를 띄운다.</summary>
@@ -231,6 +237,7 @@ public partial class MainWindow
     /// <summary>목록이 비었는지에 따라 드롭 안내와 목록을 바꿔 보임</summary>
     private void UpdateDropHint()
     {
+        HideSummary();   // 띠가 말하던 목록이 아님
         var has = _rows.Count > 0;
         DropHint.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
         ListPane.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
@@ -251,6 +258,7 @@ public partial class MainWindow
         if (!Dispatcher.CheckAccess()) { Dispatcher.InvokeAsync(OnLanguageChanged); return; }
         foreach (var r in _rows)
             if (!r.Started && !r.Done) r.Stage = Loc.T("대기");
+        HideSummary();   // 앞 언어로 지은 줄
         RefreshComfyBadges();
         RefreshWaitingUi();
         RefreshEditedUi();
@@ -482,9 +490,18 @@ public partial class MainWindow
         var jobDone = _jobDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         BtnRun.IsEnabled = false;
         BtnStop.IsEnabled = true;
+        HideSummary();   // 앞 작업의 요약
+        var notes = new List<JobNote>();   // 이 작업의 기능마다 한 줄 (장 이야기는 끝에서 앞에 붙임)
+        foreach (var r in pending)
+        {
+            (r.Error, r.Warning) = (null, null);
+            // 지난 작업에서 실패한 장도 처음처럼 (이번에 차례가 안 오면 실패가 아니라 남은 장임)
+            if (r.Failed) { r.Failed = r.Started = false; r.Stage = Loc.T("대기"); r.Percent = 0; }
+        }
         RefreshEditedUi();   // 작업이 도는 동안에는 [고친 장 다시 렌더링]을 숨긴다
         TxtStatus.Text = skipped > 0 ? Loc.F($"완료된 {skipped}장은 건너뛰고 {pending.Count}장 작업 중이다냥...") : Loc.T("작업 중이다냥... (ฅ'ω'ฅ)");
 
+        using var alive = LongWork.Start();   // 도는 동안 PC를 깨워 둠 (끝나면 finally에서 먼저 놓음)
         // 끝나면 쓰고 남은 메모리를 돌려줌 (MemoryTrim), 러너보다 먼저 선언해야 러너가 놓인 뒤에 모음
         using var work = NekoManga.Core.Runtime.MemoryTrim.App.Hold();
         using var runner = new PipelineRunner(s);
@@ -511,6 +528,7 @@ public partial class MainWindow
             var row = _rows.FirstOrDefault(r => string.Equals(r.Path, p.File, StringComparison.OrdinalIgnoreCase));
             if (row == null) return;
             row.Started = true; row.Failed = p.Error != null;
+            if (p.Done) (row.Error, row.Warning) = (p.Error, p.Warning);
             if (p.Done) row.Untranslated = p.Error == null && p.TranslateFailed;
             row.DecensorOnly = p.Done && p.DecensorOnly;   // 다시 돌기 시작하면 내림 (이번 끝 줄이 정함 — 실패해도 검열 제거 결과가 남은 장 포함)
             row.Stage = p.Error != null ? Loc.F($"실패 — {p.Error}")
@@ -519,22 +537,28 @@ public partial class MainWindow
             if (p.Percent >= 0) row.Percent = p.Percent;   // 경고 보고(-1)는 진행률을 안 건드림
             // 끝난 장은 바로 결과물로 (경로는 이 작업의 폴더로 고정), 검열 제거만 남은 장(멈춤·실패)도 그 결과물을 보이되 끝난 장으로는 안 셈 (다음 [시작]이 이어서 함)
             if (p.Done && (p.Error == null || p.DecensorOnly)) { row.Done = p.Error == null && !p.DecensorOnly; row.OutPath = PipelineRunner.OutputPathFor(pathSnapshot, row.Path); ShowResultFor(row); }
+            alive.Report(pending.Average(r => r.Done || r.Failed ? 100 : r.Percent) / 100);
             RefreshWaitingUi();
         });
 
+        runner.OnlyWaiting += only => Dispatcher.BeginInvoke(() => alive.Rest(only));   // 검토만 기다리는 동안은 절전에 들어도 됨
         // 페이지별 검토(DecensorReviewMode=PerPage): 감지된 장은 '검토 대기'로 남는다 — 더블클릭 → 결과 창 마스크 탭에서 고친 뒤 [검열 제거 시작](대기 중인 장 전부 진행, 창 닫힘)
         runner.PageWaiting += pg => Dispatcher.BeginInvoke(() =>
         {
             RefreshWaitingUi();   // 행 상태 글은 진행 보고(progress)가 쓴다 — 두 경로가 순서 없이 겹치지 않게
             TxtStatus.Text = Loc.T("검열이 감지된 장은 '검토 대기'다냥 — 더블클릭해 마스크를 고치고 진행하라냥");
+            LongWork.CallUser();
         });
 
         // 검토 흐름(설정 DecensorReview): 러너가 1차(검열 감지 — 번역은 검열을 지운 뒤에 돈다)를 끝내면 UI 스레드에서 검토 창을 띄워 마스크를 고치게 한다
         runner.ReviewMasks = (pages, token) => Dispatcher.InvokeAsync(() =>
         {
             TxtStatus.Text = Loc.T("검열 마스크 검토 중이다냥 — 고친 뒤 [검열 제거 시작]을 누르라냥");
+            LongWork.CallUser();
             var w = new MaskReviewWindow(pages) { Owner = this };
-            return w.ShowDialog() == true;
+            alive.Rest(true);
+            try { return w.ShowDialog() == true; }
+            finally { alive.Rest(false); }
         }).Task;
 
         try
@@ -562,14 +586,15 @@ public partial class MainWindow
                 runner.Dispose();
                 _runner = null;
                 work.Dispose();   // 번역·식자가 쓴 메모리도 지금 돌려줌 (답을 기다리는 동안 안 쥐게)
-                string note;
+                JobNote note;
                 try { note = await ChapterReviewAsync(_rows.Where(r => r.Done && !r.Failed).Select(OutPathOf).ToList(), s, _cts.Token); }
-                catch (OperationCanceledException) { note = Loc.T("화 전체 검수를 멈췄다냥 — 결과는 그대로다냥"); }   // 작업은 이미 끝났으니 '멈춤'으로 덮지 않음
+                catch (OperationCanceledException) { note = new(JobNoteKind.Info, Loc.T("화 전체 검수를 멈췄다냥 — 결과는 그대로다냥")); }   // 작업은 이미 끝났으니 '멈춤'으로 덮지 않음
                 NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 검수가 다시 식자하며 쓴 메모리 (위에서 이미 놓아 끝의 using은 안 모음)
                 RefreshThumbsAfterReletter();
                 ShowPreview(FileList.SelectedItem as FileRow);
-                done += " · " + note;
+                done += " · " + note.Text;
                 TxtStatus.Text = done;
+                notes.Add(note);
             }
             // 제목 자동 번역 (시작 때 로그인돼 있었을 때만): 끝난 쪽의 자동 후보를 그림으로 넣음, [멈추기]로 그만두면 알리기만 함 (작업 멈춤이 아님)
             if (s.TitleAutoOn)
@@ -586,14 +611,17 @@ public partial class MainWindow
                     // 건너뛴 알림은 줄 앞에 (좁은 상태 줄에서 안 잘리게)
                     done = title.Skipped ? title.Note + " · " + done : done + " · " + title.Note;
                     TxtStatus.Text = done;
+                    notes.Add(new(title.Look ? JobNoteKind.Look : JobNoteKind.Good, title.Note, title.Look ? JobNoteGo.Sounds : JobNoteGo.None));
                 }
             }
             // 끝난 쪽의 제목 알림 (멈췄으면 안 셈) — 로그인이 안 돼 안 넣은 제목 후보·다른 언어로 들어가 있는 제목·그림 속 글
-            if (!_cts.IsCancellationRequested && await JobTitleNotesAsync(s, titleGate) is { Length: > 0 } notes)
-            {
-                done += notes;
-                TxtStatus.Text = done;
-            }
+            if (!_cts.IsCancellationRequested)
+                foreach (var note in await JobTitleNotesAsync(s, titleGate))
+                {
+                    done += " · " + note;
+                    TxtStatus.Text = done;
+                    notes.Add(new(JobNoteKind.Look, note, JobNoteGo.Sounds));
+                }
         }
         catch (OperationCanceledException)
         {
@@ -609,6 +637,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             string end = Loc.F($"오류: {ex.Message}") + DecensorOnlyNote();
+            notes.Insert(0, new(JobNoteKind.Look, Loc.F($"오류: {ex.Message}")));
             TxtStatus.Text = end;
             // 작업 전체가 오류로 끝나면(엔진 안 뜸 등) 도는 중이던 행이 '엔진 깨우는 중 10%'로 안 남게
             foreach (var r in _rows)
@@ -619,6 +648,7 @@ public partial class MainWindow
         }
         finally
         {
+            alive.Dispose();   // 아래의 경고 창을 닫을 때까지 PC를 깨워 두지 않게
             _cts = null;
             _runner = null;
             _runPathSettings = null;
@@ -628,6 +658,7 @@ public partial class MainWindow
             RefreshWaitingUi();
             RefreshEditedUi();   // 작업 도중 끝난 장의 마스크를 고쳐 둔 것이 있으면 이제 한꺼번에 돌릴 수 있다
             RefreshSfxLauncher();   // 번역이 새로 찾은 효과음 후보 수
+            ShowSummary(RunnerNotes(runner).Concat(notes), pending);
             jobDone.TrySetResult();
         }
         // 제목 걸음의 경고는 작업을 다 끝낸 뒤에 보임 (멈췄거나 닫는 중이면 안 보임)
@@ -687,7 +718,11 @@ public partial class MainWindow
             _closeAfterStop = true;
             Close();
         }
-        finally { _closeAsking = false; }
+        finally
+        {
+            _closeAsking = false;
+            ReleaseHeldSummary(closing: !e.Cancel || _closeAfterStop);
+        }
     }
 
     /// <summary>[멈추기] 단추: 도는 작업을 취소함</summary>
@@ -762,6 +797,7 @@ public partial class MainWindow
         BtnRun.IsEnabled = false;
         BtnStop.IsEnabled = true;
         BtnRerenderEdited.Visibility = Visibility.Collapsed;
+        HideSummary();
         // 상태 글과 함께 플래그도 들었다 돌려놓는다 — 전에는 글로 가렸으니(Stage != "대기"·"실패"로 시작) 글이 바뀌면 판정도 같이 바뀌었다
         var before = new Dictionary<FileRow, (string Stage, double Percent, bool Started, bool Failed)>();
         var finished = new HashSet<FileRow>();
@@ -798,6 +834,7 @@ public partial class MainWindow
             }
             TxtStatus.Text = Loc.F($"고친 {edited.Count}장 다시 렌더링 중이다냥... (검열 제거 + 식자)");   // 상태 줄은 기본 폭에서 앞 20자쯤만 보인다 — 중요한 말을 앞에
 
+            using var alive = LongWork.Start();
             var progress = new Progress<PageProgress>(p =>
             {
                 var hit = edited.FirstOrDefault(x => string.Equals(x.Row.Path, p.File, StringComparison.OrdinalIgnoreCase));
@@ -811,6 +848,7 @@ public partial class MainWindow
                 }
                 row.Stage = p.Stage;
                 if (p.Percent >= 0) row.Percent = p.Percent;   // 경고 보고(-1)는 진행률을 건드리지 않는다
+                alive.Report(edited.Average(x => finished.Contains(x.Row) ? 100 : x.Row.Percent) / 100);
                 if (p.Done)
                 {
                     // 행의 Done은 건드리지 않는다 — '이번 [시작]이 끝낸 장'이라는 뜻이라, 지난 작업의 결과물을 고쳐 돌린 장을 Done으로 올리면 다음 [시작]이 그 장을 건너뛴다(낱장 [지우기]도 올리지 않는다)
@@ -864,7 +902,8 @@ public partial class MainWindow
 
     /// <summary>고른 원고의 결과 창을 엶 (결과 파일이 없으면 원본을 엶, 창에서 놓친 검열을 직접 지울 수 있음)</summary>
     /// <param name="row">열 행 (null이면 첫 행)</param>
-    private void OpenResultFor(FileRow? row)
+    /// <param name="onRetouch">손질 탭부터 열지 (다시 그린 자리 고르기)</param>
+    private void OpenResultFor(FileRow? row, bool onRetouch = false)
     {
         row ??= _rows.FirstOrDefault();
         if (row == null)
@@ -898,7 +937,7 @@ public partial class MainWindow
             isJobRunning: () => _cts != null,
             canRerenderEdited: true,
             inJob: f => _jobFiles?.Contains(f) == true,
-            isPartial: f => _rows.Any(r => r.DecensorOnly && string.Equals(r.Path, f, StringComparison.OrdinalIgnoreCase))) { Owner = this };
+            isPartial: f => _rows.Any(r => r.DecensorOnly && string.Equals(r.Path, f, StringComparison.OrdinalIgnoreCase))) { Owner = this, StartOnRetouch = onRetouch };
         win.ShowDialog();
 
         // 창에서 고친 내용이 목록에도 보이게 창이 저장하거나 다시 돌린 행만 결과물로 다시 읽음
@@ -926,9 +965,14 @@ public partial class MainWindow
         => OpenResultFor(FileList.SelectedItem as FileRow);
 
     /// <summary>[설정] 단추: 설정 창을 열고, 닫으면 바뀐 설정을 스위치·배지에 반영함</summary>
-    private void BtnSettings_Click(object sender, RoutedEventArgs e)
+    private void BtnSettings_Click(object sender, RoutedEventArgs e) => OpenSettings();
+
+    /// <summary>입력: 처음 보일 탭 (안 주면 첫 탭) / 기능: 설정 창을 열고, 닫으면 바뀐 설정을 스위치·배지에 반영함</summary>
+    private void OpenSettings(int tab = 0)
     {
-        new SettingsWindow { Owner = this }.ShowDialog();
+        var window = new SettingsWindow { Owner = this };
+        window.SettingsTabs.SelectedIndex = tab;
+        window.ShowDialog();
         RefreshSfxLauncher();   // 풍선 밖 효과음 방식이 바뀌었을 수 있음
         // 설정 창에서 토글·검열 모드·구성요소가 바뀌었을 수 있다
         var s = App.Settings;
@@ -936,6 +980,7 @@ public partial class MainWindow
         SwDecensor.IsChecked = s.EnableDecensor;
         SwTranslate.IsChecked = s.EnableTranslate;
         RefreshComfyBadges();
+        RefreshGalleryButton();
         NoteSettingsApplyNextJob();
     }
 

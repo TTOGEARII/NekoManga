@@ -55,11 +55,11 @@ internal static class LateBlocks
     private const string VoiceKana = "あいうえおんはひふへほ";
 
     /// <summary>늦은 단계를 돌지 정함</summary>
-    /// <remarks>효과음 표시를 부탁하는 작업만. 채색·글자 자리 다시 그리기는 다른 자리까지 바뀌어 안 돎. NEKO_LATE=0이면 끔</remarks>
+    /// <remarks>효과음 표시를 부탁하는 작업만. 채색은 다른 자리까지 바뀌어 안 돎. NEKO_LATE=0이면 끔</remarks>
     /// <param name="llm">번역기가 LLM인지</param>
     /// <returns>돌면 true</returns>
     internal static bool On(AppSettings s, bool llm) =>
-        EmbeddedTranslator.MarksSfx(s, llm) && !s.EnableAutoColor && !s.TextRegen && Environment.GetEnvironmentVariable("NEKO_LATE") != "0";
+        EmbeddedTranslator.MarksSfx(s, llm) && !s.EnableAutoColor && Environment.GetEnvironmentVariable("NEKO_LATE") != "0";
 
     /// <summary>글이 목소리(신음·숨·감탄) 꼴인지 봄</summary>
     /// <remarks>가타카나·다른 자음 소리는 효과음일 수 있어 안 봄</remarks>

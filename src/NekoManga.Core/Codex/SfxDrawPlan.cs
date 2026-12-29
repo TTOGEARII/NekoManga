@@ -66,7 +66,7 @@ internal static class SfxDrawPlan
     {
         double ratio = (double)w / h;
         if (!double.IsFinite(ratio) || Math.Min(w, h) <= 0 || ratio > 3 || ratio < 1.0 / 3)
-            throw new SfxDrawException(Loc.T("효과음 그림 자리를 3:1 안으로 나눠 줘냥."));
+            throw new SfxDrawException(Loc.T("그림 자리를 3:1 안으로 나눠 줘냥."));
         double target = Math.Min(MaxArea, Math.Max(MinArea, (double)w * h * 1.21));
         (int W, int H)? best = null;
         double bestCost = double.MaxValue;
@@ -78,7 +78,7 @@ internal static class SfxDrawPlan
                 double cost = Math.Abs(Math.Log((double)width / height / ratio)) * 5 + Math.Abs(Math.Log(area / target));
                 if (cost < bestCost) (best, bestCost) = ((width, height), cost);
             }
-        return best ?? throw new SfxDrawException(Loc.T("받을 수 있는 효과음 그림 크기를 못 정했다냥."));
+        return best ?? throw new SfxDrawException(Loc.T("받을 수 있는 그림 크기를 못 정했다냥."));
     }
 
     /// <summary>효과음 캔버스의 긴 변 한도 (짧은 변의 몇 배 — Carrot의 3:1)</summary>

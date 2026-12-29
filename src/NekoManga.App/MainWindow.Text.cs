@@ -73,8 +73,8 @@ public partial class MainWindow
     /// <summary>작업 끝 제목 걸음 — 끝난 쪽들의 자동 후보를 번역·그림·Codex 지우기로 넣음 (번역·그림 세션 하나씩, 결과 창·효과음 창·가리기 창이 열려 있으면 안 함)</summary>
     /// <param name="s">작업의 설정</param>
     /// <param name="pages">이번 작업이 끝낸 쪽 (실패한 쪽은 뺌)</param>
-    /// <returns>상태 줄에 붙일 글과 건너뛰었는지 (건너뛴 알림은 줄 앞에 둠), 보낼 제목이 없으면 null</returns>
-    private async Task<(string Note, bool Skipped)?> RunTitleAutoAsync(AppSettings s, IReadOnlyList<SfxPageRef> pages, CancellationToken ct)
+    /// <returns>상태 줄에 붙일 글, 건너뛰었는지 (건너뛴 알림은 줄 앞에 둠), 원문으로 남은 제목이 있어 볼 만한지. 보낼 제목이 없으면 null</returns>
+    private async Task<(string Note, bool Skipped, bool Look)?> RunTitleAutoAsync(AppSettings s, IReadOnlyList<SfxPageRef> pages, CancellationToken ct)
     {
         _titleWarnings = null;
         try
@@ -86,7 +86,7 @@ public partial class MainWindow
             if (TitleSkipNote(sends.Count) is { } skip)
             {
                 if (!ct.IsCancellationRequested) _titleWarnings = (Loc.T("제목 자동 번역"), skip, []);
-                return (skip, true);
+                return (skip, true, true);
             }
             TextRunOutcome outcome;
             _titleRunning = true;
@@ -108,10 +108,10 @@ public partial class MainWindow
             string note = TitleEndText(outcome);
             // 경고는 작업을 다 끝낸 뒤에 따로 보임 (멈췄으면 안 남김 — 창을 닫는 중일 수 있음)
             if (outcome.Warnings.Count > 0 && !ct.IsCancellationRequested) _titleWarnings = (Loc.F($"제목 번역 경고 {outcome.Warnings.Count}개"), note, outcome.Warnings);
-            return (note, false);
+            return (note, false, outcome.Stopped || outcome.Refused + outcome.Failed > 0);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return (Loc.T("제목 번역을 멈췄다냥 — 남은 제목은 🔊 창에서 보낼 수 있다냥"), false); }   // 멈춤은 알리기만 함 (작업 멈춤이 아님)
-        catch (Exception ex) { return (Loc.T("제목 자동 번역을 하지 못했다냥: ") + ex.Message, false); }   // 작업은 끝났으니 오류로 덮지 않음
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return (Loc.T("제목 번역을 멈췄다냥 — 남은 제목은 🔊 창에서 보낼 수 있다냥"), false, true); }   // 멈춤은 알리기만 함 (작업 멈춤이 아님)
+        catch (Exception ex) { return (Loc.T("제목 자동 번역을 하지 못했다냥: ") + ex.Message, false, true); }   // 작업은 끝났으니 오류로 덮지 않음
     }
 
     /// <summary>입력: 고른 제목 수 / 반환: 제목 걸음을 건너뛸 까닭의 알림 — 결과 창·가리기 창·효과음 창(후보를 읽는 중도)이 열려 있으면, 아니면 null</summary>
@@ -142,25 +142,25 @@ public partial class MainWindow
     /// <summary>작업 끝 상태 줄에 붙일 제목 알림 — 로그인이 안 돼 원문으로 둔 제목 후보 수·다른 언어로 들어가 있는 제목·그림 속 글 수 (못 세면 안 붙임)</summary>
     /// <param name="s">작업의 설정</param>
     /// <param name="gate">작업 시작 때 정한 제목 자동 번역</param>
-    /// <returns>' · '로 이은 꼬리 글, 알릴 것이 없으면 빈 글</returns>
-    private async Task<string> JobTitleNotesAsync(AppSettings s, TitleGate gate)
+    /// <returns>알림 글들, 알릴 것이 없으면 빈 목록</returns>
+    private async Task<IReadOnlyList<string>> JobTitleNotesAsync(AppSettings s, TitleGate gate)
     {
         // 번역을 끈 작업은 끝난 제목을 얹지 않아 안 셈
-        if (!s.EnableTranslate) return "";
+        if (!s.EnableTranslate) return [];
         var pages = JobPages();
         string target = s.TranslateTarget;
         try
         {
             // 쪽마다 글 기록을 한 번만 읽음 (제목 후보는 로그인이 안 돼 자동으로 안 보낸 작업만 셈)
             var (waiting, other) = await Task.Run(() => TextSendRun.JobNotes(pages, target, gate == TitleGate.LoggedOut));
-            string notes = "";
+            var notes = new List<string>();
             // 로그인이 안 돼 원문으로 둔 제목 후보 — 이번 작업의 제목은 창에서 보냄 (다음 작업부터 자동)
-            if (waiting > 0) notes += " · " + Loc.F($"제목 후보 {waiting}개는 원문으로 뒀다냥 — ChatGPT에 로그인하면 다음 작업부터 자동으로 넣는다냥 (⚙ 설정 → 💬 번역 → ChatGPT 계정), 이번 제목은 🔊 창에서 보내 줘냥");
+            if (waiting > 0) notes.Add(Loc.F($"제목 후보 {waiting}개는 원문으로 뒀다냥 — ChatGPT에 로그인하면 다음 작업부터 자동으로 넣는다냥 (⚙ 설정 → ✨ 추가 기능 → ChatGPT 계정), 이번 제목은 🔊 창에서 보내 줘냥"));
             // 지금 목표 언어와 다른 언어로 끝난 제목·그림 속 글
-            if (other > 0) notes += " · " + Loc.F($"제목·그림 속 글 {other}개가 다른 언어로 들어가 있다냥 — 🔊 창에서 다시 보내 줘냥");
+            if (other > 0) notes.Add(Loc.F($"제목·그림 속 글 {other}개가 다른 언어로 들어가 있다냥 — 🔊 창에서 다시 보내 줘냥"));
             return notes;
         }
-        catch (Exception) { return ""; }   // 세지 못하면 알리지 않음
+        catch (Exception) { return []; }   // 세지 못하면 알리지 않음
     }
 
     /// <summary>멈춤·오류로 끝난 작업의 꼬리 글 — 끝난 쪽에서 고른 자동 제목이 원문으로 남은 수 (자동이 아니거나 창을 닫는 중이거나 못 세면 빈 글)</summary>

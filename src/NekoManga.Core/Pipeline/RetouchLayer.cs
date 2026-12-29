@@ -23,7 +23,7 @@ public sealed class RetouchLayer : IDisposable
     private readonly Mat _base;   // 빌린 것 (해제 안 함)
     private readonly Mat? _plain; // 효과음 패치 없는 바탕 (빌린 것, 없으면 Measure = View)
     private readonly int _w, _h;
-    private readonly List<(Rect At, Mat Before)> _undo = [], _redo = [];
+    private readonly List<(Rect At, Mat Before, object? Tag)> _undo = [], _redo = [];
     private long _historyBytes;
 
     // 긋는 중인 획
@@ -392,21 +392,70 @@ public sealed class RetouchLayer : IDisposable
     /// <param name="patchBgr">얹을 그림 (BGR, at 크기)</param>
     /// <param name="alpha">얹을 알파 (8U, at 크기)</param>
     /// <param name="at">얹을 자리 (그림 안)</param>
+    /// <param name="tag">걸음에 달아 둘 것 (<see cref="Moved"/>)</param>
     /// <returns>바뀐 자리, 알파가 전부 0이면 빈 Rect</returns>
     /// <exception cref="ArgumentException">크기·채널이 안 맞거나 자리가 그림 밖</exception>
-    public unsafe Rect ApplyPatch(Mat patchBgr, Mat alpha, Rect at)
+    public unsafe Rect ApplyPatch(Mat patchBgr, Mat alpha, Rect at, object? tag = null)
     {
         if (patchBgr.Type() != MatType.CV_8UC3 || alpha.Type() != MatType.CV_8UC1 || patchBgr.Size() != at.Size || alpha.Size() != at.Size
             || at.X < 0 || at.Y < 0 || at.Right > _w || at.Bottom > _h || at.Width <= 0 || at.Height <= 0)
             throw new ArgumentException("patch (BGR) and alpha (8-bit) must match a rect inside the image");   // loc:none
         if (InStroke) EndStroke();
         if (Cv2.CountNonZero(alpha) == 0) return default;
-        PushUndo(at);
+        PushUndo(at, tag);
         for (int y = 0; y < at.Height; y++)
         {
             byte* a = (byte*)alpha.Ptr(y).ToPointer(), c = (byte*)patchBgr.Ptr(y).ToPointer(), l = (byte*)Layer.Ptr(at.Y + y).ToPointer() + at.X * 4;
             for (int x = 0; x < at.Width; x++, c += 3, l += 4)
                 if (a[x] != 0) Over(l, c[0], c[1], c[2], a[x]);
+        }
+        Recompose(at);
+        return at;
+    }
+
+    /// <summary>레이어의 그 픽셀들을 비움 (한 걸음) — 밑의 그림이 다시 보임</summary>
+    /// <param name="mask">비울 픽셀 (8U, at 크기)</param>
+    /// <param name="at">자리 (그림 안)</param>
+    /// <returns>바뀐 자리, 이미 비었으면 빈 Rect</returns>
+    /// <exception cref="ArgumentException">크기가 안 맞거나 자리가 그림 밖</exception>
+    public Rect ClearAt(Mat mask, Rect at, object? tag = null)
+    {
+        if (mask.Type() != MatType.CV_8UC1 || mask.Size() != at.Size || at.X < 0 || at.Y < 0 || at.Right > _w || at.Bottom > _h || at.Width <= 0 || at.Height <= 0)
+            throw new ArgumentException("mask (8-bit) must match a rect inside the image");   // loc:none
+        if (InStroke) EndStroke();
+        using var part = new Mat(Layer, at);
+        using (var painted = part.ExtractChannel(3))
+        {
+            Cv2.BitwiseAnd(painted, mask, painted);
+            if (Cv2.CountNonZero(painted) == 0) return default;
+        }
+        PushUndo(at, tag);
+        part.SetTo(Scalar.All(0), mask);
+        Recompose(at);
+        return at;
+    }
+
+    /// <summary>레이어의 그 자리에서 아직 from인 픽셀만 to로 바꿈 (한 걸음) — 식자 탭의 되돌리기가 함께 바꾼 손질을 되돌릴 때 씀. 그 뒤에 칠한 것은 남음</summary>
+    /// <param name="from">그 자리의 앞 조각 (BGRA, at 크기)</param>
+    /// <param name="to">바꿔 넣을 조각 (BGRA, at 크기)</param>
+    /// <param name="at">자리 (그림 안)</param>
+    /// <param name="tag">걸음에 달아 둘 것 (<see cref="Moved"/>)</param>
+    /// <returns>바뀐 자리</returns>
+    /// <exception cref="ArgumentException">크기·꼴이 안 맞거나 자리가 그림 밖</exception>
+    public Rect Swap(Mat from, Mat to, Rect at, object? tag = null)
+    {
+        if (from.Type() != MatType.CV_8UC4 || from.Size() != at.Size || to.Type() != MatType.CV_8UC4 || to.Size() != at.Size
+            || at.X < 0 || at.Y < 0 || at.Right > _w || at.Bottom > _h || at.Width <= 0 || at.Height <= 0)
+            throw new ArgumentException("pieces (BGRA) must match a rect inside the image");   // loc:none
+        if (InStroke) EndStroke();
+        PushUndo(at, tag);
+        using (var part = new Mat(Layer, at))
+        using (var diff = new Mat())
+        using (var same = new Mat())
+        {
+            Cv2.Absdiff(part, from, diff);
+            Cv2.InRange(diff, Scalar.All(0), Scalar.All(0), same);
+            to.CopyTo(part, same);
         }
         Recompose(at);
         return at;
@@ -432,6 +481,9 @@ public sealed class RetouchLayer : IDisposable
         return painted;
     }
 
+    /// <summary>방금 되돌리거나 다시 한 걸음 — 달려 있던 것·자리·그 앞의 레이어 조각 (빌려 줌: 다음 걸음까지만). 옮긴 것이 없거나 그 뒤에 새로 칠했으면 null</summary>
+    public (object? Tag, Rect At, Mat Before)? Moved { get; private set; }
+
     /// <summary>한 걸음 되돌림</summary>
     /// <returns>바뀐 자리, 되돌릴 것이 없으면 빈 Rect</returns>
     public Rect Undo() => Step(_undo, _redo);
@@ -441,30 +493,33 @@ public sealed class RetouchLayer : IDisposable
     public Rect Redo() => Step(_redo, _undo);
 
     /// <summary>한쪽 기록의 마지막 조각을 되돌리고 지금 조각을 다른 쪽에 넘김</summary>
-    private Rect Step(List<(Rect At, Mat Before)> from, List<(Rect At, Mat Before)> to)
+    private Rect Step(List<(Rect At, Mat Before, object? Tag)> from, List<(Rect At, Mat Before, object? Tag)> to)
     {
+        Moved = null;
         if (InStroke || from.Count == 0) return default;
-        var (at, saved) = from[^1];
+        var (at, saved, tag) = from[^1];
         from.RemoveAt(from.Count - 1);
         using (var part = new Mat(Layer, at))
         {
-            to.Add((at, part.Clone()));
+            to.Add((at, part.Clone(), tag));
             saved.CopyTo(part);
         }
+        Moved = (tag, at, to[^1].Before);
         saved.Dispose();
         Recompose(at);
         return at;
     }
 
     /// <summary>그 자리 조각을 되돌리기 기록에 쌓음 (다시 실행 기록은 버림)</summary>
-    private void PushUndo(Rect at)
+    private void PushUndo(Rect at, object? tag = null)
     {
-        foreach (var (_, patch) in _redo) { _historyBytes -= Bytes(patch); patch.Dispose(); }
+        Moved = null;
+        foreach (var (_, patch, _) in _redo) { _historyBytes -= Bytes(patch); patch.Dispose(); }
         _redo.Clear();
         using (var part = new Mat(Layer, at))
         {
             var kept = part.Clone();
-            _undo.Add((at, kept));
+            _undo.Add((at, kept, tag));
             _historyBytes += Bytes(kept);
         }
         while (_undo.Count > 1 && (_undo.Count > MaxSteps || _historyBytes > MaxUndoBytes))
@@ -503,8 +558,8 @@ public sealed class RetouchLayer : IDisposable
         Layer.Dispose();
         _start?.Dispose();
         _alpha?.Dispose();
-        foreach (var (_, patch) in _undo) patch.Dispose();
-        foreach (var (_, patch) in _redo) patch.Dispose();
+        foreach (var (_, patch, _) in _undo) patch.Dispose();
+        foreach (var (_, patch, _) in _redo) patch.Dispose();
         _undo.Clear(); _redo.Clear();
     }
 }

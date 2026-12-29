@@ -16,7 +16,7 @@ public static class CodexAuth
     public static bool IsExpired(string? text) => !string.IsNullOrEmpty(text) && Expired.IsMatch(text);
 
     /// <summary>만료·취소 안내 (Carrot 글을 NekoManga 메뉴 경로로)</summary>
-    public static string ExpiredMessage => Loc.T("Codex 로그인이 만료됐거나 취소됐다냥. ⚙ 설정 → 💬 번역 → ChatGPT 계정에서 다시 로그인해 줘냥.");
+    public static string ExpiredMessage => Loc.T("Codex 로그인이 만료됐거나 취소됐다냥. ⚙ 설정 → ✨ 추가 기능 → ChatGPT 계정에서 다시 로그인해 줘냥.");
 
     /// <summary>Carrot이 아는 추론 강도 (나머지는 뺌)</summary>
     private static readonly string[] KnownEfforts = ["none", "low", "medium", "high", "xhigh", "max", "ultra"];

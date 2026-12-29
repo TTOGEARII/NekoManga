@@ -173,6 +173,34 @@ public interface IChatModel
     Task<string> AskAsync(string system, string user, int maxTokens, CancellationToken ct);
 }
 
+/// <summary>번역 요청에 글과 함께 딸려 보낸 것 — 서비스가 거절하면 하나씩 빼 봄</summary>
+/// <param name="Image">쪽 그림</param>
+/// <param name="ThinkingOff">추론 끄기</param>
+/// <param name="Extra">서비스별 값</param>
+internal readonly record struct RequestParts(bool Image, bool ThinkingOff, bool Extra)
+{
+    /// <summary>거절당한 요청에서 다음에 보내 볼 꼴을 정함</summary>
+    /// <remarks>답이 그림을 말하면 그림부터 뺌. 까닭을 안 적은 400은 추론 끄기·서비스별 값을 먼저 빼 보고, 그래도 안 되면 그 둘을 되살리고 그림을 뺌
+    /// (그림 탓인데 추론이 켜진 채 남아 작업 내내 느려지지 않게). 그림은 한 번 빼면 되살리지 않아 되풀이가 끝남</remarks>
+    /// <param name="first">처음 보낸 꼴</param>
+    /// <param name="status">HTTP 상태 코드</param>
+    /// <param name="body">응답 본문</param>
+    /// <param name="model">모델 이름 (이름 속의 vision을 그림 얘기로 안 읽게)</param>
+    /// <returns>다음 꼴, 빼 볼 것이 없으면 null</returns>
+    public RequestParts? Without(RequestParts first, int status, string body, string model)
+    {
+        bool imageMaybe = Image && LlmRefusal.RefusesImage(status, body, model);
+        if (imageMaybe && LlmRefusal.SaysImage(body, model)) return first with { Image = false };
+        // 모델이 없다는 답에는 다시 안 보냄, 서비스별 값은 내용 거절이면 안 뺌
+        if (status == 400 && !LlmRefusal.IsModelMissing(400, body))
+        {
+            if (ThinkingOff) return this with { ThinkingOff = false };
+            if (Extra && !LlmRefusal.IsContentBlock(400, body)) return this with { Extra = false };
+        }
+        return imageMaybe ? first with { Image = false } : null;
+    }
+}
+
 /// <summary>OpenAI 호환 chat API를 쓰는 LLM 번역기 (DeepSeek·Grok·Ollama·무료 서비스). 한 쪽의 풍선을 번호로 묶어 한 번에 번역하고 번호로 되돌림</summary>
 /// <remarks>추론 모델은 추론 토큰도 max_tokens에 들어가서 상한이 작으면 추론만 하다 끊겨(finish_reason=length) 본문이 빔 → 원문이 그대로 들어감.
 /// 대책: ① DeepSeek은 thinking을 끔 ② 상한을 넉넉히 ③ 그래도 비면 상한을 키워 한 번 더 ④ 끝내 못 받은 줄은 Google로 메움</remarks>
@@ -180,8 +208,17 @@ public interface IChatModel
 /// <param name="disableThinking">true면 thinking을 끄는 파라미터를 같이 보냄</param>
 /// <param name="timeout">요청 제한 시간. null이면 번역 150초·화 전체 검수 300초</param>
 /// <param name="local">true면 내 PC에서 도는 서버 (Ollama). 연결·HTTP 오류의 안내가 달라짐</param>
-public class LlmTranslator(string endpoint, string apiKey, string model, string engineName, bool disableThinking = false, TimeSpan? timeout = null, bool local = false) : ITranslator, IChatModel
+public class LlmTranslator(string endpoint, string apiKey, string model, string engineName, bool disableThinking = false, TimeSpan? timeout = null, bool local = false) : ITranslator, IChatModel, ITranslationReport
 {
+    /// <summary>알릴 곳 (진행 줄) — 쪽 그림을 못 읽는 모델일 때 한 번</summary>
+    public Action<string>? Notify { get; set; }
+    /// <summary>쪽 그림을 못 읽는다는 답을 받았는지 (이 번역기의 수명 = 작업 동안 글만 보냄)</summary>
+    internal bool ImageRefused { get; private set; }
+
+    public bool NeedsALook => ImageRefused;
+
+    public string? Summary() => ImageRefused ? Loc.F($"{engineName}의 모델이 쪽 그림을 읽지 못해 글만 보냈다냥") : null;
+
     /// <summary>번역 요청의 제한 시간</summary>
     internal TimeSpan RequestTimeout => timeout ?? Http.Timeout;
     /// <summary>429 뒤 다시 보내기 전에 쉬는 시간. null이면 서버가 알려 준 시간(Retry-After)이나 기본값 (시험에서는 0)</summary>
@@ -286,12 +323,24 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
         return end < 0 ? "" : content[(end + m.Groups[1].Length + 3)..].Trim();
     }
 
-    /// <summary>요청 본문에 서비스별 값을 더함 (거절당한 뒤로는 안 더함)</summary>
-    private JsonObject WithExtra(JsonObject body)
+    /// <summary>요청 본문에 서비스별 값을 더함</summary>
+    private JsonObject WithExtra(JsonObject body, bool on)
     {
-        if (ExtraBody != null && !_extraRefused)
-            foreach (var (k, v) in ExtraBody) body[k] = v?.DeepClone();
+        if (on)
+            foreach (var (k, v) in ExtraBody!) body[k] = v?.DeepClone();
         return body;
+    }
+
+    /// <summary>이 번역기가 처음 보낼 꼴 (거절당했던 것은 뺌)</summary>
+    private RequestParts FirstParts(bool image) => new(image && !ImageRefused, disableThinking, ExtraBody != null && !_extraRefused);
+
+    /// <summary>빼고 보내서 답을 받은 것은 이 번역기의 수명(= 작업) 동안 안 보냄 — 빼도 안 됐으면 그 탓이 아니라 아무것도 안 적음</summary>
+    private void Learn(RequestParts first, RequestParts sent)
+    {
+        if (first.Extra && !sent.Extra) _extraRefused = true;
+        if (!first.Image || sent.Image) return;
+        ImageRefused = true;
+        Notify?.Invoke(Loc.F($"{engineName}의 모델이 쪽 그림을 읽지 못해 이번 작업은 글만 보낸다냥"));
     }
 
     /// <summary>내 PC의 서버에 연결이 안 될 때의 화면 글</summary>
@@ -325,17 +374,18 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
         var places = options.Places is { } all && all.Count == texts.Count ? nonEmpty.Select(x => all[x.i]).ToList() : null;
         if (places == null && options.Places != null) options = options with { Places = null };   // 프롬프트의 자리 설명도 뺌
         var numbered = BuildUserText(nonEmpty.Select(x => x.t).ToList(), places);
-        var sys = BuildSystemPrompt(srcName, tgtName, options);
 
         // 본문은 수백 토큰이지만 추론 모델은 추론 토큰도 쓰므로 넉넉히 잡고, 모자라면 키워서 한 번 더
         int maxTokens = Probe ? ProbeMaxTokens : Math.Clamp(1024 + nonEmpty.Count * 200, 2048, 8192);
-        bool thinkingOff = disableThinking;
+        var first = FirstParts(options.PageImage != null);
+        var sent = first;
         string[] parsed = new string[nonEmpty.Count];
         bool timedOut = false;
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            bool extraSent = ExtraBody != null && !_extraRefused;
-            var body = WithExtra(BuildRequestBody(model, sys, numbered, maxTokens, thinkingOff, options.PageImage));
+            var asked = sent.Image ? options : options with { PageImage = null };
+            var sys = BuildSystemPrompt(srcName, tgtName, asked);   // 그림을 빼면 지시문의 그림 얘기도 빠짐
+            var body = WithExtra(BuildRequestBody(model, sys, numbered, maxTokens, sent.ThinkingOff, asked.PageImage), sent.Extra);
 
             HttpResponseMessage resp;
             try
@@ -364,19 +414,17 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
             var text = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
             {
-                // thinking 파라미터를 모르는 모델이면 그것 없이 한 번 더
-                bool retriable = (int)resp.StatusCode == 400 && !LlmRefusal.IsModelMissing(400, text);   // 모델이 없다는 답에는 다시 안 보냄
-                if (thinkingOff && retriable) { thinkingOff = false; continue; }
-                // 서비스별 값을 모르는 모델이면 그것 없이 한 번 더 (내용 거절은 아님)
-                if (extraSent && retriable && !LlmRefusal.IsContentBlock(400, text)) { _extraRefused = true; continue; }
-                // 그림을 못 받는 모델임. 그림 없이 몰래 다시 보내지 않음 (고른 대로 안 된 걸 사용자가 알아야 함)
-                if (options.PageImage != null && (int)resp.StatusCode == 400)
-                    throw new InvalidOperationException(Loc.F($"{engineName}가 쪽 그림을 받지 못했다냥 (HTTP 400) — 그림을 읽는 모델이 아니면 설정 → 번역 지침에서 '쪽 그림도 같이 보낸다'를 꺼 줘냥."));
-                throw HttpError((int)resp.StatusCode, text, LlmFailure.RetryAfterOf(resp));
+                // 딸려 보낸 것을 모르는 모델이면 하나씩 빼고 다시 물음 (그 쪽이 통째로 실패하지 않게)
+                if (sent.Without(first, (int)resp.StatusCode, text, model) is not { } next)
+                    throw HttpError((int)resp.StatusCode, text, LlmFailure.RetryAfterOf(resp));
+                sent = next;
+                attempt--;   // 뺄 것을 가리는 되물음은 횟수에 안 셈
+                continue;
             }
 
             var (content, finish) = ReadAnswer((int)resp.StatusCode, text);
-            parsed =ParseNumbered(content, nonEmpty.Count);
+            if (sent != first) { Learn(first, sent); first = sent; }
+            parsed = ParseNumbered(content, nonEmpty.Count);
             // NEKO_TRANSLATE_DBG=<파일>이면 보낸 지시문·글과 받은 답을 그대로 적음 (프롬프트 고칠 때 확인용)
             if (Environment.GetEnvironmentVariable("NEKO_TRANSLATE_DBG") is { Length: > 0 } dbg)
                 try { File.AppendAllText(dbg, $"=== {engineName} {model} (attempt {attempt}, finish {finish})\n--- system\n{sys}\n--- user\n{numbered}\n--- answer\n{content}\n\n"); } catch { }   // loc:none
@@ -423,11 +471,12 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
     /// <returns>답의 본문</returns>
     public async Task<string> AskAsync(string system, string user, int maxTokens, CancellationToken ct)
     {
-        bool thinkingOff = disableThinking, resent = false, grown = false;
+        bool resent = false, grown = false;
+        var first = FirstParts(image: false);
+        var sent = first;
         while (true)
         {
-            bool extraSent = ExtraBody != null && !_extraRefused;
-            var body = WithExtra(BuildRequestBody(model, system, user, maxTokens, thinkingOff, null));
+            var body = WithExtra(BuildRequestBody(model, system, user, maxTokens, sent.ThinkingOff, null), sent.Extra);
             HttpResponseMessage resp;
             try
             {
@@ -451,12 +500,14 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
             var text = await resp.Content.ReadAsStringAsync(ct);
             if (!resp.IsSuccessStatusCode)
             {
-                bool retriable = (int)resp.StatusCode == 400 && !LlmRefusal.IsModelMissing(400, text);   // 모델이 없다는 답에는 다시 안 보냄
-                if (thinkingOff && retriable) { thinkingOff = false; continue; }   // thinking을 모르는 모델이면 끄고 다시
-                if (extraSent && retriable && !LlmRefusal.IsContentBlock(400, text)) { _extraRefused = true; continue; }   // 서비스별 값도 같음
-                throw HttpError((int)resp.StatusCode, text, LlmFailure.RetryAfterOf(resp));
+                // 추론 끄기·서비스별 값을 모르는 모델이면 빼고 다시
+                if (sent.Without(first, (int)resp.StatusCode, text, model) is not { } next)
+                    throw HttpError((int)resp.StatusCode, text, LlmFailure.RetryAfterOf(resp));
+                sent = next;
+                continue;
             }
             var (content, finish) = ReadAnswer((int)resp.StatusCode, text);
+            Learn(first, sent);
             if (Environment.GetEnvironmentVariable("NEKO_TRANSLATE_DBG") is { Length: > 0 } dbg)
                 try { File.AppendAllText(dbg, $"=== {engineName} {model} (ask, max {maxTokens}, finish {finish})\n--- system\n{system}\n--- user\n{user}\n--- answer\n{content}\n\n"); } catch { }   // loc:none
             // 답이 길이로 끊김: 상한을 한 번 키워 다시 묻고, 또 끊기면 던짐

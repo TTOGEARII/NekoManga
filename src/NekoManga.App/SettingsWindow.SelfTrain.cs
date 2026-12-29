@@ -72,6 +72,7 @@ public partial class SettingsWindow
             if (await tr.EngineBusyAsync() is { } busy) shown = busy;
             else
             {
+                using var alive = LongWork.Start();   // 수십 분 걸리니 PC를 깨워 둠
                 var r = await tr.TrainAsync(status, _trainCts.Token);
                 shown = r.Ok ? ResultText(r) : Loc.T("학습 실패: ") + r.Error + Loc.F($"\n(로그: {tr.LogPath})");
             }

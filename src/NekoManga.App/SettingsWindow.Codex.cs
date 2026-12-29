@@ -173,6 +173,7 @@ public partial class SettingsWindow
         TxtCodexPanel.Text = string.Join("\n", lines);
         TxtCodexPanel.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         FillCodexModels(st);
+        RefreshFeatures();   // 계정이 드는 기능들의 줄도 따라감
     }
 
     /// <summary>모델·강도 칸 — 로그인됐고 목록이 있을 때만, 저장값이 목록에 없으면 흐린 첫 항목 + 경고</summary>

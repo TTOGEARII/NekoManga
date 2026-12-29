@@ -86,6 +86,21 @@ public class RotatingCoolDownTests
         Assert.Contains("A로 돌아왔다냥", notes);
         Assert.Contains("잠깐 쉰 서비스: A 1번", r.Summary());
         Assert.DoesNotContain("빠진 서비스", r.Summary());
+        Assert.False(r.NeedsALook);                          // 다 옮겼으면 쉰 것은 볼 일이 아님
+    }
+
+    [Fact]
+    public async Task EveryServiceOnlyRested_AndNothingWasTranslated_NeedsALook()
+    {
+        // 요약이 '옮긴 줄 없음'인데 잘됐다는 표시로 뜨지 않게
+        var a = new Service("A").Busy(20);
+        var (r, _, _) = Make(a);
+
+        Assert.Equal([""], await Ask(r));                   // 기다려 봐도 막혀 원문으로 둔 줄
+
+        Assert.Contains("옮긴 줄 없음", r.Summary());
+        Assert.DoesNotContain("빠진 서비스", r.Summary());
+        Assert.True(r.NeedsALook);
     }
 
     [Fact]

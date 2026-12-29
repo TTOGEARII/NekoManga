@@ -28,7 +28,10 @@
                 <!-- 작가 폴더 창 (MainWindow.Artist.cs)의 들머리: 아래 바에 두면 상태 글 자리가 없어져 여기에 둠 -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <ui:Button x:Name="BtnArtist" Content="🗂 작가 폴더" Click="BtnArtist_Click" Padding="10,3" FontSize="12" VerticalAlignment="Center"
-                               ToolTip="작가 폴더를 고르면 섞여 있는 작품을 언어로 나눠 옮긴다냥 (시험 중)"/>
+                               ToolTip="작가 폴더를 고르면 섞여 있는 작품을 언어로 나눠 옮기고, 미번역 작품을 차례로 번역한다냥"/>
+                    <!-- 갤러리 창 (MainWindow.Gallery.cs): 설정에서 켰을 때만 보임 -->
+                    <ui:Button x:Name="BtnGallery" Content="🔎 갤러리" Click="BtnGallery_Click" Padding="10,3" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+                               ToolTip="갤러리 사이트에서 작품을 찾아 받고 바로 번역한다냥"/>
                     <TextBlock x:Name="TxtVersion" VerticalAlignment="Center" Margin="8,0"
                                Foreground="{DynamicResource NekoHint}" FontSize="12"/>
                 </StackPanel>
@@ -138,7 +141,42 @@
 
         <!-- 파일 목록 / 드롭존 -->
         <Grid Grid.Row="2" Margin="16,8">
-            <Border x:Name="DropHint" Background="{DynamicResource NekoCard}"
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <!-- 작업 끝 요약 (MainWindow.Summary.cs): 무엇이 됐고 무엇이 왜 안 됐는지, 새 작업을 시작하거나 목록이 바뀌면 사라짐 -->
+            <Border x:Name="BoxSummary" Visibility="Collapsed" Margin="0,0,0,8" Background="{DynamicResource NekoCard}"
+                    BorderBrush="{DynamicResource NekoStroke}" BorderThickness="2">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Background="{DynamicResource NekoStroke}" Padding="10,3,4,3">
+                        <DockPanel>
+                            <Button x:Name="BtnSummaryClose" DockPanel.Dock="Right" Click="BtnSummaryClose_Click" ToolTip="요약 닫기" Cursor="Hand">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border Background="Transparent" Padding="8,1"><TextBlock Text="✕" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource NekoBg}"/></Border>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                            <TextBlock Text="작업 요약" FontWeight="Bold" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource NekoBg}"/>
+                        </DockPanel>
+                    </Border>
+                    <ScrollViewer MaxHeight="168" VerticalScrollBarVisibility="Auto" Padding="0,4">
+                        <ItemsControl x:Name="ListSummary" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="10,3,10,3">
+                                        <TextBlock Text="{Binding Mark}" Foreground="{Binding MarkBrush}" FontWeight="Bold" Width="26" VerticalAlignment="Top"/>
+                                        <ui:Button DockPanel.Dock="Right" Content="{Binding GoText}" Visibility="{Binding GoVisible}" Click="SummaryGo_Click" Padding="10,2" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Top"/>
+                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" Foreground="{DynamicResource NekoText}"/>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+            <Border x:Name="DropHint" Grid.Row="1" Background="{DynamicResource NekoCard}"
                     BorderBrush="{DynamicResource NekoStroke}" BorderThickness="2"
                     CornerRadius="0" Visibility="Visible">
                 <Grid>
@@ -159,7 +197,7 @@
             </Border>
 
             <!-- 목록(썸네일 포함) + 고른 장의 큰 미리보기 -->
-            <Grid x:Name="ListPane" Visibility="Collapsed">
+            <Grid x:Name="ListPane" Grid.Row="1" Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" MinWidth="420"/>
                     <ColumnDefinition Width="Auto"/>
@@ -183,7 +221,14 @@
                                 </GridViewColumn.CellTemplate>
                             </GridViewColumn>
                             <GridViewColumn Header="파일" Width="190" DisplayMemberBinding="{Binding Label}"/>
-                            <GridViewColumn Header="상태" Width="190" DisplayMemberBinding="{Binding Stage}"/>
+                            <GridViewColumn Header="상태" Width="190">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <!-- 실패한 까닭은 길어서 잘림: 올리면 전체가 보임 -->
+                                        <TextBlock Text="{Binding Stage}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Stage}"/>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
                             <GridViewColumn Header="진행" Width="100">
                                 <GridViewColumn.CellTemplate>
                                     <DataTemplate>
@@ -264,6 +309,8 @@
                                 <!-- 화 전체 검수 (MainWindow.ReviewSheet.cs → ChapterReview) -->
                                 <MenuItem Header="화 전체 검수 (LLM 번역기)" Click="ChapterReview_Click"
                                           ToolTip="목록의 장 전부를 한 화로 보고 원문과 번역을 번역기에 통째로 보낸다냥. 이름·용어 표기와 말투가 쪽마다 흔들린 줄만 고쳐 다시 식자한다냥"/>
+                                <MenuItem Header="검수가 고친 줄 보기…" Click="Reviewed_Click"
+                                          ToolTip="화 전체 검수가 고친 줄을 전·후로 보고, 마음에 안 드는 줄은 전의 글로 되돌린다냥"/>
                             </ContextMenu>
                         </ui:Button.ContextMenu>
                     </ui:Button>

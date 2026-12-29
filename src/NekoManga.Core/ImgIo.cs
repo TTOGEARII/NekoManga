@@ -39,9 +39,12 @@ public static class ImgIo
     /// <param name="path">이미지 파일 경로</param>
     /// <returns>이미지. 못 읽으면 빈 Mat (0바이트·깨진 파일·코덱 없는 형식)</returns>
     /// <remarks>파일이 없거나 안 열리면(잠김·권한) 예외를 그대로 던짐 (Cv2.ImRead와 다름)</remarks>
-    public static Mat Read(string path, ImreadModes mode = ImreadModes.Color)
+    public static Mat Read(string path, ImreadModes mode = ImreadModes.Color) => Decode(File.ReadAllBytes(path), mode);
+
+    /// <summary>그림 파일의 바이트를 풂</summary>
+    /// <returns>이미지. 못 풀면 빈 Mat (0바이트·깨진 바이트·코덱 없는 형식)</returns>
+    public static Mat Decode(byte[] bytes, ImreadModes mode = ImreadModes.Color)
     {
-        var bytes = File.ReadAllBytes(path);
         // 0바이트면 ImDecode가 던져서 호출부의 Empty() 판별을 못 거침 → 빈 Mat으로
         if (bytes.Length == 0) return new Mat();
         return Cv2.ImDecode(bytes, mode);

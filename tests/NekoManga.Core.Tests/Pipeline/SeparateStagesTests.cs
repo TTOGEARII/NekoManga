@@ -380,6 +380,7 @@ public class SeparateStagesTests
         var last = log.FinalOf(pages[1]);
         Assert.Null(last.Error);                       // 그 장의 실패가 아니다 — 결과물이 있다
         Assert.True(last.TranslateFailed);             // 메인 창이 '번역 실패로 검열 제거만 한 장'으로 센다(글이 아니라 표시로)
+        Assert.Contains("번역에 실패해", last.Warning);   // 요약이 까닭을 보임 (상태 글을 자르지 않고)
         Assert.Contains("⚠", last.Stage);
         var outPath = PipelineRunner.OutputPathFor(s, pages[1]);
         using (var result = ImgIo.Read(outPath))
@@ -709,6 +710,97 @@ public class SeparateStagesTests
         using (var second = Runner(s, t)) await Run(second, src);
 
         Assert.Equal("아", Assert.Single(LetterSidecar.Load(outPath)!.Blocks).Translation);
+    }
+
+    [Theory]
+    [InlineData(true, "ko")]
+    [InlineData(false, "ko")]   // 고친 번역 지키기를 꺼도: 손질 레이어의 원문은 늘 남음
+    [InlineData(true, "en")]    // 목표 언어를 바꿔도
+    public async Task ReRun_TextPutBackToTheSource_StaysTheSource(bool keepEdited, string target)
+    {
+        // 식자 탭에서 원문으로 되돌린 글: 되살린 원문은 손질 레이어에 남아 있으니 다시 돌려도 그 자리에 번역을 또 그리지 않음
+        using var t = new TempDir();
+        var src = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        var s = Settings(t, translate: true);
+        s.TranslateKeepEdited = keepEdited;
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        using (var first = Runner(s, t)) await Run(first, src);
+        var was = LetterSidecar.Load(outPath)!;
+        (was with { Blocks = [was.Blocks[0] with { Hidden = true, KeptSource = true }] }).Save(outPath);
+        using (var layer = new Mat(H, W, MatType.CV_8UC4, Scalar.All(0)))
+        {
+            layer.Rectangle(TextAt, new Scalar(10, 20, 30, 255), -1);
+            RetouchSidecar.Save(outPath, src, layer);
+        }
+        s.TranslateTarget = target;
+
+        using (var second = Runner(s, t)) await Run(second, src);
+
+        var now = Assert.Single(LetterSidecar.Load(outPath)!.Blocks);
+        Assert.True(now is { Hidden: true, KeptSource: true });
+        using var result = ImgIo.Read(outPath, ImreadModes.Color);
+        using var there = new Mat(result, TextAt);
+        using var other = new Mat();
+        Cv2.InRange(there, new Scalar(10, 20, 30), new Scalar(10, 20, 30), other);
+        Assert.Equal(TextAt.Width * TextAt.Height, Cv2.CountNonZero(other));   // 글이 겹쳐 그려지지 않음
+    }
+
+    [Fact]
+    public async Task ReRun_WithColorInAnotherSize_ShowsTheTranslationOfTheTextPutBack_AndSaysSo()
+    {
+        // 채색은 그림을 정한 크기로 키워 손질 레이어(되살린 원문)가 안 맞음 — 번역까지 숨긴 채면 그 자리가 빈 풍선이 됨
+        using var t = new TempDir();
+        var src = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H);
+        var s = Settings(t, translate: true);
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+        using (var first = Runner(s, t)) await Run(first, src);
+        var was = LetterSidecar.Load(outPath)!;
+        (was with { Blocks = [was.Blocks[0] with { Hidden = true, KeptSource = true }] }).Save(outPath);
+        using (var layer = new Mat(H, W, MatType.CV_8UC4, Scalar.All(0)))
+        {
+            layer.Rectangle(TextAt, new Scalar(10, 20, 30, 255), -1);
+            RetouchSidecar.Save(outPath, src, layer);
+        }
+        s.EnableAutoColor = true;
+        var log = new ProgressLog();
+
+        using (var second = Runner(s, t))
+        {
+            second.ColorizeOverride = work =>
+            {
+                using var small = ImgIo.Read(work);
+                using var big = new Mat();
+                Cv2.Resize(small, big, new Size(W * 3 / 2, H * 3 / 2));
+                string colored = Path.ChangeExtension(work, null) + ".colored.png";
+                ImgIo.Write(colored, big);
+                return colored;
+            };
+            await second.RunAsync([src], log, CancellationToken.None);
+        }
+
+        var now = Assert.Single(LetterSidecar.Load(outPath)!.Blocks);
+        Assert.False(now.Hidden || now.KeptSource);
+        Assert.Contains("원문으로 되돌려 둔 글 1개", log.FinalOf(src).Warning);
+    }
+
+    [Fact]
+    public void SetAside_ATextPutBackToTheSource_IsWorthKeeping()
+    {
+        // 번역 없이 돌린 쪽에 제목·효과음을 넣을 때 치워 둔 것을 지우면, 다음 번역이 되살린 원문 위에 겹쳐 그려짐
+        using var t = new TempDir();
+        string src = WriteImageFile(t.At("vol1", "01.png"), seed: 1, width: W, height: H), outPath = t.At("out", "01.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(LetterSidecar.JsonPathFor(outPath))!);
+        var block = new TextBlockInfo(10, 10, 60, 60, "あ", "글", 12, false, "#000000", Machine: "글");
+        void Aside(TextBlockInfo b)
+        {
+            new LetterSidecar(src, W, H, LetterSidecar.BasePathFor(outPath), [b], SrcLen: MaskSidecar.LengthOf(src), Target: "ko").Save(outPath);
+            Assert.True(LetterSidecar.SetAside(outPath, src));
+        }
+
+        Aside(block);
+        Assert.False(LetterSidecar.AsideCarries(outPath));
+        Aside(block with { Hidden = true, KeptSource = true });
+        Assert.True(LetterSidecar.AsideCarries(outPath));
     }
 
     [Fact]

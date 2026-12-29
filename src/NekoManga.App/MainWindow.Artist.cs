@@ -12,13 +12,7 @@ public partial class MainWindow
     private void BtnArtist_Click(object sender, RoutedEventArgs e)
     {
         // 다른 일이 도는 동안은 안 엶 (🔊와 같은 규칙)
-        if (_updating) { TxtStatus.Text = Loc.T("업데이트를 받는 중이다냥 — 곧 앱이 다시 시작된다냥"); return; }
-        if (_cts != null || !BtnRun.IsEnabled || _sfxOpening || _sfxRunning || _titleRunning)
-        {
-            TxtStatus.Text = Loc.T("다른 작업이 도는 중이다냥 — 끝난 뒤에 작가 폴더를 열어 줘냥");
-            return;
-        }
-        if (OwnedWindows.OfType<ResultWindow>().Any()) { TxtStatus.Text = Loc.T("결과 창이 열려 있다냥 — 닫고 작가 폴더를 열어 줘냥"); return; }
+        if (OtherWorkRuns() is { } busy) { TxtStatus.Text = busy; return; }
         var window = new ArtistFolderWindow(App.Settings) { Owner = this };
         window.ShowDialog();
         NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 창이 놓은 읽기 모델·그림의 몫을 돌려줌

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using NekoManga.Core.Engine;
 using OpenCvSharp;
 
 namespace NekoManga.Core.Pipeline;
@@ -55,6 +56,30 @@ public sealed record RetouchSidecar(string Source, long SrcLen, int Width, int H
         if (!ImgIo.Write(PngPathFor(outPath), layerBgra)) throw new IOException(Loc.F($"손질을 저장하지 못했다냥: {Path.GetFileName(PngPathFor(outPath))}"));
         long len = MaskSidecar.LengthOf(source);
         ImgIo.WriteAllTextAtomic(JsonPathFor(outPath), JsonSerializer.Serialize(new RetouchSidecar(source, len > 0 ? len : srcLen, layerBgra.Width, layerBgra.Height)));
+    }
+
+    /// <summary>번역으로 다시 보일 글의 되살린 원문을 저장된 레이어에서 걷음 (다른 손질은 남김)</summary>
+    /// <remarks>크기가 안 맞아 못 얹은 레이어를 그대로 두면, 나중에 크기가 다시 맞을 때(채색을 끔 등) 원문 위에 번역이 겹침. 못 고치면 그대로 둠</remarks>
+    /// <param name="blocks">쪽의 글들 (원문으로 되돌린 표시가 든 것, 원본 px)</param>
+    /// <param name="srcW">원본 가로</param>
+    /// <param name="srcH">원본 세로</param>
+    internal static void TakeKept(string outPath, string source, IReadOnlyList<TextBlockInfo> blocks, int srcW, int srcH)
+    {
+        try
+        {
+            if (!File.Exists(JsonPathFor(outPath)) || JsonSerializer.Deserialize<RetouchSidecar>(File.ReadAllText(JsonPathFor(outPath))) is not { } record) return;
+            using var layer = Load(outPath, source, record.Width, record.Height);
+            if (layer == null) return;
+            double sx = (double)layer.Width / srcW, sy = (double)layer.Height / srcH;
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                if (!blocks[i].KeptSource) continue;
+                using var area = SourceBack.PaintedOf(layer, SourceBack.PlaceOf(blocks[i], sx, sy), SourceBack.OthersOf(blocks, i, sx, sy));
+                area?.Leave(layer);
+            }
+            Save(outPath, source, layer, record.SrcLen);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
     }
 
     /// <summary>손질 레이어 파일을 지움 (기록 먼저)</summary>

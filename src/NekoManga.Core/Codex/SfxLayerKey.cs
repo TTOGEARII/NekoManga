@@ -31,13 +31,13 @@ internal static class SfxLayerKey
     /// <exception cref="SfxDrawException">그림이 비었거나 바탕을 못 찾았거나 글자·투명 바탕 가운데 하나가 없음</exception>
     internal static Mat Key(Mat image, int matteChannel, bool unmixEdges = false)
     {
-        if (image.Empty()) throw new SfxDrawException(Loc.T("받은 효과음 그림이 비었다냥."));
+        if (image.Empty()) throw new SfxDrawException(Loc.T("받은 그림이 비었다냥."));
         var bgra = new Mat();
         try
         {
             if (image.Channels() == 4) image.CopyTo(bgra);
             else Cv2.CvtColor(image, bgra, image.Channels() == 1 ? ColorConversionCodes.GRAY2BGRA : ColorConversionCodes.BGR2BGRA);
-            if (bgra.Depth() != MatType.CV_8U) throw new SfxDrawException(Loc.T("받은 효과음 그림이 비었다냥."));
+            if (bgra.Depth() != MatType.CV_8U) throw new SfxDrawException(Loc.T("받은 그림이 비었다냥."));
             // 섞인 비율은 걷기 전의 색으로 셈
             using var observed = unmixEdges ? bgra.Clone() : null;
             var matte = Remove(bgra, matteChannel);
@@ -75,7 +75,7 @@ internal static class SfxLayerKey
     internal static byte[] Encode(Mat bgra, int maxBytes = MaxPngBytes)
     {
         Cv2.ImEncode(".png", bgra, out var bytes);
-        if (bytes.Length > maxBytes) throw new SfxDrawException(Loc.T("효과음 그림이 저장 한도를 넘었다냥."));
+        if (bytes.Length > maxBytes) throw new SfxDrawException(Loc.T("그림이 저장 한도를 넘었다냥."));
         return bytes;
     }
 
@@ -112,7 +112,7 @@ internal static class SfxLayerKey
                 byte* p = Px(0, y);
                 for (int x = 0; x < w; x++, p += 4) { transparent |= p[3] == 0; visible |= p[3] > 127; }
             }
-            if (!transparent) throw new SfxDrawException(Loc.T("효과음 그림의 단색 바탕을 못 찾았다냥."));
+            if (!transparent) throw new SfxDrawException(Loc.T("그림의 단색 바탕을 못 찾았다냥."));
         }
         else
         {
@@ -139,7 +139,7 @@ internal static class SfxLayerKey
                 }
             }
         }
-        if (!transparent || !visible) throw new SfxDrawException(Loc.T("효과음 그림에 투명한 바탕과 글자가 둘 다 있어야 한다냥."));
+        if (!transparent || !visible) throw new SfxDrawException(Loc.T("그림에 투명한 바탕과 글자가 둘 다 있어야 한다냥."));
         return strength < MinStrength ? null : matte;
     }
 

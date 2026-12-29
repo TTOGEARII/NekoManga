@@ -42,7 +42,9 @@ public record TextBlockInfo(
     string PriorReview = "",       // 검수가 덮은 확인 표시 (Filled·Failed), 되돌릴 때 복원 (ChapterReview.Restore)
     string Declined = "",          // 되돌리기로 거절한 검수 글 (같은 글은 다시 안 받음)
     // 늦게 넣은 블록 종류 (0 = 보통, LateBlocks의 상수). 기존 식자·문맥에 안 낌
-    int Late = 0)
+    int Late = 0,
+    // 원문으로 되돌린 글 (숨기고 원고의 글을 손질 레이어에 되살림 — SourceBack). 켜졌을 때만 적음
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool KeptSource = false)
 {
     /// <summary>식자 탭에 보여 줄 원문 (OCR 글, 앞뒤 공백·줄바꿈 뗌)</summary>
     /// <returns>원문. [새 글 넣기]로 만든 글·옛 json이라 없으면 "" (창이 칸을 접음)</returns>
@@ -137,14 +139,6 @@ public record TextBlockInfo(
         var added = old.Where(o => o.Added).ToList();
         carried = added.Count;
         if (carried == 0) return result;
-        // 겹친 넓이 ÷ 둘 중 작은 상자
-        static double Overlap(TextBlockInfo a, TextBlockInfo b)
-        {
-            double w = Math.Min(a.X2, b.X2) - Math.Max(a.X1, b.X1), h = Math.Min(a.Y2, b.Y2) - Math.Max(a.Y1, b.Y1);
-            if (w <= 0 || h <= 0) return 0;
-            double small = Math.Min((double)(a.X2 - a.X1) * (a.Y2 - a.Y1), (double)(b.X2 - b.X1) * (b.Y2 - b.Y1));
-            return small <= 0 ? 0 : w * h / small;
-        }
         // 전에도 보이던 자동 글 (숨겨 둔 것은 뺌)
         var before = old.Where(o => !o.Added && !o.Hidden).ToList();
         for (int i = 0; i < result.Count; i++)
@@ -156,6 +150,38 @@ public record TextBlockInfo(
             if (added.Any(a => !a.Hidden && Overlap(f, a) >= CarryAddedOverlap)) result[i] = f with { Hidden = true };
         }
         result.AddRange(added);
+        return result;
+    }
+
+    /// <summary>두 상자가 겹친 넓이 ÷ 둘 중 작은 상자</summary>
+    private static double Overlap(TextBlockInfo a, TextBlockInfo b)
+    {
+        double w = Math.Min(a.X2, b.X2) - Math.Max(a.X1, b.X1), h = Math.Min(a.Y2, b.Y2) - Math.Max(a.Y1, b.Y1);
+        if (w <= 0 || h <= 0) return 0;
+        double small = Math.Min((double)(a.X2 - a.X1) * (a.Y2 - a.Y1), (double)(b.X2 - b.X1) * (b.Y2 - b.Y1));
+        return small <= 0 ? 0 : w * h / small;
+    }
+
+    /// <summary>원문으로 되돌려 둔 글의 번역을 다시 보임 (되살린 원문을 얹을 수 없게 된 쪽)</summary>
+    /// <param name="shown">다시 보인 수</param>
+    /// <returns>고친 블록들, 그런 글이 없으면 받은 그대로</returns>
+    public static IReadOnlyList<TextBlockInfo> DropKeptSource(IReadOnlyList<TextBlockInfo> blocks, out int shown)
+    {
+        shown = blocks.Count(b => b.KeptSource);
+        return shown == 0 ? blocks : [.. blocks.Select(b => b.KeptSource ? b with { Hidden = false, KeptSource = false } : b)];
+    }
+
+    /// <summary>다시 번역한 블록 가운데 전에 원문으로 되돌린 자리의 것을 숨김</summary>
+    /// <remarks>되살린 원문은 손질 레이어에 남아 있어, 그 자리에 번역을 또 그리면 겹쳐 보임. 글은 달리 읽힐 수 있어 자리로 가림</remarks>
+    /// <param name="fresh">다시 번역한 블록들</param>
+    /// <param name="old">전 식자 정보의 블록들</param>
+    /// <param name="kept">숨긴 수</param>
+    /// <returns>원문으로 둘 것을 숨긴 블록들</returns>
+    public static List<TextBlockInfo> CarryKeptSource(IReadOnlyList<TextBlockInfo> fresh, IReadOnlyList<TextBlockInfo> old, out int kept)
+    {
+        var spots = old.Where(o => o.KeptSource).ToList();
+        var result = fresh.Select(f => !f.Added && spots.Any(o => Overlap(f, o) >= CarryAddedOverlap) ? f with { Hidden = true, KeptSource = true } : f).ToList();
+        kept = result.Count(b => b.KeptSource);
         return result;
     }
 }
@@ -201,7 +227,7 @@ public sealed record ArtBlock(Rect Box, string Text, string Reason)
 /// <param name="Art">그림 속 글 후보 (어느 묶음에도 안 든 것)</param>
 public sealed record PageTexts(PageTitles Titles, IReadOnlyList<int> Kept, IReadOnlyList<ArtBlock> Art);
 
-/// <summary>글 블록의 역할: 대사 | 풍선 밖 효과음 (지우고 번역으로 덮음, 시험 중) | 뺌 (풍선 밖 효과음을 그대로 둠)</summary>
+/// <summary>글 블록의 역할: 대사 | 풍선 밖 효과음 (지우고 번역으로 덮음) | 뺌 (풍선 밖 효과음을 그대로 둠)</summary>
 public enum BlockRole { Dialogue, Sfx, Drop }
 
 /// <summary>번역기 블록 고리가 읽은 블록에 정한 갈래 (<see cref="EmbeddedTranslator.ClassifyBlock"/>, 풍선·효과음 판정에서 빠지면 Drop)</summary>
@@ -566,7 +592,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             if (titles != null) texts = TextsOf(titles, keep, read, fates, page.Rejected, patterns);
             // 거른 수를 진행 줄에 남김 (대사가 빠졌을 때 OCR 실패와 이 거르기를 가리려고)
             if (outsideBubble > 0) status?.Report(Loc.F($"풍선 밖 효과음 {outsideBubble}개는 번역하지 않는다냥"));
-            if (sfxCount > 0) status?.Report(Loc.F($"효과음 {sfxCount}개는 지우고 번역으로 덮는다냥 (시험 중)"));
+            if (sfxCount > 0) status?.Report(Loc.F($"효과음 {sfxCount}개는 지우고 번역으로 덮는다냥"));
             if (titleKept > 0) status?.Report(Loc.F($"제목 글씨처럼 큰 글자·잘못 읽힌 글 {titleKept}개는 번역하지 않고 그대로 둔다냥"));
             if (sfxKept > 0) status?.Report(Loc.F($"효과음 자리와 겹친 글 {sfxKept}개는 번역하지 않고 그대로 둔다냥"));
             // 보낼 제목은 이 쪽에 있는 고른 묶음 수로 셈 (끝난 제목 자리 아래라 둔 블록은 안 셈)
@@ -615,10 +641,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             // 대사를 ChatGPT로 번역하는 작업이 더 안 묻게 됐으면 (처음부터 안 묻는 작업도) 고른 번역기의 이름만 보임
             if (translator is ChatGptTranslator { Asking: false }) engine = TranslatorFactory.EngineLabel(settings, chatGpt: false);
             status?.Report(Loc.F($"번역 중이다냥 ({blocks.Count}개 말풍선 · {engine})"));
-            // 돌려쓰기가 서비스를 빼면 진행 줄에 알림
-            if (translator is RotatingTranslator rotating) rotating.Notify = note => status?.Report(note);
-            // 대사를 ChatGPT로 번역하는 번역기의 알림도 진행 줄에 (감싼 돌려쓰기 것까지)
-            if (translator is ChatGptTranslator chat) chat.Notify = note => status?.Report(note);
+            // 번역기의 알림(서비스를 뺐다·ChatGPT가 못 준 쪽·그림을 못 읽는 모델)을 진행 줄에
+            if (translator is ITranslationReport told) told.Notify = note => status?.Report(note);
             // 쪽 그림(옵션, 기본 끔)은 지우기 전 원고로 만들고, 그림을 못 쓰는 번역기(Google·DeepL)에는 안 만듦
             byte[]? pageImage = settings.TranslateSendImage && TranslatorFactory.IsLlm(translator) ? PageJpeg(img) : null;
             // 쪽 그림을 보고 번역하는 번역기에는 블록 상자를 주고, 아직 묻는 중이면 쪽 그림도 줌 (검열을 지운 쪽은 지우기 전 원고)
@@ -942,9 +966,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
                 }
                 if (why != null)
                 {
-                    // 늦은 블록을 다 버리고 늦은 블록 없는 그림으로 돌아감
-                    if (today != null) today.CopyTo(img);
-                    else if (voicedRects.Count > 0) RestoreDrawn(img, original!, voicedRects, letteredRects, null);
+                    DropLate(img, today, original, voicedRects, letteredRects, regenMask);
                     lateInfos = [];
                 }
                 else status?.Report(Loc.F($"풍선 밖 목소리·놓친 글 {lateInfos.Count}개도 번역한다냥"));
@@ -1231,6 +1253,12 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <summary>작업이 끝난 뒤 번역기가 남긴 요약 (무료 돌려쓰기가 쓴 서비스·빠진 서비스)</summary>
     /// <returns>알릴 것이 없으면 null</returns>
     public string? TranslationSummary() => (_jobTranslator as ITranslationReport)?.Summary();
+
+    /// <summary>번역기 요약에 고른 대로 안 된 것이 있는지</summary>
+    public bool TranslationNeedsALook => _jobTranslator is ITranslationReport { NeedsALook: true };
+
+    /// <summary>그것이 ChatGPT 계정·거절 쪽의 일인지</summary>
+    public bool TranslationLookAtChatGpt => _jobTranslator is ITranslationReport { AtChatGpt: true };
 
     /// <summary>번역 요청을 글자 지우기와 나란히 보내도 되는지 (블록이 전부 대사일 때만)</summary>
     /// <remarks>효과음은 번역이 비면 지우지 않으므로 번역을 먼저 받아야 지울 블록이 정해짐</remarks>
@@ -2042,6 +2070,18 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             if (regenMask != null)
                 using (var rm = new Mat(regenMask, roi)) rm.SetTo(Scalar.Black, area);
         }
+    }
+
+    /// <summary>늦은 블록을 다 버리고 늦은 블록 없는 그림으로 돌아감</summary>
+    /// <remarks>목소리 꼴 블록은 본 단계에서 지워져 다시 그릴 자리에도 들어 있음 — 원문으로 돌아간 자리를 거기서도 뺌 (안 빼면 원문 위에 그림이 그려짐)</remarks>
+    /// <param name="today">늦은 블록 없는 그림, 못 지었으면 null</param>
+    /// <param name="voiced">원문으로 돌아갈 목소리 꼴 블록의 상자</param>
+    /// <param name="lettered">식자할 블록의 상자</param>
+    /// <param name="regenMask">다시 그릴 자리 마스크, 없으면 null</param>
+    internal static void DropLate(Mat img, Mat? today, Mat? original, IReadOnlyList<Rect> voiced, IReadOnlyList<Rect> lettered, Mat? regenMask)
+    {
+        today?.CopyTo(img);
+        if (voiced.Count > 0) RestoreDrawn(img, original!, voiced, lettered, regenMask);
     }
 
     /// <summary>효과음으로 표시된 줄을 원문으로 둘 만한지 봄</summary>

@@ -85,7 +85,14 @@ public static class TextRenderer
     /// 안 그린 블록(숨김·빈 글·skip)은 글 자리(layouts의 Rect) 그대로 (결과 창이 글에 붙는 선택 상자를 띄움)</param>
     /// <exception cref="ArgumentException">drawOn의 크기가 img와 다름</exception>
     public static Mat Render(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY, AppSettings settings,
-        out float[] drawnSizes, out List<BlockLayout> layouts, out RectangleF[] textRects, int skip = -1, double commonSize = 0, Mat? drawOn = null)
+        out float[] drawnSizes, out List<BlockLayout> layouts, out RectangleF[] textRects, int skip = -1, double commonSize = 0, Mat? drawOn = null) =>
+        Render(img, blocks, scaleX, scaleY, settings, out drawnSizes, out layouts, out textRects, out _, skip, commonSize, drawOn);
+
+    /// <summary>위와 같고 블록마다 그려진 줄(lines)도 돌려줌</summary>
+    /// <param name="lines">블록마다 그려진 줄들 (<see cref="DrawnLines"/>와 같음 — skip 블록도, 안 그리는 숨김·빈 글은 빈 배열)</param>
+    /// <exception cref="ArgumentException">drawOn의 크기가 img와 다름</exception>
+    public static Mat Render(Mat img, IReadOnlyList<TextBlockInfo> blocks, double scaleX, double scaleY, AppSettings settings,
+        out float[] drawnSizes, out List<BlockLayout> layouts, out RectangleF[] textRects, out string[][] lines, int skip = -1, double commonSize = 0, Mat? drawOn = null)
     {
         if (drawOn != null && drawOn.Size() != img.Size()) throw new ArgumentException("drawOn must be the size of img", nameof(drawOn));   // loc:none
         blocks = WithSourceStyle(blocks, settings);   // 원문 굵기·글꼴 판정을 블록 속성으로 풀어 둠
@@ -98,7 +105,9 @@ public static class TextRenderer
         layouts = PlanCore(img, blocks, scaleX, scaleY, settings, g, commonSize, out _);
         drawnSizes = new float[blocks.Count];
         textRects = layouts.Select(l => l.Rect).ToArray();
+        lines = layouts.Select(_ => Array.Empty<string>()).ToArray();
         var drawn = new List<RectangleF>(1);
+        var written = new List<string>();
         // 외곽선을 전부 그린 뒤 글자를 그림 (블록별로 그리면 뒤 블록 외곽선이 앞 글자를 덮음)
         foreach (var part in new[] { DrawPart.Outline, DrawPart.Ink })
         for (int bi = 0; bi < blocks.Count; bi++)
@@ -117,7 +126,9 @@ public static class TextRenderer
                 && !AppSettings.IsAutoColor(settings.LetterColorHex) && DarkBehind(img, layouts[bi].Rect))
                 (color, outline) = (ParseColor(settings.LetterOutlineColorHex, Color.White), color);
             drawn.Clear();
-            drawnSizes[bi] = DrawBlock(g, b, layouts[bi], color, settings, draw: bi != skip, outlineColor: outline, part: part, boundsOut: drawn);
+            written.Clear();
+            drawnSizes[bi] = DrawBlock(g, b, layouts[bi], color, settings, draw: bi != skip, linesOut: written, outlineColor: outline, part: part, boundsOut: drawn);
+            lines[bi] = [.. written];
             // 그린 글이 있으면 그 자리를 적음 (글자 단계에서 한 번)
             if (part == DrawPart.Ink && drawn.Count > 0 && drawn[0].Width > 0 && drawn[0].Height > 0) textRects[bi] = drawn[0];
         }
