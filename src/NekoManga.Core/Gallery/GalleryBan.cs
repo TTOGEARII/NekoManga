@@ -14,18 +14,15 @@ internal sealed class GalleryBan
 
     /// <summary>태그 이름 (종류 없이, 작은 글자, 빈칸 하나)</summary>
     internal static readonly ulong[] BuiltTags =
-    [
-    ];
+    [0x78475F7587AB62ECU,0x78425F7587AAB2ECU];
 
     /// <summary>제목의 라틴 낱말 하나나 이웃한 두 낱말 (빈칸 하나로 이음)</summary>
     internal static readonly ulong[] BuiltWords =
-    [
-    ];
+    [0x78475A7587BA62ECU,0x78425F7587AB62ECU];
 
     /// <summary>제목의 라틴 밖 글자 조각 (2~LongestPiece자 — 가림표는 ○ 하나로)</summary>
     internal static readonly ulong[] BuiltPieces =
-    [
-    ];
+    [0x78475ABBB8BA32ECU,0x78425F787AAB62ECU];
 
     private static readonly GalleryBan Built = new(BuiltTags, BuiltWords, BuiltPieces);
     private static readonly AsyncLocal<GalleryBan?> Swapped = new();
