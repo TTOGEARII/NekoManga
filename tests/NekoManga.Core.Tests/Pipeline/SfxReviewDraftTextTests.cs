@@ -161,6 +161,23 @@ public class SfxReviewDraftTextTests
     }
 
     [Fact]
+    public void TakesText_PageWithOnlyAResultPicture_FollowsCodexReady()
+    {
+        // 글을 하나도 못 찾은 화도 손으로 상자를 그릴 쪽이 있으면 창을 열 수 있어야 함 (런처가 이 값으로 보임)
+        using var dir = new TempDir();
+        var src = Source(dir, "a.jpg");
+        var outPath = dir.At("out", "a_jpg.png");
+        Directory.CreateDirectory(dir.At("out", ".neko"));
+        File.Copy(src, PipelineRunner.AsIsPathFor(outPath, src));
+        var a = new SfxPageRef(outPath, src, 0);
+        var none = new SfxPageRef(dir.At("out", "b_jpg.png"), Source(dir, "b.jpg"), 1);   // 결과가 아직 없는 쪽
+
+        Assert.True(SfxReviewDraft.Build([none, a], sfxKinds: false, codexReady: true).TakesText);
+        Assert.False(SfxReviewDraft.Build([none, a], sfxKinds: false).TakesText);
+        Assert.False(SfxReviewDraft.Build([none], sfxKinds: false, codexReady: true).TakesText);
+    }
+
+    [Fact]
     public void Build_AsIsPageWithoutRecord_CodexReady_TakesATitleBox()
     {
         // 글을 하나도 못 찾아 글 기록도 식자 정보도 없는 '원본 그대로' 쪽도 Codex가 준비됐으면 손으로 제목 상자를 그림 (감지기가 놓친 로고) — 준비 안 됐으면 지금처럼 못 그림

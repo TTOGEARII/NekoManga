@@ -20,17 +20,17 @@ public partial class MainWindow
     private bool _sfxFlowKinds;
     private int _sfxPending, _sfxCountGen;
     private DispatcherTimer? _sfxCountTimer;
-    /// <summary>다른 방식에서 런처를 보일지 — Codex가 준비됐고 글 상자(대기·끝남·거절된 것도)가 있음 (셀 때마다 다시 정함, 목록이 비면 잊음)</summary>
+    /// <summary>다른 방식에서 런처를 보일지 — Codex가 준비됐고 글 상자를 둘 수 있는 쪽이 있음 (셀 때마다 다시 정함, 목록이 비면 잊음)</summary>
     private bool _textLauncher;
     /// <summary>번역 실행을 갈아 끼움 (하네스가 반사로 넣음) — 없으면 Codex로 도는 진짜 실행</summary>
     private static Func<SfxTranslateRun>? SfxRunFactory { get; set; }
     /// <summary>로그인 확인을 갈아 끼움 (하네스) — 문제의 까닭을 돌려주고 없으면 null</summary>
-    private static Func<CancellationToken, Task<string?>>? SfxLoginCheck { get; set; }
+    internal static Func<CancellationToken, Task<string?>>? SfxLoginCheck { get; private set; }
 
     /// <summary>창에 효과음 후보도 올리는지 — 풍선 밖 효과음이 Carrot 방식(Review)</summary>
     private static bool SfxKindsOn => App.Settings is { SfxMode: "Review", TranslateBubbleOnly: true };
 
-    /// <summary>런처가 보이는지 — 목록에 쪽이 있고, 풍선 밖 효과음이 Carrot 방식이거나 다른 방식이면 Codex가 준비돼 있고 글 상자가 있을 때(뒤에서 센 값)</summary>
+    /// <summary>런처가 보이는지 — 목록에 쪽이 있고, 풍선 밖 효과음이 Carrot 방식이거나 다른 방식이면 Codex가 준비돼 있고 글 상자를 둘 쪽이 있을 때(뒤에서 센 값)</summary>
     private bool SfxLauncherOn => _rows.Count > 0 && (SfxKindsOn || _textLauncher);
 
     private List<SfxPageRef> SfxPages() => [.. _rows.Select((r, i) => new SfxPageRef(OutPathOf(r), r.Path, i))];
@@ -72,16 +72,15 @@ public partial class MainWindow
         _sfxCountTimer.Start();
     }
 
-    /// <summary>입력: 쪽들·효과음을 보는지·설정 / 반환: 배지 수(대기 효과음 + 대기 글)와 글 상자(대기·끝남·거절된 것도)가 있는지 — 다른 방식은 Codex가 준비 안 됐으면 기록을 안 읽음 (뒤에서 부름)</summary>
+    /// <summary>입력: 쪽들·효과음을 보는지·설정 / 반환: 배지 수(대기 효과음 + 대기 글)와 글 상자를 둘 수 있는 쪽이 있는지 — 다른 방식은 Codex가 준비 안 됐으면 기록을 안 읽음 (뒤에서 부름)</summary>
     private static (int Pending, bool Text) CountLauncher(IReadOnlyList<SfxPageRef> pages, bool sfxKinds, AppSettings s)
     {
         // 다른 방식은 Codex가 없으면 안 보임 (파일만 봄)
         if (!sfxKinds && !CodexReady(s)) return (0, false);
         // 다른 언어로 끝난 글도 대기 글로 셈
-        var draft = SfxReviewDraft.Build(pages, sfxKinds, target: s.TranslateTarget);
-        // 끝난 글·거절된 글도 셈 (창에서 되돌리기·다시 보내기에 닿게)
-        bool text = draft.Pages.Any(p => p.Boxes.Any(b => b.Kind != SfxKind.Sfx));
-        return (draft.CandidateCount + draft.TextCandidateCount, text);
+        var draft = SfxReviewDraft.Build(pages, sfxKinds, CodexReady(s), s.TranslateTarget);
+        // 글 상자가 없어도 손으로 그릴 쪽이 있으면 보임 (제목을 하나도 못 찾은 화)
+        return (draft.CandidateCount + draft.TextCandidateCount, draft.TakesText);
     }
 
     /// <summary>지금 효과음 번역을 시작할 수 없는 까닭 (효과음 창이 열려 있는 동안 다시 물음)</summary>
@@ -93,7 +92,7 @@ public partial class MainWindow
     /// <summary>ChatGPT 로그인을 확인함 (모델 목록은 안 받음)</summary>
     /// <returns>문제의 까닭, 로그인돼 있으면 null</returns>
     /// <exception cref="CodexBusyException">다른 Codex 일이 문을 쥠 (창이 그 일이 끝난 뒤 다시 확인함)</exception>
-    private static async Task<string?> SfxLoginProblemAsync(CancellationToken ct)
+    internal static async Task<string?> SfxLoginProblemAsync(CancellationToken ct)
     {
         try
         {
@@ -252,7 +251,7 @@ public partial class MainWindow
         sfx == null ? TextEndText(text!) : text == null ? SfxEndText(sfx) : SfxEndText(sfx) + " · " + TextEndText(text);
 
     /// <summary>입력: 창에서 보낸 제목·그림 속 글의 결과 / 반환: 끝 글 — 사용자 멈춤·멈춘 까닭·넣은 수·원문으로 남은 수</summary>
-    private static string TextEndText(TextRunOutcome o) =>
+    internal static string TextEndText(TextRunOutcome o) =>
         o.Stopped && o.Error == null ? Loc.F($"제목·글 번역을 멈췄다냥 — 그 전의 {o.Done}개는 넣었다냥.")
         : o.Stopped ? Loc.F($"제목·글 {o.Done}개를 넣고 멈췄다냥 — {o.Error}")
         : o.Refused + o.Failed > 0 ? Loc.F($"제목·글 {o.Done}개를 넣었다냥 — {o.Refused + o.Failed}개는 원문 그대로 뒀다냥")
@@ -263,7 +262,7 @@ public partial class MainWindow
         text == null ? Loc.F($"효과음 번역 경고 {n}개") : sfx == null ? Loc.F($"제목·글 번역 경고 {n}개") : Loc.F($"효과음·글 번역 경고 {n}개");
 
     /// <summary>입력: 창이 저장한 것 / 반환: 창에서 보낼 제목·그림 속 글 (쪽 차례, 자동 아님 — 끝난 글이면 다시 보냄, 손으로 넣은 번역도 같이)</summary>
-    private static List<TextSend> TextSends(SfxCommit commit) =>
+    internal static List<TextSend> TextSends(SfxCommit commit) =>
         [.. commit.Selected.SelectMany(p => (p.Texts ?? []).Select(t =>
             new TextSend(new SfxPageRef(p.OutPath, p.Source, p.PageIndex), t.RegionId, t.Kind, t.Box, t.RecognizedText, Auto: false, t.Redo, t.Translation)))];
 

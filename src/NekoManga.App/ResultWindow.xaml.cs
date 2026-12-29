@@ -169,6 +169,7 @@ public partial class ResultWindow
         TxtLOutScale.TextChanged += (s, e) => LetterStyle_Changed(s, e);
         TxtLOutColor.TextChanged += (s, e) => LetterStyle_Changed(s, e);
 
+        UpdateSendTextButton();
         Loaded += (_, _) => { LoadPage(_index, fit: true); ScanEditedPages(); };
     }
 
@@ -243,13 +244,13 @@ public partial class ResultWindow
             }
             TabMode.IsEnabled = CmbPages.IsEnabled = false;
             BtnPrev.IsEnabled = BtnNext.IsEnabled = false;
-            BtnApply.IsEnabled = BtnSave.IsEnabled = BtnUndo.IsEnabled = BtnRerenderEdited.IsEnabled = false;
+            BtnApply.IsEnabled = BtnSave.IsEnabled = BtnUndo.IsEnabled = BtnRerenderEdited.IsEnabled = BtnSendText.IsEnabled = false;
         }
         else
         {
             PnlLoading.Visibility = Visibility.Collapsed;
             TabMode.IsEnabled = CmbPages.IsEnabled = true;
-            BtnApply.IsEnabled = true;
+            BtnApply.IsEnabled = BtnSendText.IsEnabled = true;
             UpdateRerenderButton();
             if (!_loading) { BtnPrev.IsEnabled = _index > 0; BtnNext.IsEnabled = _index < _refs.Count - 1; }   // 다시 읽는 중이면 LoadPage가 끝날 때 켠다
         }

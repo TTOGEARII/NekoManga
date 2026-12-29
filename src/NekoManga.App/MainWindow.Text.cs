@@ -12,7 +12,7 @@ public partial class MainWindow
     /// <summary>로그인 확인을 갈아 끼움 (하네스) — 로그인돼 있는지를 돌려줌</summary>
     private static Func<CancellationToken, Task<bool>>? TitleLoginCheck { get; set; }
     /// <summary>글 보내기 실행을 갈아 끼움 (하네스) — 없으면 Codex로 도는 진짜 실행</summary>
-    private static Func<TextSendRun>? TextRunFactory { get; set; }
+    internal static Func<TextSendRun>? TextRunFactory { get; private set; }
     /// <summary>Codex가 준비됐는지를 갈아 끼움 (하네스) — 없으면 설치·로그인 자리를 파일로 봄</summary>
     private static Func<bool>? CodexReadyCheck { get; set; }
     /// <summary>작업 시작 때 로그인 읽기를 기다리는 한도 — 넘으면 이번 작업은 자동 안 함</summary>
@@ -21,7 +21,7 @@ public partial class MainWindow
     private (string Title, string Head, IReadOnlyList<string> Warnings)? _titleWarnings;
 
     /// <summary>입력: 설정 / 반환: Codex가 설치돼 있고 로그인 자리가 있는지 (파일만 봄 — Codex를 띄우지 않음)</summary>
-    private static bool CodexReady(AppSettings s) => CodexReadyCheck?.Invoke() ?? (CodexLaunch.Home() != null && CodexCli.FindExe(s.RuntimeRoot) != null);
+    internal static bool CodexReady(AppSettings s) => CodexReadyCheck?.Invoke() ?? (CodexLaunch.Home() != null && CodexCli.FindExe(s.RuntimeRoot) != null);
 
     /// <summary>작업 시작 때 정한 제목 자동 번역</summary>
     private enum TitleGate

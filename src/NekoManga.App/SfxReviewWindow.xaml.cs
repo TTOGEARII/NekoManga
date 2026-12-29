@@ -165,6 +165,14 @@ public partial class SfxReviewWindow
 
     // ── 쪽 목록 ──
 
+    /// <summary>입력: 초안의 쪽 번호 / 기능: 그 쪽을 먼저 보임 (목록에 없으면 모든 쪽 보기를 켬) — 뜨기 전에 부름</summary>
+    internal void StartAt(int page)
+    {
+        if (page < 0 || page >= _draft.Pages.Count) return;
+        if (!_rowOf.ContainsKey(page)) { SwAllPages.IsChecked = true; RebuildRows(); }
+        if (_rowOf.TryGetValue(page, out var row)) LstPages.SelectedItem = row;
+    }
+
     /// <summary>보이는 쪽을 다시 추림 — 상자(효과음·글, 끝난 글 포함)가 있는 쪽만, '전체 페이지 표시'면 모든 쪽 (상자가 하나도 없으면 저절로 켬)</summary>
     private void RebuildRows()
     {

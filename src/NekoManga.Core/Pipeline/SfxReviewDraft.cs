@@ -137,6 +137,9 @@ public sealed class SfxReviewDraft
     /// <summary>그 가운데 포함한 수</summary>
     public int SelectedCount => _pages.Sum(p => p.Boxes.Count(b => b is { Deleted: false, Included: true, Kind: SfxKind.Sfx }));
 
+    /// <summary>글 상자를 둘 수 있는 쪽이 하나라도 있는지 (상자가 없어도 손으로 그릴 수 있음 — 런처의 보임)</summary>
+    public bool TakesText => _pages.Any(p => p.TextReady);
+
     /// <summary>화 전체의 대기 글 수 — 지우지 않은 글 상자 가운데 끝나지 않았고(다른 언어로 끝난 것은 셈) 거절되지 않은 것</summary>
     public int TextCandidateCount => _pages.Sum(p => p.Boxes.Count(b => b is { Deleted: false, Refused: false } && (!b.Done || b.OtherLanguage) && b.Kind != SfxKind.Sfx));
 

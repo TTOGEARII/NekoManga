@@ -102,6 +102,9 @@
                 <!-- 고친 장 모두 다시 렌더링 (2026-11-13 사용자 요청) — 여러 장에 걸친 일이라 장 줄에 둔다. 메인 창이 연 창에서만 보인다(묶음은 메인 창이 돌린다) -->
                 <ui:Button x:Name="BtnRerenderEdited" DockPanel.Dock="Right" Content="🔁 고친 장 모두 다시 렌더링" Click="BtnRerenderEdited_Click"
                            Appearance="Caution" Padding="14,4" Margin="12,0,0,0" Visibility="Collapsed" IsEnabled="False"/>
+                <!-- 제목·글 번역 보내기 — 탭과 상관없이 쓰게 장 줄에 둠 (글이 없는 쪽은 식자 탭이 꺼짐). Codex가 준비됐을 때만 보임 -->
+                <ui:Button x:Name="BtnSendText" DockPanel.Dock="Right" Content="🔊 제목·글 번역" Click="BtnSendText_Click" Padding="14,4" Margin="12,0,0,0" Visibility="Collapsed"
+                           ToolTip="제목·그림 속 글을 ChatGPT로 번역해 넣는다냥.&#10;· 못 찾은 제목은 창에서 손으로 상자를 그려 보낼 수 있다냥"/>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                     <TextBlock Text="확대" Foreground="{DynamicResource NekoText}" VerticalAlignment="Center" Margin="0,0,6,0"/>
                     <Slider x:Name="SldZoom" Minimum="0.2" Maximum="4" Value="1" Width="150"
