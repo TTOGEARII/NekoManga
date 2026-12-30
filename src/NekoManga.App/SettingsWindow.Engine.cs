@@ -138,6 +138,7 @@ public partial class SettingsWindow
         TxtAdvExtraArgs.Text = s.ComfyExtraArgs;
         ChkPrewarm.IsChecked = s.PrewarmComfyOnLaunch;
         ChkKeepWarm.IsChecked = s.KeepComfyWarm;
+        ChkTextRegen.IsChecked = s.TextRegen;   // 조정이 끈 것을 창을 닫을 때 다시 켜지 않게
         ChkSelfTrain.IsChecked = s.EnableSelfTraining; ChkSelfTrain_Changed(ChkSelfTrain, null!);
         SelectComboByTag(CmbDecensorMode, s.DecensorMode); CmbDecensorMode_Changed(CmbDecensorMode, null!);
         UiText.Bind(TxtGpuDetected, System.Windows.Controls.TextBlock.TextProperty, () => Loc.T("조정 완료: ") + plan.HardwareLine);

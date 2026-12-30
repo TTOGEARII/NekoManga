@@ -426,7 +426,8 @@ public sealed class RotatingTranslator(IReadOnlyList<RotatingSlot> slots, ITrans
         var kind = LlmFailure.KindOf(ex);
         if (kind == LlmFailKind.Refusal) return true;
         // 제한 시간·연결 실패는 갈래가 안 달려 옴 (잠깐 막힌 것으로 셈)
-        if (kind == LlmFailKind.Other && ex is TimeoutException or HttpRequestException or OperationCanceledException) kind = LlmFailKind.Limit;
+        // 연결 실패를 화면 글로 감싸 던지는 번역기도 있음 (Google 번역 — 안쪽 예외로 가림)
+        if (kind == LlmFailKind.Other && (ex is TimeoutException or HttpRequestException or OperationCanceledException || ex.InnerException is HttpRequestException)) kind = LlmFailKind.Limit;
         var name = Loc.T(slot.Name);
         var asked = LlmFailure.RetryAfterOf(ex);
         // 잠깐 막힘: 서버가 알려 준 시간(10분까지)이나 60초부터 두 배씩 쉼. 10분 넘게 기다리라면 하루 한도로 보고 뺌

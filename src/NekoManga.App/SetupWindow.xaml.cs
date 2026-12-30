@@ -253,6 +253,7 @@ public partial class SetupWindow
         BtnInstall.IsEnabled = _rows.Any(r => r.Needed);
         BindInstallButton();
         RefreshFeatureChips();
+        UpdateLocationInfo();   // 공간이 모자라면 단추를 다시 끔 (목록을 다시 지을 때마다 — 창을 열 때·언어를 바꿀 때 켜진 채 남았음)
     }
 
     // ── 기능 단추: 기능에 드는 구성요소를 한 번에 체크 (사용자 요청) ──

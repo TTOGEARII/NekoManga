@@ -482,19 +482,20 @@ public class ComponentInstaller(AppSettings settings)
         if (!File.Exists(sevenZip))
             throw new FileNotFoundException(Loc.T("7zr.exe가 없다냥. 구성요소 설치 순서를 확인하라냥."), sevenZip);
         Directory.CreateDirectory(destDir);
-        var psi = new ProcessStartInfo
-        {
-            FileName = sevenZip,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
         // 인자는 하나씩 넘김 (한 줄로 이으면 드라이브 뿌리(E:\)를 고른 경우 -o"E:\"의 끝 역슬래시가 따옴표를 먹어 7zr이 실패함)
-        foreach (var a in new[] { "x", "-y", "-o" + destDir, archive }) psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)!;
-        await p.WaitForExitAsync(ct);
-        if (p.ExitCode != 0)
-            throw new InvalidOperationException(Loc.F($"7z 압축 해제 실패다냥 (exit {p.ExitCode}): {await p.StandardError.ReadToEndAsync(ct)}"));
+        // 출력을 읽으며 기다리고 취소하면 끔 (안 읽으면 오류가 많을 때 7zr이 멈추고, 안 끄면 취소 뒤에도 뒤에서 계속 풂)
+        var (exit, output) = await RunProcess(sevenZip, ["x", "-y", "-o" + destDir, archive], ct);
+        if (exit == 0) return;
+        var tail = output.Trim();
+        if (tail.Length > 600) tail = "…" + tail[^600..];
+        // 묶음이 깨졌으면 지움 (남기면 다음에도 다시 안 받고 같은 자리에서 실패함) — 공간 부족·잠긴 파일이면 남겨 다시 안 받게 함
+        bool broken = BrokenArchiveSigns.Any(sign => output.Contains(sign, StringComparison.OrdinalIgnoreCase));
+        if (broken) try { File.Delete(archive); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        throw new InvalidOperationException(broken
+            ? Loc.F($"받은 압축 파일이 깨져 있어 지웠다냥 — 다시 누르면 새로 받는다냥 (exit {exit}): {tail}")
+            : Loc.F($"7z 압축 해제 실패다냥 (exit {exit}): {tail}"));
     }
+
+    /// <summary>7zr 출력에서 묶음 자체가 깨졌다는 글 (받다가 섞였거나 덜 받은 파일)</summary>
+    private static readonly string[] BrokenArchiveSigns = ["as archive", "Data Error", "CRC Failed", "Unexpected end of", "Headers Error", "Unconfirmed start of archive"];   // loc:none
 }

@@ -174,4 +174,32 @@ public class ComponentDownloadTests
         File.Delete(archive);
         Assert.True(installer.IsInstalled(c));
     }
+
+
+    [Theory]
+    [InlineData("ERROR: C:\\rt\\tmp\\comfyui-nvidia.7z\nCan not open the file as archive", false)]   // 깨진 묶음 — 남기면 다음에도 다시 안 받고 같은 자리에서 실패함
+    [InlineData("ERROR: Data Error : python_embeded\\python313.dll", false)]
+    [InlineData("ERROR: Unexpected end of archive", false)]
+    [InlineData("ERROR: There is not enough space on the disk : ComfyUI\\main.py", true)]   // 묶음은 멀쩡 — 1.8GB를 다시 받게 하지 않음
+    public async Task InstallAsync_SevenZipFails_DropsTheArchiveOnlyWhenItIsBroken(string output, bool kept)
+    {
+        using var t = new TempDir();
+        var calls = new List<(string Exe, string[] Args)>();
+        var installer = new ComponentInstaller(new AppSettings { RuntimeRoot = t.At("rt"), GpuVendor = "nvidia" })
+        {
+            RunProcess = (exe, args, _) => { calls.Add((exe, [.. args])); return Task.FromResult((2, output)); },
+        };
+        var sevenZip = RuntimeTestHelpers.Touch(installer.Resolve(ComponentCatalog.SevenZip.Target));
+        var archive = RuntimeTestHelpers.Touch(installer.Resolve("tmp/comfyui-nvidia.7z"));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            installer.InstallAsync(ComponentCatalog.ComfyPortable, new Progress<InstallProgress>(), CancellationToken.None, "nvidia"));
+
+        // 7zr은 출력을 읽고 취소하면 꺼지는 실행기로 돌림 (받은 묶음을 다시 안 받고 풀기부터)
+        var call = Assert.Single(calls);
+        Assert.Equal(sevenZip, call.Exe);
+        Assert.Equal(["x", "-y", "-o" + installer.Resolve(ComponentCatalog.ComfyPortable.Target), archive], call.Args);
+        Assert.Contains("exit 2", ex.Message);
+        Assert.Equal(kept, File.Exists(archive));
+    }
 }

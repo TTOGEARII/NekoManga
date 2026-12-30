@@ -243,6 +243,23 @@ public class RotatingTranslatorTests
         Assert.Equal(["A"], r.Alive);
     }
 
+
+    [Fact]
+    public async Task PlainService_ConnectionFailure_RestsInsteadOfBeingDropped()
+    {
+        // Google 번역은 연결 실패를 화면 글로 감싸 던짐 — 잠깐 끊긴 것이라 작업 내내 빼지 않고 쉬었다가 다시 씀
+        var a = new Service("A");
+        a.Next.Enqueue(() => Answer("[1] I cannot translate this."));
+        var google = new Plain(_ => throw new InvalidOperationException("Google 번역에 연결하지 못했다냥", new HttpRequestException("connection reset")));
+        var now = DateTime.UtcNow;
+        var r = new RotatingTranslator([a.Slot(), new RotatingSlot("Google", "Google", google)]) { Now = () => now, Wait = (_, _) => Task.CompletedTask };
+
+        Assert.Equal([""], await Ask(r, "もっと…"));
+        Assert.Equal(["A"], r.Alive);   // 쉬는 동안은 안 씀
+        now += RotatingTranslator.MaxRest + TimeSpan.FromSeconds(1);
+        Assert.Equal(["A", "Google"], r.Alive);   // 쉰 뒤에는 다시 씀 (빠진 서비스는 안 돌아옴)
+    }
+
     [Fact]
     public async Task LocalFill_TranslatesWhatTheServicesLeft()
     {
