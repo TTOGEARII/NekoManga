@@ -733,6 +733,7 @@ public partial class ResultWindow
                 SetViewPath(_index, png);
             }
             InvalidatePrefetch(_index);
+            if (_closed) return;   // 도는 중에 닫힌 창은 다시 읽지 않음 (읽은 그림을 놓을 곳이 없음)
             RbViewResult.IsChecked = true;   // 끝나면 결과 보기
             _statusAfterLoad = Loc.T("다시 렌더링했다냥 — 결과물이 갱신됐다냥 (검열 제거 + 식자, 채색은 그대로)") + seedNote + warned;
             LoadPage(_index, fit: false);   // 상태 줄은 LoadPage가 읽기를 마친 뒤 _statusAfterLoad로 바꾼다

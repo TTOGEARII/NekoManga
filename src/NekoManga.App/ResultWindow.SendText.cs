@@ -23,6 +23,8 @@ public partial class ResultWindow
         if (JobRunning) { TxtStatus.Text = Loc.T("작업이 도는 중이다냥 — 끝난 뒤에 보내 줘냥"); return; }
         // 보내기가 결과물·기록을 고치니 이 창의 편집을 먼저 저장하거나 버림
         if (!ConfirmDiscard()) return;
+        // 위에서 저장했거나 버리기로 한 것 — 끝의 다시 읽기가 보내기 전의 글·손질로 또 묻지 않게 (예라고 하면 보내기가 쓴 기록을 덮음)
+        _maskDirty = _letterDirty = _retouchDirty = _retouchFileStale = _dirty = false;
         _sendTextOpening = true;
         bool reload = true;   // 버린 편집이 화면에 남지 않게 끝에 이 쪽을 다시 읽음
         try
@@ -31,13 +33,21 @@ public partial class ResultWindow
                 .Select(x => new SfxPageRef(x.Ref.OutPath, x.Ref.Source, x.Index)).ToList();
             string target = App.Settings.TranslateTarget;
             SfxReviewDraft draft;
-            TxtStatus.Text = Loc.T("제목·글 후보를 읽는 중이다냥…");
-            System.Windows.Input.Mouse.OverrideCursor = System.Windows.Input.Cursors.Wait;
+            // 후보를 읽는 동안 창을 잠금 (그사이 [지우기]·쪽 넘김·편집을 받으면 보내기와 같은 그림·기록을 다툼) — 읽기는 못 멈추니 취소 단추는 감춤
+            _busy = true;
+            BtnLoadCancel.Visibility = Visibility.Collapsed;
+            ShowLoading(true, Loc.T("제목·글 후보를 읽는 중이다냥…"));
             try { draft = await Task.Run(() => SfxReviewDraft.Build(pages, sfxKinds: false, codexReady: true, target)); }
-            catch (Exception ex) { TxtStatus.Text = Loc.T("제목·글 후보를 읽지 못했다냥: ") + ex.Message; return; }
-            finally { System.Windows.Input.Mouse.OverrideCursor = null; }
+            catch (Exception ex) { _statusAfterLoad = Loc.T("제목·글 후보를 읽지 못했다냥: ") + ex.Message; return; }
+            finally
+            {
+                _busy = false;
+                ShowLoading(false);
+                BtnLoadCancel.Visibility = Visibility.Visible;
+                UpdateModeButtons();
+                DisposeRunnerIfClosed();
+            }
             if (_closed) { reload = false; return; }
-            TxtStatus.Text = "";
             var window = new SfxReviewWindow(draft, false, App.Settings, () => null, MainWindow.SfxLoginCheck ?? MainWindow.SfxLoginProblemAsync) { Owner = this };
             // 보던 쪽을 먼저 보임
             window.StartAt(pages.FindIndex(p => p.PageIndex == _index));
@@ -77,6 +87,8 @@ public partial class ResultWindow
         _redoCts?.Dispose();
         _redoCts = new CancellationTokenSource();
         var ct = _redoCts.Token;
+        // 보낼 쪽은 먼저 적어 둠 (도는 중에 창을 닫으면 메인 창이 이 목록을 바로 읽음 — 끝난 뒤에 적으면 넣은 제목이 목록에 안 비침)
+        foreach (var send in sends) ChangedSources.Add(send.Page.Source);
         ShowLoading(true, Loc.T("제목·글 번역 준비 중이다냥…"));
         TextRunOutcome? outcome = null;
         string? failed = null;
