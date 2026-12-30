@@ -315,12 +315,35 @@ public class ComfyClient(string baseUrl)
     private Task<HttpResponseMessage> PostJsonAsync(string path, JsonObject body, CancellationToken ct) =>
         Http.PostAsync($"{baseUrl}{path}", new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
 
+    /// <summary>기록에 없는 프롬프트의 줄을 몇 번에 한 번 볼지 (묻는 간격의 배수)</summary>
+    private const int QueueCheckEvery = 10;
+
+    /// <summary>입력: 프롬프트 id / 반환: 줄(도는 것·기다리는 것)에 없으면 true, 있으면 false, 줄을 못 읽었으면 null (사라진 것으로 안 봄)</summary>
+    private async Task<bool?> GoneFromQueueAsync(string promptId, CancellationToken ct)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            using var queue = await Http.GetAsync($"{baseUrl}/queue", cts.Token);
+            if (!queue.IsSuccessStatusCode) return null;
+            var q = JsonNode.Parse(await queue.Content.ReadAsStringAsync(cts.Token)) as JsonObject;
+            if (q?["queue_running"] is not JsonArray running || q["queue_pending"] is not JsonArray pending) return null;
+            // 항목은 (번호, prompt_id, 프롬프트, …) 꼴
+            bool Has(JsonArray items) => items.Any(item => item is JsonArray { Count: >= 2 } a && a[1] is JsonValue id && id.TryGetValue<string>(out var s) && s == promptId);
+            return !Has(running) && !Has(pending);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { return null; }
+    }
+
     /// <summary>완료될 때까지 /history를 되풀이해 물어 결과를 모음 (한도 초과면 TimeoutException)</summary>
     /// <returns>출력 파일 경로들과 글</returns>
     private async Task<ComfyResult> PollAsync(string promptId, string comfyOutputDir,
         TimeSpan timeout, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow + timeout;
+        int polls = 0, gone = 0;
         while (DateTime.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
@@ -332,7 +355,16 @@ public class ComfyClient(string baseUrl)
             using var resp = answer;
             if (!resp.IsSuccessStatusCode) continue;
             var hist = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct)) as JsonObject;
-            if (hist == null || !hist.ContainsKey(promptId)) continue;
+            if (hist == null || !hist.ContainsKey(promptId))
+            {
+                // 기록에 아직 없음 — 가끔 줄도 봄: 줄에도 없기를 두 번 잇달아 보면(사이에 기록을 한 번 더 봄) 누가 지운 것이라 한도까지 안 기다림
+                if (++polls % QueueCheckEvery == 0 && await GoneFromQueueAsync(promptId, ct) is { } missing)
+                {
+                    gone = missing ? gone + 1 : 0;
+                    if (gone >= 2) throw new InvalidOperationException(Loc.T("엔진의 대기 줄에서 작업이 사라졌다냥 — ComfyUI 화면에서 지웠거나 엔진이 다시 시작됐다냥."));
+                }
+                continue;
+            }
 
             var entry = hist[promptId]!;
             var status = entry["status"];

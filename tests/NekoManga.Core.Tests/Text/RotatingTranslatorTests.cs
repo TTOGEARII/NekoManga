@@ -260,6 +260,40 @@ public class RotatingTranslatorTests
         Assert.Equal(["A", "Google"], r.Alive);   // 쉰 뒤에는 다시 씀 (빠진 서비스는 안 돌아옴)
     }
 
+
+    [Fact]
+    public async Task Service_AnswersWithNoChoicesOrNotJson_IsNotDroppedForTheJob()
+    {
+        // 빈 choices(내용을 막은 서비스가 그렇게 답함)는 거절처럼 다음 서비스로 넘기고, JSON이 아닌 200은 잠깐 막힌 것으로 쉼 — 둘 다 그 서비스를 작업에서 빼지 않음
+        var a = new Service("A"); var b = new Service("B");
+        a.Next.Enqueue(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"choices\":[]}") });
+        b.Next.Enqueue(() => Answer("[1] 안녕"));
+        var now = DateTime.UtcNow;
+        var r = new RotatingTranslator([a.Slot(), b.Slot()]) { Now = () => now, Wait = (_, _) => Task.CompletedTask };
+
+        Assert.Equal(["안녕"], await Ask(r, "こんにちは"));
+        Assert.Equal(["A", "B"], r.Alive);
+
+        a.Next.Enqueue(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>blocked</html>") });
+        b.Next.Enqueue(() => Answer("[1] 잘 가"));
+        Assert.Equal(["잘 가"], await Ask(r, "さようなら"));
+        now += RotatingTranslator.MaxRest + TimeSpan.FromSeconds(1);
+        Assert.Equal(["A", "B"], r.Alive);   // 쉬었다가 다시 씀
+    }
+
+    [Fact]
+    public async Task Service_ContentAsAnArrayOfParts_IsReadAsText()
+    {
+        var a = new Service("A");
+        a.Next.Enqueue(() => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"choices\":[{\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"[1] 안\"},{\"type\":\"text\",\"text\":\"녕\"}]},\"finish_reason\":\"stop\"}]}"),
+        });
+        var r = new RotatingTranslator([a.Slot()]);
+
+        Assert.Equal(["안녕"], await Ask(r, "こんにちは"));
+    }
+
     [Fact]
     public async Task LocalFill_TranslatesWhatTheServicesLeft()
     {

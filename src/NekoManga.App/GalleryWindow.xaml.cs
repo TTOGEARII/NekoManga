@@ -355,7 +355,8 @@ public partial class GalleryWindow
     /// <summary>작품을 줄에 넣음 (번역까지면 번역 모델부터 챙김 — 못 챙기면 넣지 않음)</summary>
     internal async Task AddAsync(GalleryInfo info, bool translate)
     {
-        if (_line is not { } line || (translate && !await EnsureModelsAsync([info.BookLanguage])) || _closed.IsCancellationRequested) return;   // 모델을 받는 사이 창을 닫았으면 안 넣음
+        // 모델을 받는 사이 창을 닫았거나 받는 폴더를 바꿨으면 안 넣음 (옛 폴더의 줄에 들어가면 화면에 안 보이는 채로 돎)
+        if (_line is not { } line || (translate && !await EnsureModelsAsync([info.BookLanguage])) || _closed.IsCancellationRequested || _line != line) return;
         await Task.Run(() => line.Add(info, translate));
         ShowDetailState();
     }
@@ -374,7 +375,7 @@ public partial class GalleryWindow
         if (_line is not { } line || ids.Count == 0) return;
         var languages = ids.Where(id => line.JobOf(id) is { Translate: true }).Select(id => _store?.Of(id)?.Language).Where(l => l != null).Select(l => GalleryLanguages.BookOf(l!)).Distinct().ToList();
         bool ready = languages.Count == 0 || await EnsureModelsAsync(languages);
-        if (_closed.IsCancellationRequested) return;
+        if (_closed.IsCancellationRequested || _line != line) return;
         // 번역 모델이 없으면 받기만 하는 작품만 이어 함
         await Task.Run(() => { foreach (int id in ids.Where(id => ready || line.JobOf(id) is { Translate: false })) line.Continue(id); });
     }

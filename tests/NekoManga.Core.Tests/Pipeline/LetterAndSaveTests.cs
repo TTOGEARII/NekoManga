@@ -110,6 +110,23 @@ public class LetterAndSaveTests
         Assert.Equal(was.Blocks, now.Blocks);
     }
 
+
+    [Fact]
+    public void LetterAndSave_ResultCannotBeReplaced_LeavesTheLetteringRecordAlone()
+    {
+        // 결과 그림을 다른 프로그램이 쥐고 있어 못 바꾸면 그 장은 실패 — 식자 전 원고·식자 정보도 옛 것 그대로 (결과물만 옛것이고 기록만 새것이 되지 않게)
+        using var t = new TempDir();
+        string work = MakeWork(t), src = MakeSource(t), outPath = t.At(Path.Combine("out", "p.png"));
+        PipelineRunner.LetterAndSave(work, src, Blocks(), outPath, Settings(), commonSize: 0, srcW: 600, srcH: 800, workIsOurPng: true);
+        var json = File.ReadAllBytes(LetterSidecar.JsonPathFor(outPath));
+        var changed = Blocks().Select(b => b with { Translation = b.Translation + " 고침" }).ToList();
+
+        using (new FileStream(outPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.ThrowsAny<Exception>(() => PipelineRunner.LetterAndSave(work, src, changed, outPath, Settings(), commonSize: 0, srcW: 600, srcH: 800, workIsOurPng: true));
+
+        Assert.Equal(json, File.ReadAllBytes(LetterSidecar.JsonPathFor(outPath)));
+    }
+
     [Fact]
     public void LetterAndSave_WithTheSizeFromTheFirstPass_DoesNotOpenTheSource()
     {

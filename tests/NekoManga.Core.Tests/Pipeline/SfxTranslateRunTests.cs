@@ -880,6 +880,27 @@ public class SfxTranslateRunTests
         Assert.False(File.Exists(LayerOf(a, "sfx-FX001")));
     }
 
+
+    [Fact]
+    public async Task Image_SourceGoneWhenDrawingStarts_WarnsAndKeepsTheTranslations()
+    {
+        // 번역을 저장한 뒤 그리려는데 원고를 못 읽음(동기화·백신이 쥠·사라짐) — 던지지 않고 그 쪽만 글자로 남김 (끝 글·경고가 그대로 나오게)
+        using var t = new TempDir();
+        var a = Page(t, 0, r => r with { Regions = [Region("FX001"), Region("FX002", 400)] });
+        var images = new FakeImages();
+        var run = new SfxTranslateRun
+        {
+            TranslatorOverride = (_, _) => Task.FromResult<ISfxPageTranslator>(new FakeTranslator()),
+            ImageOverride = (_, _) => { File.Delete(a.Source); return Task.FromResult<ISfxImageClient>(images); },
+        };
+
+        var outcome = await run.RunAsync(Settings(t), [a], SfxReviewDraft.Build([a]).Commit(), new SfxRunOptions(false, Image: true), null, default);
+
+        Assert.Equal((2, 0), (outcome.Translated, outcome.Drawn));
+        Assert.Contains(outcome.Warnings, w => w.Contains("원고를 읽지 못해"));
+        Assert.Empty(images.Calls);
+    }
+
     [Fact]
     public async Task Image_UsageLimit_StopsDrawing_KeepsTheTranslations()
     {

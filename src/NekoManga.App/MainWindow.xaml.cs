@@ -915,6 +915,8 @@ public partial class MainWindow
         if (_updating) { TxtStatus.Text = Loc.T("업데이트를 받는 중이다냥 — 곧 앱이 다시 시작된다냥"); return; }
         // 화 전체 검수 중엔 열지 않음 (목록 더블클릭은 단추를 꺼도 여기로 옴, 창에서 고친 것과 검수의 고침이 서로 덮음)
         if (_chapterReviewing) { TxtStatus.Text = Loc.T("화 전체 검수 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
+        // 검수 표를 적용하는 중에도 열지 않음 (창의 저장과 다시 식자가 같은 식자 정보·결과물을 씀)
+        if (_sheetImporting) { TxtStatus.Text = Loc.T("검수 표를 적용하는 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
         // 제목 자동 번역 중에도 열지 않음 (창의 저장과 제목 결과가 쓰는 결과물·기록이 서로 덮음)
         if (_titleRunning) { TxtStatus.Text = Loc.T("제목 자동 번역 중이다냥 — 끝난 뒤에 열어 줘냥"); return; }
         // 효과음 번역 중에도 열지 않음 (창의 저장과 번역이 쓰는 결과물·기록이 서로 덮음)

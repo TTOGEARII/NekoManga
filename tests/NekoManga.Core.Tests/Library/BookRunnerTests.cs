@@ -86,6 +86,31 @@ public class BookRunnerTests
         Assert.Contains(steps.Seen, s => s is { PagesDone: 3, Percent: 100 });
     }
 
+
+    [Fact]
+    public async Task Run_CensoredPages_LetGoOfTheirMasksAsSoonAsTheyAreRestored()
+    {
+        // 쪽의 마스크는 복원까지만 씀 — 작업 끝까지 쥐면 긴 책에서 쪽마다 그림 크기 둘~셋씩 메모리가 쌓임
+        using var t = new TempDir();
+        var job = Job(t, User(t, decensor: true));
+        var masks = new List<Mat>();
+        var earlierGone = new List<bool>();
+
+        var result = await BookRunner.RunAsync(job, new Steps(), CancellationToken.None, runner =>
+        {
+            Stubs(t, detect: img => RectMask(img.Width, img.Height, BarAt))(runner);
+            runner.RepairOverride = (img, mask) =>
+            {
+                earlierGone.Add(masks.All(m => m.IsDisposed));   // 앞 쪽들의 마스크는 이미 놓였음
+                masks.Add(mask);
+                img.SetTo(new Scalar(128, 128, 128), mask);
+            };
+        });
+
+        Assert.Equal(BookRunState.Done, result.State);
+        Assert.Equal([true, true, true], earlierGone);
+    }
+
     [Fact]
     public async Task Run_PageWithNoText_IsDone_ButIsNotTranslatorWork()
     {

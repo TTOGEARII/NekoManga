@@ -101,7 +101,7 @@ public record LetterSidecar(
             TextRenderer.RenderBlocks(BasePath, Source, SrcW, SrcH, Blocks, tmp, settings, CommonSize);
             var before = File.Exists(jsonPath) ? File.ReadAllText(jsonPath) : null;
             Save(outPath);   // 고친 글이 다음 다시 렌더링·결과 창에도 남게
-            try { File.Copy(tmp, outPath, overwrite: true); }
+            try { ImgIo.CopyAtomic(tmp, outPath); }   // 임시 파일 뒤 교체 (복사가 도중에 끊겨도 옛 결과물이 안 깨짐)
             catch
             {
                 try { if (before != null) ImgIo.WriteAllTextAtomic(jsonPath, before); else File.Delete(jsonPath); } catch { }   // 못 되돌려도 처음 오류를 던짐

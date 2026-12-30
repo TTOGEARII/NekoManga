@@ -176,6 +176,31 @@ public class ComponentDownloadTests
     }
 
 
+    [Fact]
+    public async Task InstallAsync_ZipLeftFromAnInterruptedExtract_IsFinishedWithoutDownloadingAgain()
+    {
+        // 풀다 끊기면 확인 파일만 먼저 풀려 있을 수 있음 — 남은 zip이 '덜 풀림' 표시: 설치됨으로 안 보고, 다시 설치하면 그 zip으로 마저 품
+        using var t = new TempDir();
+        var installer = new ComponentInstaller(new AppSettings { RuntimeRoot = t.At("rt") });
+        var c = ComponentCatalog.NodeCustomScripts with { Url = "https://127.0.0.1:1/none.zip" };   // 다시 받으려 들면 실패함
+        RuntimeTestHelpers.Touch(installer.Resolve(c.Probe));
+        var zip = installer.Resolve($"tmp/{c.Id}.zip");
+        Directory.CreateDirectory(Path.GetDirectoryName(zip)!);
+        using (var archive = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            archive.CreateEntry("root/" + Path.GetFileName(c.Probe));
+            archive.CreateEntry("root/py/later.py");
+        }
+        Assert.False(installer.IsInstalled(c));
+
+        await installer.InstallAsync(c, new Progress<InstallProgress>(), CancellationToken.None);
+
+        Assert.True(File.Exists(Path.Combine(installer.Resolve(c.Target), "py", "later.py")));
+        Assert.False(File.Exists(zip));
+        Assert.True(installer.IsInstalled(c));
+    }
+
+
     [Theory]
     [InlineData("ERROR: C:\\rt\\tmp\\comfyui-nvidia.7z\nCan not open the file as archive", false)]   // 깨진 묶음 — 남기면 다음에도 다시 안 받고 같은 자리에서 실패함
     [InlineData("ERROR: Data Error : python_embeded\\python313.dll", false)]

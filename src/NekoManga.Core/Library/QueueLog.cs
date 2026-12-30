@@ -33,7 +33,7 @@ internal sealed class QueueLog
 
     private readonly string _path;
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
-    private bool _changed, _broken;
+    private bool _changed, _broken, _unread;
 
     private QueueLog(string path) => _path = path;
 
@@ -41,20 +41,24 @@ internal sealed class QueueLog
     internal static QueueLog Load(string artist)
     {
         var log = new QueueLog(GalleryFolders.TranslatedLogOf(artist) ?? Path.Combine(artist, ArtistNames.RecordFolder, FileName));
+        // 잠겼거나 못 읽은 기록은 없는 셈 침 (덜 끝난 작품은 결과물이 없는 쪽으로 가림) — 저장할 때 다시 읽어 합침
+        try { log.ReadFile(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log._entries.Clear(); log._unread = true; }
+        return log;
+    }
+
+    /// <summary>파일의 기록을 들임 (이미 든 작품은 그대로 둠). 깨진 파일이면 표시만 함. 못 읽으면 던짐</summary>
+    private void ReadFile()
+    {
+        if (!File.Exists(_path)) return;
+        string text = "";
+        BookMover.Retrying(() => text = File.ReadAllText(_path));
         try
         {
-            if (!File.Exists(log._path)) return log;
-            foreach (var entry in JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(log._path), JsonOpts) ?? [])
-                if (entry is { Path.Length: > 0, Done: not null }) log._entries[entry.Path] = entry;
+            foreach (var entry in JsonSerializer.Deserialize<List<Entry>>(text, JsonOpts) ?? [])
+                if (entry is { Path.Length: > 0, Done: not null }) _entries.TryAdd(entry.Path, entry);
         }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException)
-        {
-            log._entries.Clear();
-            log._broken = true;
-        }
-        // 잠겼거나 못 읽은 기록은 없는 셈 침 (덜 끝난 작품은 결과물이 없는 쪽으로 가림)
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log._entries.Clear(); }
-        return log;
+        catch (Exception ex) when (ex is JsonException or NotSupportedException) { _broken = true; }
     }
 
     /// <summary>기록된 작품들</summary>
@@ -111,6 +115,8 @@ internal sealed class QueueLog
     internal void Save()
     {
         if (!_changed) return;
+        // 읽을 때 못 읽었으면 지금 읽어 합침 (안 합치면 다른 작품의 기록을 지움). 아직 못 읽으면 던짐
+        if (_unread) { ReadFile(); _unread = false; }
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         if (_broken && File.Exists(_path))
             File.Move(_path, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{_path}.broken-{DateTime.Now:yyyyMMdd-HHmmss}"), overwrite: true);

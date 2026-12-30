@@ -127,8 +127,14 @@ public sealed class SelfTrainer(AppSettings settings)
         await StopEngineAsync(status);
         Directory.CreateDirectory(Dir);
         var work = Path.Combine(Dir, "work"); Directory.CreateDirectory(work);
+        // 시작 가중치는 지우기 전에 고름 (런타임의 것이 없으면 지난 후보를 떠 두고 씀 — 먼저 지우면 하나뿐인 가중치가 사라짐)
+        var init = RuntimePt;
+        if (!File.Exists(RuntimePt))
+        {
+            init = Path.Combine(work, "init.pt");
+            File.Copy(CandidatePt, init, overwrite: true);
+        }
         foreach (var f in new[] { ResultPath, CandidateOnnx, CandidatePt }) if (File.Exists(f)) File.Delete(f);
-        var init = File.Exists(RuntimePt) ? RuntimePt : CandidatePt;
         var psi = new ProcessStartInfo(PythonExe)
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,

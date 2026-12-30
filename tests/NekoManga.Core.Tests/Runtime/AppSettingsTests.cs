@@ -634,6 +634,35 @@ public class AppSettingsTests
         Assert.Equal(55, LoadFrom(path).ColorSteps);
     }
 
+
+    [Fact]
+    public void Load_FileDeniedForAMoment_IsNotTreatedAsBroken_AndIsNeverOverwrittenInThatRun()
+    {
+        // 읽기가 잠깐 거부된 것(동기화·백신)도 깨진 것이 아님 — 깨진 것으로 다루면 백업으로 돈 뒤 시작할 때의 저장이 멀쩡한 원본을 덮음
+        using var t = new TempDir();
+        var path = t.At("settings.json");
+        SaveTo(new AppSettings { ColorSteps = 33 }, path);
+        LoadFrom(path);                                         // 백업 = ColorSteps 33
+        SaveTo(new AppSettings { ColorSteps = 44 }, path);      // 그 뒤에 바꾼 설정
+        var current = File.ReadAllBytes(path);
+        var info = new FileInfo(path);
+        var deny = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!,
+            System.Security.AccessControl.FileSystemRights.ReadData, System.Security.AccessControl.AccessControlType.Deny);
+        var acl = info.GetAccessControl();
+        acl.AddAccessRule(deny);
+        info.SetAccessControl(acl);
+
+        AppSettings s;
+        try { s = LoadFrom(path); }
+        finally { acl.RemoveAccessRule(deny); info.SetAccessControl(acl); }
+
+        Assert.Equal(33, s.ColorSteps);                          // 이번 실행은 백업으로 돎
+        Assert.Contains("쥐고", AppSettings.LoadProblem);
+        Assert.Empty(Directory.GetFiles(t.Root, "settings.json.broken-*"));
+        SaveTo(s, path);                                         // 앱이 시작하면서 하는 저장
+        Assert.Equal(current, File.ReadAllBytes(path));          // 원본은 그대로
+    }
+
     [Fact]
     public void Load_MissingFile_IsNotAProblem()
     {

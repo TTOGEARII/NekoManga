@@ -61,6 +61,9 @@ public partial class MainWindow
         catch (Exception ex) { TxtStatus.Text = Loc.T("검수 표 저장 실패다냥: ") + ex.Message; }
     }
 
+    /// <summary>검수 표를 적용하는 중 (결과 창을 못 열게 막음 — 목록 더블클릭은 단추를 꺼도 옴)</summary>
+    private bool _sheetImporting;
+
     /// <summary>검수 표(CSV)를 들여와 번역 글만 바꾸고 그 장들을 다시 식자함</summary>
     private async void ReviewImport_Click(object sender, RoutedEventArgs e)
     {
@@ -78,12 +81,17 @@ public partial class MainWindow
         var settings = App.Settings.ShallowClone();   // 적용 중 설정이 바뀌어도 이 묶음은 한 설정으로
         int pages = 0, blocks = 0, missing = 0, failed = 0, mismatch = 0;
         var failures = new List<string>();
+        // 작업으로 잡음 (그동안 다시 렌더링·업데이트를 안 받고, 창을 닫으면 쪽 사이에서 멈춘 뒤 닫힘 — 식자 도중에 끊기지 않게)
+        var cts = _cts = new CancellationTokenSource();
+        var jobDone = _jobDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _sheetImporting = true;
         try
         {
             await Task.Run(() =>
             {
                 foreach (var group in rows.GroupBy(r => r.OutPath, StringComparer.OrdinalIgnoreCase))
                 {
+                    if (cts.IsCancellationRequested) break;   // 창을 닫는 중 — 남은 장은 그대로 둠
                     try
                     {
                         var sc = LetterSidecar.Load(group.Key);
@@ -100,7 +108,10 @@ public partial class MainWindow
         }
         finally
         {
+            _cts = null;
+            _sheetImporting = false;
             BtnReviewSheet.IsEnabled = true; BtnRun.IsEnabled = true; BtnViewResult.IsEnabled = true; BtnEditThis.IsEnabled = true;
+            jobDone.TrySetResult();
             NekoManga.Core.Runtime.MemoryTrim.App.Request();   // 다시 식자하며 쓴 메모리를 돌려줌
         }
         TxtStatus.Text = Loc.F($"검수 표 적용: {pages}장 {blocks}블록을 고쳐 다시 식자했다냥 (결과를 못 찾은 장 {missing}, 원문이 안 맞아 건너뛴 줄 {mismatch}, 실패 {failed})")

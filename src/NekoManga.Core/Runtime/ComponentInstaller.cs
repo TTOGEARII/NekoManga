@@ -47,6 +47,8 @@ public class ComponentInstaller(AppSettings settings)
         // 풀다 꺼지면 main.py만 있고 python_embeded가 덜 풀려 '설치됨'으로 보면 고칠 길이 없음. 다시 설치하면 남은 압축 파일로 마저 품
         if (c.Id == ComponentCatalog.ComfyPortable.Id && OwnsPython && Directory.Exists(Resolve("tmp"))
             && Directory.EnumerateFiles(Resolve("tmp"), $"{c.Id}-*.7z").Any()) return false;
+        // 다 받은 zip이 tmp에 남아 있으면 풀기가 안 끝난 것 (풀다 끊기면 확인 파일만 먼저 풀려 있을 수 있음 — 다시 설치하면 남은 zip으로 마저 품)
+        if (c.Kind == ComponentKind.ArchiveZip && File.Exists(Resolve($"tmp/{c.Id}.zip"))) return false;
         // 파이썬 패키지가 필요한 노드는 그 설치까지 끝나야 설치된 것 (파일만 있으면 ComfyUI가 노드를 못 읽음)
         // 연결한 ComfyUI에 이미 있던 것은 파일만 봄 (사용자가 넣어 쓰던 것)
         return File.Exists(Resolve(c.Probe)) && (!c.HasDeps || !OwnsPython || File.Exists(DepsMarker(c)));
@@ -117,12 +119,14 @@ public class ComponentInstaller(AppSettings settings)
 
             case ComponentKind.ArchiveZip:
             {
-                if (!had)
+                var tmp = Resolve($"tmp/{c.Id}.zip");
+                bool unfinished = File.Exists(tmp);   // 다 받고 풀다 끊긴 zip — 다시 안 받고 마저 품
+                if (!had || unfinished)
                 {
-                    var tmp = Resolve($"tmp/{c.Id}.zip");
-                    await DownloadAsync(c, tmp, progress, ct);
+                    if (!unfinished) await DownloadAsync(c, tmp, progress, ct);
                     progress.Report(new(c.Id, Loc.T("압축 푸는 중이다냥..."), 99, 0, 0));
-                    ExtractZip(tmp, Resolve(c.Target), c.StripRootFolder);
+                    try { ExtractZip(tmp, Resolve(c.Target), c.StripRootFolder); }
+                    catch (InvalidDataException) { File.Delete(tmp); throw; }   // 깨진 zip은 지움 (남기면 다음에도 같은 자리에서 실패함)
                     File.Delete(tmp);
                 }
                 if (installDeps) await InstallDepsAsync(c, progress, ct);

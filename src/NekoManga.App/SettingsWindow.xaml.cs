@@ -167,7 +167,20 @@ public partial class SettingsWindow
             SettingsTabs.SelectedIndex = TranslateTab;   // UI 데모용
         InitFeatures();
         InitCodexCard();
-        Closing += (_, _) => { if (!_discardOnClose) Apply(); };
+        Closing += (_, e) =>
+        {
+            // 학습이 도는 채로 닫히면 진행도 멈출 단추도 없이 뒤에서 계속 돎 (그사이 작업이 같은 그래픽카드를 씀) → 묻고 멈춤
+            if (_trainCts != null)
+            {
+                if (MessageBox.Show(this, Loc.T("자가 학습이 도는 중이다냥. 멈추고 닫을까냥?"), "NekoManga", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+                _trainCts?.Cancel();
+            }
+            if (!_discardOnClose) Apply();
+        };
     }
 
     /// <summary>true면 닫을 때 화면 값을 설정에 쓰지 않음 (준비 창이 설정을 바꾼 뒤 이 창을 다시 띄울 때)</summary>

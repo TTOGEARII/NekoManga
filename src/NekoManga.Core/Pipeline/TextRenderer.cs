@@ -953,10 +953,12 @@ public static class TextRenderer
         (float)Math.Clamp(b.LineSpacing > 0 ? b.LineSpacing : s.LetterLineSpacing, 0.6, 3.0);
 
     /// <summary>여백 없는 글 측정·그리기 형식 (기본 형식은 글자 양옆 여백 때문에 폭이 부풀려짐)</summary>
-    private static readonly StringFormat Typographic = new(StringFormat.GenericTypographic)
+    /// <remarks>스레드마다 하나 (GDI+ 객체는 두 스레드가 같이 쓰면 던짐 — 결과 창의 미리보기와 작업의 식자가 겹침)</remarks>
+    private static StringFormat Typographic => t_typographic ??= new(StringFormat.GenericTypographic)
     {
         FormatFlags = StringFormat.GenericTypographic.FormatFlags | StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap,
     };
+    [ThreadStatic] private static StringFormat? t_typographic;
 
     /// <summary>한 블록의 글을 어절 단위로 재 둔 것 (기준 크기로 한 번만 재고 크기마다 곱해 씀)</summary>
     private sealed class WordMetrics

@@ -167,6 +167,28 @@ public class ComfyClientTests
         JsonNode.Parse(Assert.Single(fake.Calls, c => c.Path == "/prompt").Body)!["prompt_id"]!.GetValue<string>();
 
     [Fact]
+    public async Task WaitAsync_PromptGoneFromTheQueueAndNeverFinished_FailsSoonInsteadOfWaitingOutTheLimit()
+    {
+        // ComfyUI 화면에서 대기 중인 작업을 지우면 기록(/history)에 영영 안 나옴 — 줄에도 없으면 제한 시간(20분)까지 안 기다리고 그 쪽의 실패로
+        var client = new ComfyClient(Url, new FakeComfy(running: null)) { PollMs = 1 };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => client.WaitAsync(Ours, "out", TimeSpan.FromMinutes(5), CancellationToken.None));
+
+        Assert.Contains("사라졌다냥", ex.Message);
+    }
+
+    [Fact]
+    public async Task WaitAsync_PromptStillInTheQueue_KeepsWaiting()
+    {
+        // 줄에 있으면(돌고 있거나 기다리는 중) 그대로 기다림, 줄을 못 읽어도 사라진 것으로 안 봄
+        foreach (var fake in new[] { new FakeComfy(running: Ours), new FakeComfy(running: null) { QueueReply = "<html>" } })
+        {
+            var client = new ComfyClient(Url, fake) { PollMs = 1 };
+            await Assert.ThrowsAsync<TimeoutException>(() => client.WaitAsync(Ours, "out", TimeSpan.FromMilliseconds(400), CancellationToken.None));
+        }
+    }
+
+    [Fact]
     public void PollMs_Default_NoticesAFinishedPromptWithinHalfASecond()
     {
         // 묻는 간격만큼 끝난 것을 늦게 앎 — 창마다 그 시간이 통째로 더해짐 (그리는 내용과는 무관)

@@ -447,6 +447,35 @@ public class ArtistSorterEditionTests
         Assert.Equal(["001.jpg"], after.Get(t.At("작가", "미번역", "일본어", "ja-멈춘 작품"))!.Done);
     }
 
+
+    [Fact]
+    public void QueueLog_FileHeldWhileLoading_KeepsTheOtherBooksWhenItSaves()
+    {
+        // 읽는 순간 기록 파일이 쥐여 있으면(동기화·백신) 빈 기록으로 시작함 — 그대로 저장하면 다른 작품의 기록이 다 사라졌음
+        using var t = new TempDir();
+        var first = Work(t.At("작가", "ja-먼저 끝난 작품"), count: 2);
+        var second = Work(t.At("작가", "ja-이번 작품"), count: 2);
+        var books = Scan(t.At("작가")).Books;
+        var log = QueueLog.Load(t.At("작가"));
+        log.Put(books.BookAt(first), ["001.jpg", "002.jpg"], BookRunState.Done, DateTime.Now, "ko");
+        log.Save();
+        var file = Path.Combine(t.At("작가"), ArtistNames.RecordFolder, QueueLog.FileName);
+
+        QueueLog held;
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            held = QueueLog.Load(t.At("작가"));
+            Assert.Null(held.Get(first));   // 못 읽은 채로 시작
+            held.Put(books.BookAt(second), ["001.jpg"], BookRunState.Partial, DateTime.Now, "ko");
+            Assert.ThrowsAny<IOException>(held.Save);   // 아직 쥐여 있으면 덮지 않고 던짐
+        }
+        held.Save();   // 풀린 뒤에는 디스크의 기록과 합쳐 씀
+
+        var after = QueueLog.Load(t.At("작가"));
+        Assert.Equal(["001.jpg", "002.jpg"], after.Get(first)!.Done);
+        Assert.Equal(["001.jpg"], after.Get(second)!.Done);
+    }
+
     [Fact]
     public async Task Find_MatchEditionsOff_HashesNothing()
     {

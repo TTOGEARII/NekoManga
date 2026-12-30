@@ -196,7 +196,7 @@ public sealed class SfxTranslateRun
             foreach (var (page, blocks) in created)
             {
                 string name = Path.GetFileName(page.Source);
-                using var sheet = ImgIo.Read(page.Source, OpenCvSharp.ImreadModes.Color);
+                using var sheet = ReadSheet(page.Source);
                 if (sheet.Empty())
                 {
                     warnings.Add(Loc.F($"{name}: 원고를 읽지 못해 효과음 그림을 못 그렸다냥."));
@@ -247,7 +247,7 @@ public sealed class SfxTranslateRun
                         lock (gate)
                         {
                             try { SaveLayer(page, block, layer); }
-                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
                             {
                                 stopped = true;
                                 throw new DrawSaveException(Loc.F($"효과음 그림을 저장하지 못했다냥: {ex.Message}"), _drawn);
@@ -284,6 +284,13 @@ public sealed class SfxTranslateRun
 
     private static async Task<ISfxImageClient> StartImages(AppSettings s, CancellationToken ct) =>
         await SfxCodexImage.StartAsync(s, s.SfxCodexModel, s.SfxCodexEffort, ct, CodexImageMode.Carrot);
+
+    /// <summary>입력: 원고 경로 / 반환: 원고 그림, 못 읽으면(사라짐·쥐임) 빈 그림 (그 쪽은 그림 없이 글자로 남김)</summary>
+    private static OpenCvSharp.Mat ReadSheet(string source)
+    {
+        try { return ImgIo.Read(source, OpenCvSharp.ImreadModes.Color); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new OpenCvSharp.Mat(); }
+    }
 
     /// <summary>레이어 그림을 쓰고 그 블록의 기록에 그림과 그릴 상자를 적음</summary>
     /// <exception cref="IOException">못 씀</exception>

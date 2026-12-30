@@ -81,6 +81,7 @@ public partial class MaskReviewWindow
         if (LstPages.SelectedItem is not Row r) return;
         _cur = r;
         _img?.Dispose(); _disp?.Dispose();
+        _disp = null;   // 못 읽은 쪽에서 놓은 그림을 다시 쓰지 않게
         _img = NekoManga.Core.ImgIo.Read(r.Page.WorkPath, ImreadModes.Color);
         if (_img.Empty()) { TxtStatus.Text = Loc.T("원고를 읽지 못했다냥: ") + r.Page.WorkPath; return; }
         _dispScale = Math.Min(1.0, (double)DispMax / Math.Max(_img.Width, _img.Height));

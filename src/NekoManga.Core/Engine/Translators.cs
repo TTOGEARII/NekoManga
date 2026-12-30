@@ -154,7 +154,13 @@ public class DeepLTranslator(string apiKey) : PlainTranslator
         });
         using var resp = await Http.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException(Loc.F($"DeepL 오류 (HTTP {(int)resp.StatusCode}) — 설정의 API 키를 확인해 줘냥."));
+        {
+            // 키 문제가 아닌 실패는 그렇게 알림 (요청이 많음·한도·서버 오류)
+            int code = (int)resp.StatusCode;
+            throw new InvalidOperationException(code == 456 ? Loc.T("DeepL의 이번 달 사용 한도를 다 썼다냥 (HTTP 456).")
+                : code == 429 || code >= 500 ? Loc.F($"DeepL이 잠깐 답하지 못했다냥 (HTTP {code}) — 조금 뒤 다시 해 줘냥.")
+                : Loc.F($"DeepL 오류 (HTTP {code}) — 설정의 API 키를 확인해 줘냥."));
+        }
         var root = JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct));
         return (root?["translations"] as JsonArray)?
             .Select(t => t?["text"]?.GetValue<string>() ?? "").ToList() ?? new List<string>();
@@ -299,16 +305,27 @@ public class LlmTranslator(string endpoint, string apiKey, string model, string 
     private (string Content, string Finish) ReadAnswer(int status, string text)
     {
         if (status == 202) throw HttpError(202);
-        var root = JsonNode.Parse(text);
+        JsonNode? root;
+        // JSON이 아닌 답(막는 쪽의 안내 쪽 등)은 잠깐 막힌 것으로 (날것의 파서 오류로 그 서비스가 작업에서 빠지지 않게)
+        try { root = JsonNode.Parse(text); }
+        catch (System.Text.Json.JsonException) { throw HttpError(502, text); }
         if (LlmRefusal.BodyError(root) is { } err)
         {
             // 내용 거절은 빈 답으로 (줄이 다른 번역기로 넘어감), 나머지는 그 코드의 오류로
             if (err.Refusal) return ("", "content_filter");
             throw HttpError(err.Status, text);
         }
-        var choice = root?["choices"]?[0];
-        // 본문(content)만 읽음: 생각 칸(reasoning·reasoning_content)은 안 쓰고, 본문 머리에 섞인 생각 블록은 뗌
-        return (StripThinking(choice?["message"]?["content"]?.GetValue<string>() ?? ""), choice?["finish_reason"]?.GetValue<string>() ?? "");
+        // 답이 하나도 없으면(빈 choices) 내용 거절처럼 빈 답으로 (줄이 다른 번역기로 넘어감)
+        if (root?["choices"] is not JsonArray { Count: > 0 } choices) return ("", "content_filter");
+        var choice = choices[0];
+        // 본문(content)만 읽음: 생각 칸(reasoning·reasoning_content)은 안 쓰고, 본문 머리에 섞인 생각 블록은 뗌. 조각 배열로 온 본문은 글 조각만 이음
+        string content = choice?["message"]?["content"] switch
+        {
+            JsonValue value when value.TryGetValue<string>(out var whole) => whole,
+            JsonArray parts => string.Concat(parts.Select(p => p?["text"] is JsonValue t && t.TryGetValue<string>(out var piece) ? piece : "")),
+            _ => "",
+        };
+        return (StripThinking(content), choice?["finish_reason"] is JsonValue reason && reason.TryGetValue<string>(out var finish) ? finish : "");
     }
 
     private static readonly Regex LeadingThought = new(@"^\s*<(think|thought)>", RegexOptions.Compiled | RegexOptions.IgnoreCase);

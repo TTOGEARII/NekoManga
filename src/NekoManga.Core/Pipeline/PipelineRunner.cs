@@ -650,6 +650,14 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="i">장의 차례 (이번 실행의 장 목록에서)</param>
     private async Task RestoreStep(RunContext cx, ReviewPage pg, int i)
     {
+        // 마스크·종류 지도는 복원까지만 씀 → 끝나면(실패해도) 바로 놓음 (작업 끝까지 쥐면 쪽마다 그림 크기 둘~셋이 쌓임)
+        try { await RestoreCore(cx, pg, i); }
+        finally { pg.DisposeMats(); }
+    }
+
+    /// <summary>복원 걸음의 본체 (<see cref="RestoreStep"/>이 끝에서 마스크를 놓음)</summary>
+    private async Task RestoreCore(RunContext cx, ReviewPage pg, int i)
+    {
         var name = pg.File; var work = pg.WorkPath;
         var progress = cx.Progress;
         // 취소는 단계 경계에서 (결과 창 [취소]), 돌기 시작한 ONNX 추론은 안 끊음
@@ -1464,18 +1472,21 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
         var sfxLayers = baseImg.Empty() ? null : SfxOverlay.Load(SfxFiles.ForOut(outPath), sfx, baseImg, settings.LetterFontFamily);
         // 디스크의 글 기록을 더함 (효과음 것은 WithText가 맡음), 번역본 가져오기 작업은 안 읽음
         using var overlay = texts && !baseImg.Empty() ? SfxOverlay.WithText(sfxLayers, SfxFiles.ForOut(outPath, TextSidecar.FilesKind), file, baseImg, settings.LetterFontFamily) : sfxLayers;
+        // 식자 전 원고로 쓸 그림은 얹기 전에 떠 둠 (아래의 얹기가 baseImg에 손질·지운 조각을 굽음 — 우리 png면 파일을 복사하니 안 뜸)
+        using var plain = workIsOurPng || baseImg.Empty() ? null : baseImg.Clone();
+        // 결과 그림을 먼저 씀: 못 그리거나 못 바꾸면(다른 프로그램이 쥠) 식자 전 원고·식자 정보에 손대기 전에 던짐 (기록만 새것이 되지 않게)
+        // 손질·지운 조각은 식자 앞에, 생성 그림은 대사 뒤에 얹음 (base 파일은 손질·효과음 없이 씀) — 풍선은 효과음 없는 그림으로 잼
+        using (var draw = baseImg.Type() == MatType.CV_8UC3 ? LetterLayers.Compose(baseImg, retouch, overlay) : null)
+            TextRenderer.RenderBlocks(baseImg, Path.GetFileName(work), file, srcW, srcH, blocks, outPath, settings, commonSize, draw, overlay is { } top ? top.ApplyLayers : null);
         if (!baseImg.Empty() && srcW > 0 && srcH > 0)
         {
             var basePath = LetterSidecar.BasePathFor(outPath);
             if (workIsOurPng) ImgIo.CopyAtomic(work, basePath);
-            else ImgIo.Write(basePath, baseImg);
+            else ImgIo.Write(basePath, plain!);
             new LetterSidecar(file, srcW, srcH, basePath, [.. blocks], SrcLen: MaskSidecar.LengthOf(file), CommonSize: commonSize, Target: settings.TranslateTarget).Save(outPath);
             LetterSidecar.DropAside(outPath);   // 새 식자 정보가 생겨 번역 없이 돌릴 때 치워 둔 옛 것은 이제 안 씀
             if (shown > 0) RetouchSidecar.TakeKept(outPath, file, given, srcW, srcH);
         }
-        // 손질·지운 조각은 식자 앞에, 생성 그림은 대사 뒤에 얹음 (base 파일은 손질·효과음 없이 이미 씀) — 풍선은 효과음 없는 그림으로 잼
-        using var draw = baseImg.Type() == MatType.CV_8UC3 ? LetterLayers.Compose(baseImg, retouch, overlay) : null;
-        TextRenderer.RenderBlocks(baseImg, Path.GetFileName(work), file, srcW, srcH, blocks, outPath, settings, commonSize, draw, overlay is { } top ? top.ApplyLayers : null);
         return shown;
     }
 

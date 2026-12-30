@@ -146,7 +146,8 @@ internal static class SfxText
         return (ToMat(bmp), new Point(left, top2));
     }
 
-    private static readonly StringFormat Typo = StringFormat.GenericTypographic;
+    private static StringFormat Typo => t_typo ??= StringFormat.GenericTypographic;   // 스레드마다 하나 (GDI+ 객체는 두 스레드가 같이 못 씀)
+    [ThreadStatic] private static StringFormat? t_typo;
 
     /// <summary>그 크기의 글꼴 (보통 굵기, 그 글꼴에 없으면 있는 것)</summary>
     private static Font FontOf(FontFamily family, int size)

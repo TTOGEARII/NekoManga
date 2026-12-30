@@ -630,7 +630,10 @@ public class AppSettings
                     hadMode: text.Contains("\"" + nameof(TranslateMode) + "\"", StringComparison.Ordinal));
                 return s;
             }
-            catch (IOException ex) when ((ex.HResult & 0xFFFF) is 32 or 33)
+            // 읽는 사이 사라진 파일은 없는 것
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+            // 잠김·접근 거부·그 밖의 읽기 오류는 깨진 것이 아님 (내용을 못 본 것 — 깨진 것으로 치면 시작할 때의 저장이 멀쩡한 원본을 덮음)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 if (attempt >= 2) { locked = true; return null; }
                 Thread.Sleep(300);
