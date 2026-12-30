@@ -790,6 +790,7 @@ public static class Program
             ReviewImages = reviewIdx >= 0 ? args.Skip(reviewIdx + 1).TakeWhile(a => !a.StartsWith("--")).ToList() : null,
             DemoSettings = args.Contains("--demo-settings"),
             DemoSetup = args.Contains("--demo-setup"),
+            DemoNotes = args.Contains("--demo-notes"),
             ResultImages = resultIdx >= 0 ? args.Skip(resultIdx + 1).TakeWhile(a => !a.StartsWith("--")).ToList() : null,
             PreloadDir = filesIdx >= 0 && filesIdx + 1 < args.Length ? args[filesIdx + 1] : null,
         };

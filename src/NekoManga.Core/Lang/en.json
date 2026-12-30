@@ -2429,6 +2429,8 @@
   "이 창의 글을 전부 복사한다냥": "Copies everything written in this window",
   "복사했다냥": "Copied",
   "복사하지 못했다냥": "Couldn't copy",
+  "새 버전 v{0} — 바뀐 것은 아래와 같다냥.": "New version v{0} — here is what changed.",
+  "업데이트 내용": "What's new",
   "{0} — 지금은 찾는 말에 들어 있어 그대로 보이고, 다른 목록에서는 숨긴다냥": "{0} — still shown here because you searched for it; hidden in other lists",
   "원문으로 되돌려 둔 글 {0}개를 번역으로 다시 보인다냥 (그림의 크기가 달라져 되살린 글을 못 얹었다냥)": "{0} text(s) you had put back to the original show the translation again (the picture's size changed, so the restored text no longer fits)",
   "모델 파일이 없다냥: {0} — 구성요소에서 받거나 아래 고급 옵션에서 골라 줘냥": "Model file missing: {0} — get it in Components or choose another under Advanced options below",

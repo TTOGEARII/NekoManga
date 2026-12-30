@@ -16,6 +16,8 @@ public partial class App : Application
 
     /// <summary>--demo-setup: 설치 마법사만 띄움 (UI 확인용)</summary>
     public bool DemoSetup { get; set; }
+    /// <summary>--demo-notes: 업데이트 내용 창만 띄움 (UI 확인용 — 내장된 설명 가운데 새 것 몇 개)</summary>
+    public bool DemoNotes { get; set; }
 
     /// <summary>--result &lt;경로…&gt;: 결과 보기 창만 띄움 (UI 확인용)</summary>
     public List<string>? ResultImages { get; set; }
@@ -97,6 +99,33 @@ public partial class App : Application
         };
     }
 
+    /// <summary>업데이트한 뒤 처음 켰으면 그사이 바뀐 것(릴리스 설명)을 창으로 보임 (사용자 결정). 새 설치·이미 본 버전·시험 실행이면 안 보임</summary>
+    /// <param name="existingUser">이 실행 전에 저장된 설정이 있었는지</param>
+    /// <remarks>본 버전은 설정에 적어 한 번만 뜸. 설명은 한국어로만 있음 (다른 화면 언어에서도 그대로)</remarks>
+    private static void ShowUpdateNotes(Window owner, bool existingUser)
+    {
+        // 설정 사본·진단 옵션으로 띄운 실행은 건너뜀 (창이 하나 더 뜨면 자동 확인이 엉뚱한 창을 잡음)
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NEKO_SETTINGS"))   // loc:none
+            || Environment.GetCommandLineArgs().Skip(1).Any(a => a.StartsWith("--", StringComparison.Ordinal))) return;   // loc:none
+        string current = CurrentVersion;
+        if (current.Length == 0 || string.Equals(Settings.NotesSeenVersion, current, StringComparison.Ordinal)) return;
+        var picked = ReleaseNotes.Since(Settings.NotesSeenVersion, current, existingUser);
+        Settings.NotesSeenVersion = current;
+        try { Settings.Save(); }
+        catch (Exception ex) { LogCrash("업데이트 내용을 본 버전 저장", ex); }   // 못 적으면 다음에 한 번 더 뜰 뿐 · loc:none
+        if (picked.Count == 0) return;
+        var notes = NotesWindow(picked, current);
+        notes.Owner = owner;
+        notes.Show();
+    }
+
+    /// <summary>이 앱의 버전 (세 자리)</summary>
+    private static string CurrentVersion => typeof(App).Assembly.GetName().Version?.ToString(3) ?? "";
+
+    /// <summary>업데이트 내용 창을 지음 (위 한 줄 + 버전마다의 바뀐 것)</summary>
+    private static NoticeWindow NotesWindow(IReadOnlyList<(Version Version, string Markdown)> picked, string current) =>
+        new(Loc.T("업데이트 내용"), Loc.F($"새 버전 v{current} — 바뀐 것은 아래와 같다냥."), ReleaseNotes.Lines(picked));
+
     /// <summary>앱 시작: 설정·언어·테마를 정하고 실행 옵션에 맞는 창을 띄움</summary>
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -124,6 +153,7 @@ public partial class App : Application
 
         // 이미 깔린 ComfyUI가 있으면 재다운로드 없이 연결
         AutoLinkExistingInstalls();
+        bool existingUser = Settings.SettingsVersion > 0;   // 저장된 설정이 있었음 (새 설치면 0 — 업데이트 내용을 안 보임)
         // 시작 때마다 설정을 다시 저장함 (시험 실행은 NEKO_SETTINGS 사본으로)
         try { Settings.Save(); }
         catch (Exception ex) { LogCrash("시작할 때 설정 저장", ex); }   // 못 써도(잠김·디스크 가득) 앱은 뜸 · loc:none
@@ -137,6 +167,12 @@ public partial class App : Application
         if (DemoSetup)
         {
             new SetupWindow(demo: true).Show();
+            return;
+        }
+
+        if (DemoNotes)
+        {
+            NotesWindow(ReleaseNotes.Since("0.0.0", "999.0.0", existingUser: true), CurrentVersion).Show();   // loc:none
             return;
         }
 
@@ -179,6 +215,7 @@ public partial class App : Application
         }
 
         main.Show();
+        ShowUpdateNotes(main, existingUser);
 
         // 7일 넘은 옛 작업 폴더를 백그라운드로 치움 (꺼지거나 죽어서 남은 것)
         _ = Task.Run(() => { try { NekoManga.Core.Pipeline.WorkFolders.SweepOld(); } catch { } });

@@ -27,6 +27,8 @@
     <EmbeddedResource Include="Lang\ja.json" />
     <!-- 내장 의성어·의태어 사전 ja→ko(SfxDictionary, 2026-11-26 효과음 식자 시험 기능) — 열쇠는 Normalize로 맞춰 찾는다 -->
     <EmbeddedResource Include="Lang\sfx_ja_ko.json" />
+    <!-- 릴리스 설명(.github/release-notes/vX.Y.Z.md) — 업데이트한 뒤 처음 켤 때 창으로 보임(ReleaseNotes). 리소스 이름은 ReleaseNotes.vX.Y.Z.md -->
+    <EmbeddedResource Include="..\..\.github\release-notes\v*.md" LogicalName="ReleaseNotes.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

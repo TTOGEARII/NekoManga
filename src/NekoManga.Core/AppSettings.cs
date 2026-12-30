@@ -502,6 +502,8 @@ public class AppSettings
     /// 만화를 옮기는 언어(TranslateTarget)와는 따로임
     /// </remarks>
     public string UiLanguage { get; set; } = "";
+    /// <summary>업데이트 내용 창을 마지막으로 보인 앱 버전 ("" = 기록 없음: 이 칸이 생기기 전의 설정이거나 새 설치)</summary>
+    public string NotesSeenVersion { get; set; } = "";
     /// <summary>결과 창 오른쪽 패널의 '안내' 카드(단축키 표)를 펼쳐 둘지. 기본 접힘 (사용자 결정)</summary>
     /// <remarks>제목 띠를 누르면 바로 저장돼 다음 창도 같은 상태로 뜸 (ResultWindow.ShowGuide)</remarks>
     public bool ResultGuideOpen { get; set; } = false;
