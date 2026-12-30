@@ -135,6 +135,16 @@ internal static class ShiftMap
             right[i] = x + 1 < w ? backref[y * w + x + 1] : -1;
         }
 
+        // 어느 옮김도 못 쓰는 구멍 픽셀은 풀어도 그대로 남음 → 그것만으로 너무 많으면 풀기 전에 그만둠 (끝의 판정이 같은 답을 냄)
+        int stuck = 0;
+        for (int i = 0; i < count; i++)
+            if (valid[i] == 0 && mask[py[i] * w + px[i]] == 0) stuck++;
+        if (TooManyStranded(stuck, holes))
+        {
+            trace?.Invoke($"points {count} labels {labels} stranded {stuck} of {holes} prepare {prepared}ms search {searched - prepared}ms{searchDetail} — gave up before the cuts");   // loc:none
+            return null;
+        }
+
         // 고를 수 있는 점끼리 이어진 덩어리. 띠의 점(늘 제자리)이 사이를 막아 확장은 덩어리마다 따로 풀림 (값은 합). 큰 덩어리부터 나란히 잼
         var groups = Components(free, up, down, left, right).OrderByDescending(g => g.Length).Select(g => new Group(g, labels)).ToList();
         var local = new int[count];

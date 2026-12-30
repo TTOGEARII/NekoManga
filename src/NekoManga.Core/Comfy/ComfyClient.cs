@@ -16,8 +16,8 @@ public class ComfyClient(string baseUrl)
     internal ComfyClient(string baseUrl, HttpMessageHandler handler) : this(baseUrl) =>
         Http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
 
-    /// <summary>완료를 묻는 간격 (ms, 시험에서 줄임)</summary>
-    internal int PollMs { get; init; } = 2000;
+    /// <summary>완료를 묻는 간격 (ms, 시험에서 줄임) — 이만큼 끝난 것을 늦게 알아서 짧게 둠 (묻는 것은 가벼운 GET)</summary>
+    internal int PollMs { get; init; } = 500;
 
     /// <summary>요청 하나를 기다리는 한도 (넘기면 <see cref="TimeoutException"/>)</summary>
     /// <remarks>HttpClient Timeout이 무한이라 답 없는 서버에서는 요청이 영영 안 끝남

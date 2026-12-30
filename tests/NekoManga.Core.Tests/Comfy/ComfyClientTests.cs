@@ -167,6 +167,13 @@ public class ComfyClientTests
         JsonNode.Parse(Assert.Single(fake.Calls, c => c.Path == "/prompt").Body)!["prompt_id"]!.GetValue<string>();
 
     [Fact]
+    public void PollMs_Default_NoticesAFinishedPromptWithinHalfASecond()
+    {
+        // 묻는 간격만큼 끝난 것을 늦게 앎 — 창마다 그 시간이 통째로 더해짐 (그리는 내용과는 무관)
+        Assert.InRange(new ComfyClient(Url).PollMs, 200, 500);
+    }
+
+    [Fact]
     public async Task QueuePromptAsync_SendsItsOwnCanonicalIdButReturnsTheServersId()
     {
         // id를 우리가 지어 보낸다(답을 못 받아도 거둘 수 있게). 새 ComfyUI는 소문자 하이픈 UUID가 아니면 400으로 거절하고(0.39 validate_job_id),

@@ -97,16 +97,20 @@ public class TextDetector(OnnxEnv env)
         var input = new DenseTensor<float>(new[] { 1, 3, InputSize, InputSize });
         unsafe
         {
+            // 버퍼에 바로 씀 (색인으로 넣으면 원소마다 색인 배열을 새로 만듦)
+            var buf = input.Buffer.Span;
+            const int plane = InputSize * InputSize;
             byte* p = (byte*)padded.DataPointer;
             long stride = (long)padded.Step();
             for (int y = 0; y < InputSize; y++)
             {
                 byte* row = p + y * stride;
+                int at = y * InputSize;
                 for (int x = 0; x < InputSize; x++)
                 {
-                    input[0, 2, y, x] = row[x * 3 + 0] / 255f;
-                    input[0, 1, y, x] = row[x * 3 + 1] / 255f;
-                    input[0, 0, y, x] = row[x * 3 + 2] / 255f;
+                    buf[2 * plane + at + x] = row[x * 3 + 0] / 255f;
+                    buf[plane + at + x] = row[x * 3 + 1] / 255f;
+                    buf[at + x] = row[x * 3 + 2] / 255f;
                 }
             }
         }
@@ -160,11 +164,13 @@ public class TextDetector(OnnxEnv env)
         using var maskSmall = new Mat(InputSize, InputSize, MatType.CV_8UC1);
         unsafe
         {
+            // 답이 줄 차례로 이어진 버퍼면 바로 읽음 (아니면 색인으로)
+            var flat = seg is DenseTensor<float> { IsReversedStride: false } dense && dense.Length == (long)InputSize * InputSize ? dense.Buffer.Span : default;
             byte* mp = (byte*)maskSmall.DataPointer;
             long ms = (long)maskSmall.Step();
             for (int y = 0; y < InputSize; y++)
             for (int x = 0; x < InputSize; x++)
-                mp[y * ms + x] = seg[0, 0, y, x] > MaskThresh ? (byte)255 : (byte)0;
+                mp[y * ms + x] = (flat.IsEmpty ? seg[0, 0, y, x] : flat[y * InputSize + x]) > MaskThresh ? (byte)255 : (byte)0;
         }
         using var maskCropped = new Mat(maskSmall, new Rect(0, 0, InputSize - dw, InputSize - dh));
         var mask = new Mat();

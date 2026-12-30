@@ -242,6 +242,22 @@ public class ShiftMapTests
         Assert.Null(ShiftMap.Inpaint(empty, nothingLeft));
     }
 
+
+    [Fact]
+    public void Inpaint_MostOfTheHoleHasNothingToTake_GivesUpBeforeTheCuts()
+    {
+        // 재료가 귀퉁이 한 줌뿐이면 구멍 픽셀 거의 전부가 어느 옮김도 못 씀 — 끝에 가서 버릴 것을 풀기 전에 앎 (결과는 같고 시간만 줄임)
+        using var patch = ToMat(Stripes(64, 48, 6), 64, 48);
+        using var material = new Mat(48, 64, MatType.CV_8UC1, Scalar.Black);
+        using (var corner = new Mat(material, new Rect(0, 0, 4, 4))) corner.SetTo(Scalar.All(255));
+        var notes = new List<string>();
+
+        Assert.Null(ShiftMap.Inpaint(patch, material, default, notes.Add));
+
+        Assert.Contains(notes, n => n.Contains("stranded"));
+        Assert.DoesNotContain(notes, n => n.Contains("groups"));   // 덩어리를 나눠 푸는 데까지 안 감
+    }
+
     [Fact]
     public void Inpaint_AHoleWithNowhereToCopyFrom_IsNotPaintedBlack()
     {
