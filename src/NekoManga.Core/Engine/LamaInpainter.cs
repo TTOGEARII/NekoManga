@@ -30,9 +30,26 @@ public class LamaInpainter(OnnxEnv env, bool unfusedOnGpu = false)
         Cv2.FindContours(forContours, out var contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
         if (contours.Length == 0) return;
 
-        var holes = MergeRois(contours.Select(Cv2.BoundingRect).ToList(), img.Width, img.Height);
-        foreach (var hole in holes)
+        foreach (var roi in PlanRois(mask, contours.Select(Cv2.BoundingRect).ToList(), unfusedOnGpu)) InpaintRoi(img, mask, roi);
+    }
+
+    /// <summary>입력: 지울 마스크·구멍 상자들·글자 지우기인지 / 반환: 모델에 넣을 ROI들 (구멍 조각 + 둘레 맥락, 차례대로 메움)</summary>
+    /// <remarks>검열 복원(tight = false)은 전과 같음: 둘레를 붙인 묶음을 조각내고 조각마다 둘레를 또 붙임.
+    /// 글자 지우기(tight = true)는 묶음 안의 **마스크가 덮은 자리만** 조각내고 둘레는 한 번만 붙임 — 전에는 둘레까지 구멍으로 보고 나눠 글 한 덩이를 두서너 번 메웠음 (사용자 결정: 경계가 조금 달라져도 됨)</remarks>
+    internal static List<Rect> PlanRois(Mat mask, List<Rect> boxes, bool tight)
+    {
+        int imW = mask.Cols, imH = mask.Rows;
+        var rois = new List<Rect>();
+        foreach (var merged in MergeRois(boxes, imW, imH))
         {
+            var hole = merged;
+            if (tight)
+            {
+                using var inside = new Mat(mask, merged);
+                var box = Cv2.BoundingRect(inside);
+                if (box.Width == 0 || box.Height == 0) continue;
+                hole = new Rect(merged.X + box.X, merged.Y + box.Y, box.Width, box.Height);
+            }
             // 구멍을 조각으로 나눠 조각마다 주변 맥락을 붙임 (전체가 구멍이면 참고할 주변이 없어 얼룩짐)
             // 조각 상한 360은 글자 지우기에도 그대로 씀 (160으로 줄여도 얼룩은 그대로, 모델의 한계)
             int chunk = Math.Max(96, Math.Min(360, Math.Max(hole.Width, hole.Height)));
@@ -44,9 +61,17 @@ public class LamaInpainter(OnnxEnv env, bool unfusedOnGpu = false)
                 // 마스크가 빈 조각은 건너뜀
                 using (var mp = new Mat(mask, part))
                     if (Cv2.CountNonZero(mp) == 0) continue;
-                InpaintRoi(img, mask, WithContext(part, img.Width, img.Height));
+                rois.Add(tight ? WithSquareContext(part, imW, imH) : WithContext(part, imW, imH));
             }
         }
+        return rois;
+    }
+
+    /// <summary>구멍 조각의 사방에 긴 변만큼(48px 이상) 맥락을 붙인 ROI (묶음에 붙이던 둘레와 같은 규칙 — 구멍이 ROI의 1/3쯤)</summary>
+    private static Rect WithSquareContext(Rect hole, int imW, int imH)
+    {
+        int pad = Math.Max(48, Math.Max(hole.Width, hole.Height));
+        return ClampRect(new Rect(hole.X - pad, hole.Y - pad, hole.Width + pad * 2, hole.Height + pad * 2), imW, imH);
     }
 
     /// <summary>구멍 둘레에 구멍 크기만큼 맥락을 붙인 ROI를 구함 (구멍이 ROI의 1/3을 넘으면 복원이 무너짐)</summary>

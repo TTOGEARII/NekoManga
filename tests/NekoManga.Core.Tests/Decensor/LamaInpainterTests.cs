@@ -54,6 +54,43 @@ public class LamaInpainterTests
         Assert.Empty(LamaInpainter.MergeRois([], 640, 480));
     }
 
+
+    [Fact]
+    public void PlanRois_TextErase_AColumnOfText_IsOneRun_WhereTheRestorePlanTakesTwo()
+    {
+        // 글 한 줄(40×300)을 지울 때: 전에는 둘레(±300)까지 구멍으로 보고 360px로 나눠 같은 글을 두 번 메웠음 — 글자 지우기는 글이 덮은 자리만 나누고 둘레는 한 번만 붙임
+        using var mask = new Mat(2000, 1400, MatType.CV_8UC1, Scalar.Black);
+        var column = new Rect(600, 500, 40, 300);
+        Cv2.Rectangle(mask, column, Scalar.White, -1);
+
+        var restore = LamaInpainter.PlanRois(mask, [column], tight: false);
+        var erase = LamaInpainter.PlanRois(mask, [column], tight: true);
+
+        Assert.Equal(2, restore.Count);   // 검열 복원의 길은 전과 같음
+        Assert.Equal(new Rect(300, 200, 640, 900), Assert.Single(erase));   // 글 ± 긴 변 — 구멍이 ROI의 1/3쯤
+    }
+
+    [Fact]
+    public void PlanRois_TextErase_EveryMaskedPixelIsInsideSomeRoi()
+    {
+        // 서로 가까운 글 셋(둘레가 겹쳐 한 묶음) + 가장자리의 글 하나 — 어느 글도 빠지지 않고 ROI는 그림 안
+        using var mask = new Mat(1200, 900, MatType.CV_8UC1, Scalar.Black);
+        Rect[] texts = [new(100, 100, 30, 420), new(180, 140, 30, 200), new(400, 120, 200, 40), new(860, 1100, 40, 100)];
+        foreach (var r in texts) Cv2.Rectangle(mask, r, Scalar.White, -1);
+
+        var rois = LamaInpainter.PlanRois(mask, [.. texts], tight: true);
+
+        using var covered = new Mat(mask.Size(), MatType.CV_8UC1, Scalar.Black);
+        foreach (var roi in rois)
+        {
+            Assert.True(roi.X >= 0 && roi.Y >= 0 && roi.Right <= 900 && roi.Bottom <= 1200, roi.ToString());
+            Cv2.Rectangle(covered, roi, Scalar.White, -1);
+        }
+        using var left = new Mat();
+        Cv2.BitwiseAnd(mask, ~covered, left);
+        Assert.Equal(0, Cv2.CountNonZero(left));
+    }
+
     [Fact]
     public void MergeRois_ResultRois_AreDisjointAndInsideImage()
     {
