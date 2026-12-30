@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using ComboBoxItem = System.Windows.Controls.ComboBoxItem;
+using MessageBox = System.Windows.MessageBox;
 using NekoManga.Core.Runtime;
 using Component = NekoManga.Core.Runtime.Component;
 using NekoManga.Core;
@@ -46,6 +47,8 @@ public partial class SetupWindow
     /// <summary>앱 전체에서 설치가 도는 중인지 ([숨기기]로 창을 닫아도 설치는 계속 돎)</summary>
     /// <remarks>창을 다시 열어 또 시작하면 두 설치가 같은 .part 파일을 써 '사용 중' 오류가 남</remarks>
     private static bool s_installing;
+    /// <summary>도는 설치를 멈추는 손잡이 (숨긴 창의 설치도 다시 연 창에서 멈출 수 있게 앱 전체에 하나)</summary>
+    private static CancellationTokenSource? s_stop;
     private bool _demo;            // --demo-setup: UI 확인용, 설정 파일을 안 건드림
     private bool _syncingDrive;
 
@@ -480,10 +483,14 @@ public partial class SetupWindow
         if (_running) return;
         if (s_installing)
         {
-            UiText.Bind(TxtNote, System.Windows.Controls.TextBlock.TextProperty, () => Loc.T("이미 설치가 진행 중이다냥 — 끝난 뒤에 이 창을 다시 열어 줘냥."));
+            // 숨긴 창에서 도는 설치: 멈출지 물음 (받던 파일은 남아 다음에 이어받음)
+            bool stop = MessageBox.Show(this, Loc.T("이미 설치가 진행 중이다냥. 멈출까냥?\n· 받던 파일은 남아 다음에 이어서 받는다냥"), "NekoManga", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+            if (stop) s_stop?.Cancel();
+            UiText.Bind(TxtNote, System.Windows.Controls.TextBlock.TextProperty, () => stop ? Loc.T("설치를 멈추는 중이다냥 — 잠시 뒤 이 창을 다시 열어 줘냥.") : Loc.T("이미 설치가 진행 중이다냥 — 끝난 뒤에 이 창을 다시 열어 줘냥."));
             return;
         }
         _running = s_installing = true;
+        using var stopping = s_stop = new CancellationTokenSource();
         bool comfyTouched = false;   // 채색 엔진 쪽을 하나라도 깔았으면 true (끝나면 떠 있던 엔진을 끔)
         BtnInstall.IsEnabled = false;
         CmbGpu.IsEnabled = false;   // 받는 도중엔 잠금 (바꾸면 저장 안 되고 콤보만 달라져 혼란)
@@ -530,7 +537,8 @@ public partial class SetupWindow
             foreach (var row in _rows.Where(r => r.Needed).ToList())
             {
                 row.Status = Loc.T("내려받는 중이다냥");
-                try { await _installer.InstallAsync(row.Component, progress, CancellationToken.None, detectedVendor); }
+                try { await _installer.InstallAsync(row.Component, progress, stopping.Token, detectedVendor); }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested) { row.Status = Loc.T("필요"); row.Percent = 0; throw; }   // 사용자가 멈춤
                 catch { row.Status = Loc.T("실패 — 다시 시도해 줘냥"); row.Percent = 0; throw; }
                 // 설치가 끝난 뒤에 Needed를 내림 (먼저 내리면 실패한 행이 다시 눌러도 건너뛰어짐)
                 row.Needed = false;
@@ -553,7 +561,8 @@ public partial class SetupWindow
         catch (Exception ex)
         {
             var problem = ex.Message;
-            UiText.Bind(TxtNote, System.Windows.Controls.TextBlock.TextProperty, () => Loc.F($"문제가 생겼다냥: {problem}"));
+            bool stopped = ex is OperationCanceledException && stopping.IsCancellationRequested;   // 멈춘 것은 문제가 아님
+            UiText.Bind(TxtNote, System.Windows.Controls.TextBlock.TextProperty, () => stopped ? Loc.T("설치를 멈췄다냥 — 다시 누르면 이어서 받는다냥.") : Loc.F($"문제가 생겼다냥: {problem}"));
             // 건너뛴 행도 '필요'로 되돌림 (아니면 다시 눌러도 건너뜀)
             foreach (var row in _rows.Where(r => r.Blocked)) { row.Blocked = false; row.Needed = true; row.Status = Loc.T("필요"); }
             BtnInstall.IsEnabled = true;
@@ -562,6 +571,7 @@ public partial class SetupWindow
         {
             if (comfyTouched && !_demo) await StopStaleEngineAsync();
             _running = s_installing = false;
+            s_stop = null;
             CmbGpu.IsEnabled = true;
             ChkColor.IsEnabled = true;
             _picks.Clear();   // 받은 뒤에는 기능 단추를 처음 상태로
@@ -582,8 +592,21 @@ public partial class SetupWindow
         catch { /* 못 꺼도 설치는 끝남 (설정의 엔진 끄기로 끌 수 있음) */ }
     }
 
-    /// <summary>창을 닫음 (받는 중이면 [숨기기]라 설치는 계속 돎)</summary>
+    /// <summary>창을 닫음 (받는 중이면 [숨기기] — 닫을 때 멈출지 계속 받을지 물음)</summary>
     private void BtnSkip_Click(object sender, RoutedEventArgs e) => Close();
+
+    /// <summary>닫기: 이 창의 설치가 도는 중이면 멈출지 물음 (예 = 멈추고 닫음 · 아니요 = 창만 닫고 계속 받음 · 취소 = 안 닫음)</summary>
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (_running)
+        {
+            var answer = MessageBox.Show(this, Loc.T("받는 중이다냥. 멈추고 닫을까냥?\n· [예] 멈춘다냥 (받던 파일은 남아 다음에 이어서 받는다냥)\n· [아니요] 창만 닫고 계속 받는다냥"), "NekoManga",
+                MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Cancel) { e.Cancel = true; return; }
+            if (answer == MessageBoxResult.Yes) s_stop?.Cancel();
+        }
+        base.OnClosing(e);
+    }
 
     /// <summary>화면 언어 칸에서 고르면 저장·적용</summary>
     private void UiLanguage_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)

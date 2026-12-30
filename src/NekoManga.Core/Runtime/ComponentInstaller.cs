@@ -353,10 +353,45 @@ public class ComponentInstaller(AppSettings settings)
             if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
             {
                 File.Delete(part);
+                File.Delete(ValidatorPath(part));
                 throw new InvalidDataException(Loc.F($"{Loc.T(c.DisplayName)} 파일이 깨졌거나 배포본이 바뀌었다냥 (해시 불일치) — 다시 시도해 줘냥."));
             }
         }
         File.Move(part, dest, overwrite: true);
+        try { File.Delete(ValidatorPath(part)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>받는 파일(.part) 옆에 그 판의 표(ETag·수정 시각)를 적어 두는 파일</summary>
+    private static string ValidatorPath(string part) => part + ".tag";   // loc:none
+
+    /// <summary>응답이 알린 판의 표를 적어 둠 (강한 ETag, 없으면 수정 시각 — 둘 다 없으면 옛 표를 지움). 못 써도 받기는 계속함</summary>
+    private static void SaveValidator(string part, HttpResponseMessage resp)
+    {
+        try
+        {
+            string? line = resp.Headers.ETag is { IsWeak: false } tag ? "E " + tag.Tag   // loc:none
+                : resp.Content.Headers.LastModified is { } modified ? "D " + modified.ToString("r", System.Globalization.CultureInfo.InvariantCulture) : null;   // loc:none
+            if (line == null) File.Delete(ValidatorPath(part));
+            else File.WriteAllText(ValidatorPath(part), line);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>적어 둔 판의 표를 이어받기 조건으로 읽음</summary>
+    /// <returns>조건. 적어 둔 것이 없거나 못 읽으면 null (조건 없이 이어받음 — 전과 같음)</returns>
+    private static RangeConditionHeaderValue? ReadValidator(string part)
+    {
+        try
+        {
+            if (!File.Exists(ValidatorPath(part))) return null;
+            string line = File.ReadAllText(ValidatorPath(part)).Trim();
+            if (line.StartsWith("E ", StringComparison.Ordinal) && EntityTagHeaderValue.TryParse(line[2..], out var tag) && !tag.IsWeak) return new RangeConditionHeaderValue(tag);   // loc:none
+            if (line.StartsWith("D ", StringComparison.Ordinal)   // loc:none
+                && DateTimeOffset.TryParseExact(line[2..], "r", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var modified))
+                return new RangeConditionHeaderValue(modified);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return null;
     }
 
     /// <summary>한 번의 요청으로 .part에 이어 받음</summary>
@@ -376,7 +411,11 @@ public class ComponentInstaller(AppSettings settings)
                 if (c.UseCivitaiKey && !string.IsNullOrWhiteSpace(settings.CivitaiApiKey))
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.CivitaiApiKey);
                 if (existing > 0)
+                {
                     req.Headers.Range = new RangeHeaderValue(existing, null);
+                    // 받던 판이 그대로일 때만 이어 받음 (그사이 서버 파일이 바뀌었으면 서버가 통째로 다시 줌 — 두 판이 섞이지 않게)
+                    if (ReadValidator(part) is { } sameFile) req.Headers.IfRange = sameFile;
+                }
 
                 idle.CancelAfter(IdleTimeout);
                 resp = await Send(req, idle.Token);
@@ -386,7 +425,7 @@ public class ComponentInstaller(AppSettings settings)
                     // 받다 만 파일이 사실 다 받은 것(옮기기 직전에 앱이 꺼짐)이거나 서버 파일보다 크면 이어받기 범위가 비어 416이 남
                     // 지우고 처음부터 다시 받음 (그대로 두면 영원히 설치가 안 됨)
                     resp.Dispose();
-                    try { File.Delete(part); } catch (IOException) { }
+                    try { File.Delete(part); File.Delete(ValidatorPath(part)); } catch (IOException) { }
                     existing = 0; attempt--;
                     continue;
                 }
@@ -411,6 +450,7 @@ public class ComponentInstaller(AppSettings settings)
             if (string.Equals(resp.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase))
                 throw new DownloadRejectedException(Loc.F($"{Loc.T(c.DisplayName)} 다운로드 실패다냥 — 파일 대신 웹 페이지가 왔다냥{civitaiHint}"));
 
+            if (existing == 0) SaveValidator(part, resp);   // 처음부터 받는 판의 표를 적어 둠 (이어받을 때 견줌)
             long? length = resp.Content.Headers.ContentLength;
             long total = (length ?? 0) + existing;
             if (total <= 0) total = c.ApproxBytes;

@@ -281,6 +281,54 @@ public class RegenAreaRunTests
     }
 
     [Fact]
+    public async Task ComfyRegenDecensorAsync_FirstDrawFailsOnce_IsSentAgainWithTheSameSeed()
+    {
+        // 영역의 첫 그림이 엔진 오류로 실패하면 같은 시드로 한 번 더 보냄 — 한 번의 오류에 그 쪽의 끝난 영역까지 버리지 않게 (사용자 결정)
+        using var t = new TempDir();
+        var (s, fake, client) = WhiteRetrySetup(t, retries: 0);
+        fake.FailPrompt = attempt => attempt == 0;
+        using var runner = new PipelineRunner(s);
+        using var img = new Mat(600, 800, MatType.CV_8UC3, Scalar.White);
+        using var mask = RectMask(800, 600, new Rect(200, 200, 120, 30));
+        var plan = runner.RegenPlanFor(img, mask, null, marks: [new SexMark(new Point(260, 215), RegenKind.Female)]);
+        try
+        {
+            var notes = new List<string>();
+            var seeds = await runner.ComfyRegenDecensorAsync(client, Path.Combine(s.ComfyRoot, "ComfyUI", "output"), img, plan, 3, CancellationToken.None, status: new SyncProgress(notes.Add));
+
+            Assert.Equal(2, fake.Prompts);
+            Assert.Equal([7L], seeds);
+            Assert.All(fake.Graphs, g => Assert.Contains(7L, OfType(g, "KSampler").Select(n => Inputs(n.Node)["seed"]!.GetValue<long>())));
+            Assert.Contains(notes, n => n.Contains("한 번 더"));
+            Assert.Equal(new Vec3b(128, 128, 128), img.At<Vec3b>(215, 260));
+            Assert.Empty(Directory.GetFiles(Path.Combine(s.ComfyRoot, "ComfyUI", "input")));
+        }
+        finally { foreach (var r in plan) r.Dispose(); }
+    }
+
+    [Fact]
+    public async Task ComfyRegenDecensorAsync_FirstDrawFailsTwice_FailsThePage()
+    {
+        using var t = new TempDir();
+        var (s, fake, client) = WhiteRetrySetup(t, retries: 2);
+        fake.FailPrompt = attempt => attempt <= 1;
+        using var runner = new PipelineRunner(s);
+        using var img = new Mat(600, 800, MatType.CV_8UC3, Scalar.White);
+        using var mask = RectMask(800, 600, new Rect(200, 200, 120, 30));
+        var plan = runner.RegenPlanFor(img, mask, null, marks: [new SexMark(new Point(260, 215), RegenKind.Female)]);
+        try
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() =>
+                runner.ComfyRegenDecensorAsync(client, Path.Combine(s.ComfyRoot, "ComfyUI", "output"), img, plan, 3, CancellationToken.None));
+
+            Assert.Equal(2, fake.Prompts);   // 한 번만 다시 보냄
+            Assert.Equal(new Vec3b(255, 255, 255), img.At<Vec3b>(215, 260));
+            Assert.Empty(Directory.GetFiles(Path.Combine(s.ComfyRoot, "ComfyUI", "input")));
+        }
+        finally { foreach (var r in plan) r.Dispose(); }
+    }
+
+    [Fact]
     public async Task ComfyRegenDecensorAsync_TimedOutPrompt_IsWithdrawnFromTheServer()
     {
         // 기다리기만 그만두면(제한 시간·연결 오류) 프롬프트는 서버에서 끝까지 돌아, 우리가 출력을 치운 뒤에 사용자의 ComfyUI 폴더에 그림을 남긴다 — 거둬 달라고 한다.

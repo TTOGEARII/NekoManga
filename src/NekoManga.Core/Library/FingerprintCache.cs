@@ -19,6 +19,8 @@ internal sealed class FingerprintCache
     private readonly Dictionary<string, Dictionary<string, Entry>> _books = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
     private int _changes, _saved;   // 바뀐 횟수와 마지막으로 쓴 때의 횟수 (다르면 쓸 것이 있음)
+    /// <summary>파일이 쥐여 있어 못 읽은 채로 시작함 (저장하면 남의 지문을 지우니 이번엔 안 씀)</summary>
+    private bool _unread;
 
     private FingerprintCache(string path) => _path = path;
 
@@ -29,7 +31,7 @@ internal sealed class FingerprintCache
     }
 
     /// <summary>캐시 파일을 읽음</summary>
-    /// <returns>캐시. 파일이 없거나 깨졌거나 지문 방식이 다르면 빈 캐시</returns>
+    /// <returns>캐시. 파일이 없거나 깨졌거나 지문 방식이 다르면 빈 캐시 (쥐여 있어 못 읽은 것이면 빈 캐시로 돌되 저장은 안 함)</returns>
     public static FingerprintCache Load(string path)
     {
         var cache = new FingerprintCache(path);
@@ -62,8 +64,8 @@ internal sealed class FingerprintCache
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException or OverflowException or OutOfMemoryException)
         {
-            // 못 읽은 캐시는 없는 셈 침 (지문을 다시 뽑으면 됨)
-            return new FingerprintCache(path);
+            // 못 읽은 캐시는 없는 셈 침 (지문을 다시 뽑으면 됨). 잘린 파일은 깨진 것이라 덮어도 되지만 쥐여 있던 파일은 안 덮음
+            return new FingerprintCache(path) { _unread = ex is UnauthorizedAccessException or (IOException and not EndOfStreamException) };
         }
     }
 
@@ -153,7 +155,7 @@ internal sealed class FingerprintCache
         int writing;
         lock (_lock)
         {
-            if (_changes == _saved) return false;
+            if (_changes == _saved || _unread) return false;
             writing = _changes;
             using var buffer = new MemoryStream();
             using (var writer = new BinaryWriter(buffer, System.Text.Encoding.UTF8, leaveOpen: true))

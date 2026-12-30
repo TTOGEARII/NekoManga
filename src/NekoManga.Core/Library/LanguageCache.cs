@@ -17,19 +17,23 @@ internal sealed class LanguageCache
     private readonly string _path;
     private readonly Dictionary<string, Entry> _entries;
     private bool _dirty;
+    /// <summary>파일이 쥐여 있어 못 읽은 채로 시작함 (저장하면 남의 기록을 지우니 이번엔 안 씀)</summary>
+    private bool _unread;
 
     private LanguageCache(string path, Dictionary<string, Entry> entries) => (_path, _entries) = (path, entries);
 
-    /// <summary>캐시를 읽음 (없거나 깨졌으면 빈 캐시)</summary>
+    /// <summary>캐시를 읽음 (없거나 깨졌으면 빈 캐시, 쥐여 있어 못 읽었으면 빈 캐시로 돌되 저장은 안 함)</summary>
     public static LanguageCache Load(string path)
     {
+        bool unread = false;
         try
         {
             if (File.Exists(path) && JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(path)) is { } read)
                 return new LanguageCache(path, new Dictionary<string, Entry>(read.Where(e => e.Value?.Sig != null), StringComparer.OrdinalIgnoreCase));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
-        return new LanguageCache(path, new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase));
+        catch (JsonException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { unread = true; }
+        return new LanguageCache(path, new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase)) { _unread = unread };
     }
 
     /// <summary>그 작품의 그 쪽들을 읽어 둔 것 (없거나 쪽이 바뀌었으면 null)</summary>
@@ -57,7 +61,7 @@ internal sealed class LanguageCache
     /// <summary>바뀐 것이 있으면 씀 (못 써도 던지지 않음 — 다음에 다시 읽을 뿐)</summary>
     public void Save()
     {
-        if (!_dirty) return;
+        if (!_dirty || _unread) return;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);

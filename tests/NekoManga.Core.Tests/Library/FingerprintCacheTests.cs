@@ -246,4 +246,40 @@ public class FingerprintCacheTests
 
         Assert.Equal(200, cache.Count);
     }
+    [Fact]
+    public void Load_FileHeldByAnotherProgram_DoesNotOverwriteItWhenSaving()
+    {
+        // 쥐여 있어 못 읽은 캐시를 빈 것으로 치고 저장하면 다른 작품의 지문이 다 사라짐 (다시 뽑는 데 작품마다 몇 초) — 못 읽었으면 이번엔 안 씀
+        using var t = new TempDir();
+        var path = t.At("cache", "pages.bin");
+        var first = FingerprintCache.Load(path);
+        first.Store(@"D:\a", [(Page("001.jpg"), Picture(1))]);
+        Assert.True(first.Save());
+
+        FingerprintCache held;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            held = FingerprintCache.Load(path);
+        held.Store(@"D:\b", [(Page("001.jpg"), Picture(2))]);
+        Assert.False(held.Save());
+
+        Assert.NotNull(FingerprintCache.Load(path).Find(@"D:\a", Page("001.jpg")));
+    }
+
+    [Fact]
+    public void Load_TruncatedFile_IsABrokenCache_AndIsWrittenOver()
+    {
+        // 잘린 파일은 쥐인 것이 아니라 깨진 것 — 새로 뽑은 지문으로 덮어야 다음부터 되씀
+        using var t = new TempDir();
+        var path = t.At("cache", "pages.bin");
+        var first = FingerprintCache.Load(path);
+        first.Store(@"D:\a", [(Page("001.jpg"), Picture(1))]);
+        Assert.True(first.Save());
+        File.WriteAllBytes(path, File.ReadAllBytes(path)[..40]);
+
+        var cut = FingerprintCache.Load(path);
+        cut.Store(@"D:\b", [(Page("001.jpg"), Picture(2))]);
+        Assert.True(cut.Save());
+
+        Assert.NotNull(FingerprintCache.Load(path).Find(@"D:\b", Page("001.jpg")));
+    }
 }

@@ -292,6 +292,60 @@ public class MaskPendingTests
         Assert.False(MaskSidecar.Load(outPath)!.Pending);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunAsync_NoReview_FreshDetection_ReplacesTheEarlierMaskRecord(bool found)
+    {
+        // 검토 없이 새로 감지한 장(저장 마스크 다시 쓰기 끔): 이 원고의 옛 마스크 기록이 남으면 이번에 안 쓴 마스크가 결과 창에 보이고 [지우기]가 그 마스크로 돎
+        using var t = new TempDir(); var s = DecensorOn(t); s.ReuseStoredMasks = false;
+        var (src, outPath) = Slot(t, s, "01.jpg", pending: false, skip: false);
+        var fresh = new Rect(30, 20, 12, 8);
+
+        var log = new ProgressLog();
+        using (var runner = Runner(s))
+        {
+            if (found) runner.DetectorOverride = (_, _) => RectMask(W, H, fresh);
+            runner.RepairOverride = (img, mask) => img.SetTo(Scalar.White, mask);
+            await runner.RunAsync([src], log, CancellationToken.None);
+        }
+
+        Assert.Null(log.FinalOf(src).Error);
+        var after = MaskSidecar.Load(outPath)!;
+        Assert.Equal((false, false, false), (after.Edited, after.Confirmed, after.Pending));
+        using var mask = MaskSidecar.LoadMask(outPath)!;
+        using var expected = found ? RectMask(W, H, fresh) : new Mat(H, W, MatType.CV_8UC1, Scalar.Black);
+        using var diff = new Mat();
+        Cv2.Absdiff(mask, expected, diff);
+        Assert.Equal(0, Cv2.CountNonZero(diff));
+        // 검열 제거 전 원고도 이번 원고로 (다시 렌더링이 여기서 시작)
+        using var pre = ImgIo.Read(MaskSidecar.PrePathFor(outPath), ImreadModes.Color);
+        using var source = ImgIo.Read(src, ImreadModes.Color);
+        using var preDiff = new Mat();
+        Cv2.Absdiff(pre, source, preDiff);
+        Assert.Equal(0, Cv2.CountNonZero(preDiff.Reshape(1)));
+    }
+
+    [Fact]
+    public async Task RunAsync_NoReview_FreshDetection_WithNoEarlierRecord_WritesNone()
+    {
+        // 옛 기록이 없는 장은 전처럼 아무것도 안 남김 (검토 없는 실행은 마스크 기록을 안 만듦)
+        using var t = new TempDir(); var s = DecensorOn(t); s.ReuseStoredMasks = false;
+        var src = WriteImageFile(t.At("vol1", "01.jpg"), seed: 1);
+        var outPath = PipelineRunner.OutputPathFor(s, src);
+
+        var log = new ProgressLog();
+        using (var runner = Runner(s))
+        {
+            runner.DetectorOverride = (_, _) => RectMask(W, H, new Rect(30, 20, 12, 8));
+            runner.RepairOverride = (img, mask) => img.SetTo(Scalar.White, mask);
+            await runner.RunAsync([src], log, CancellationToken.None);
+        }
+
+        Assert.Null(log.FinalOf(src).Error);
+        Assert.False(File.Exists(MaskSidecar.JsonPathFor(outPath)));
+    }
+
     [Fact]
     public async Task RunAsync_PerPage_MaskSavedWhileWaiting_IsTheOneTheMarkIsClearedAgainst()
     {

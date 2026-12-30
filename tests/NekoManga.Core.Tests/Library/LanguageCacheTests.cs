@@ -94,4 +94,22 @@ public class LanguageCacheTests
 
         Assert.Equal(stamp.AddHours(-1), File.GetLastWriteTimeUtc(path));
     }
+    [Fact]
+    public void Load_FileHeldByAnotherProgram_DoesNotOverwriteItWhenSaving()
+    {
+        // 읽는 순간 쥐여 있던 캐시(동기화·백신)를 빈 것으로 읽고 저장하면 다른 작품의 읽은 결과가 다 사라짐 — 못 읽었으면 이번엔 안 씀
+        using var t = new TempDir();
+        var path = t.At("cache", "languages.json");
+        var first = LanguageCache.Load(path);
+        first.Put(Book(@"C:\작가\작품A"), [0, 2], Tally, 2);
+        first.Save();
+
+        LanguageCache held;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            held = LanguageCache.Load(path);
+        held.Put(Book(@"C:\작가\작품B"), [0, 1], Tally, 2);
+        held.Save();
+
+        Assert.NotNull(LanguageCache.Load(path).Get(Book(@"C:\작가\작품A"), [0, 2]));
+    }
 }

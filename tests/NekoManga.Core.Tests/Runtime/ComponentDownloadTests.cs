@@ -87,6 +87,68 @@ public class ComponentDownloadTests
         Assert.False(File.Exists(installer.Resolve(c.Target) + ".part"));
     }
 
+    /// <summary>판이 바뀌는 서버: 조건(If-Range)이 지금 판과 같거나 없으면 달라는 데서부터(206), 다르면 통째로(200) 줌</summary>
+    private static HttpResponseMessage Versioned(HttpRequestMessage req, byte[] body, string tag, DateTimeOffset? modified = null)
+    {
+        long from = req.Headers.Range?.Ranges.Single().From ?? 0;
+        var cond = req.Headers.IfRange;
+        bool same = cond == null || (cond.EntityTag != null ? cond.EntityTag.Tag == tag : cond.Date == modified);
+        if (!same) from = 0;
+        var resp = new HttpResponseMessage(from > 0 ? HttpStatusCode.PartialContent : HttpStatusCode.OK) { Content = new ByteArrayContent(body[(int)from..]) };
+        resp.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        resp.Headers.ETag = EntityTagHeaderValue.Parse(tag);
+        resp.Content.Headers.LastModified = modified;
+        return resp;
+    }
+
+    [Fact]
+    public async Task Download_ResumeAfterTheServerFileChanged_StartsOverInsteadOfMixingTheTwo()
+    {
+        // 받다 끊긴 사이 서버의 파일이 새 판으로 바뀜 — 그냥 이어받으면 옛 판의 앞 + 새 판의 뒤가 섞인 파일이 됨. 처음 받은 판의 표를 If-Range로 실어 바뀌었으면 통째로 다시 받음
+        using var t = new TempDir();
+        var ranges = new List<long?>();
+        byte[] newer = [.. Body.Select(b => (byte)(b ^ 0xFF))];
+        var installer = Make(t, (req, n) =>
+        {
+            if (n > 0) return Versioned(req, newer, "\"v2\"");
+            var first = Respond(0, cut: 2000);
+            first.Headers.ETag = EntityTagHeaderValue.Parse("\"v1\"");
+            return first;
+        }, ranges);
+        var c = FileComponent();
+
+        await installer.InstallAsync(c, new Progress<InstallProgress>(), CancellationToken.None);
+
+        Assert.Equal(newer, File.ReadAllBytes(installer.Resolve(c.Target)));
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(installer.Resolve(c.Target))!, "*.part*"));   // 판의 표를 적어 둔 파일도 치움
+    }
+
+    [Fact]
+    public async Task Download_ResumeOfTheSameFile_StillAppends_AndAWeakTagFallsBackToTheDate()
+    {
+        // 약한 ETag(W/)는 이어받기 조건으로 못 씀 → 수정 시각으로. 판이 그대로면 받은 데서부터 이어 붙임
+        using var t = new TempDir();
+        var ranges = new List<long?>();
+        var conditions = new List<DateTimeOffset?>();
+        var modified = new DateTimeOffset(2026, 12, 1, 3, 4, 5, TimeSpan.Zero);
+        var installer = Make(t, (req, n) =>
+        {
+            conditions.Add(req.Headers.IfRange?.Date);
+            if (n > 0) return Versioned(req, Body, "W/\"x\"", modified);
+            var first = Respond(0, cut: 2000);
+            first.Headers.ETag = EntityTagHeaderValue.Parse("W/\"x\"");
+            first.Content.Headers.LastModified = modified;
+            return first;
+        }, ranges);
+        var c = FileComponent();
+
+        await installer.InstallAsync(c, new Progress<InstallProgress>(), CancellationToken.None);
+
+        Assert.Equal([null, 2000L], ranges);
+        Assert.Equal([null, modified], conditions);
+        Assert.Equal(Body, File.ReadAllBytes(installer.Resolve(c.Target)));
+    }
+
     [Fact]
     public async Task Download_KeepsFailingWithoutProgress_GivesUpAndKeepsThePart()
     {

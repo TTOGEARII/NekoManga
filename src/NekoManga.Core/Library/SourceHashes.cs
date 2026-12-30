@@ -16,6 +16,8 @@ internal sealed class SourceHashes
     private readonly Dictionary<string, Entry> _known = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _asked = new(StringComparer.OrdinalIgnoreCase);
     private bool _changed;
+    /// <summary>파일이 쥐여 있어 못 읽은 채로 시작함 (저장하면 남의 지문을 지우니 이번엔 안 씀)</summary>
+    private bool _unread;
 
     private SourceHashes(string path, Func<string, string> hash) => (_path, _hash) = (path, hash);
 
@@ -24,7 +26,7 @@ internal sealed class SourceHashes
 
     /// <summary>캐시 파일을 읽음</summary>
     /// <param name="hash">파일의 지문을 내는 함수 (기본은 NekoResults.HashOf — 시험이 대신 줌)</param>
-    /// <returns>캐시. 파일이 없거나 못 읽으면 빈 캐시 (지문을 다시 내면 됨)</returns>
+    /// <returns>캐시. 파일이 없거나 못 읽으면 빈 캐시 (지문을 다시 내면 됨 — 쥐여 있어 못 읽은 것이면 저장은 안 함)</returns>
     public static SourceHashes Load(string path, Func<string, string>? hash = null)
     {
         var cache = new SourceHashes(path, hash ?? NekoResults.HashOf);
@@ -37,6 +39,7 @@ internal sealed class SourceHashes
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
             cache._known.Clear();
+            cache._unread = ex is IOException or UnauthorizedAccessException;
         }
         return cache;
     }
@@ -73,7 +76,7 @@ internal sealed class SourceHashes
     {
         var stale = _known.Keys.Where(file => !_asked.Contains(file) && FolderPaths.IsUnder(file, root)).ToList();
         foreach (var file in stale) _known.Remove(file);
-        if (!_changed && stale.Count == 0) return;
+        if ((!_changed && stale.Count == 0) || _unread) return;
         ImgIo.WriteAllTextAtomic(_path, JsonSerializer.Serialize(_known));
         _changed = false;
     }

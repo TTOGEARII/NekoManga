@@ -608,6 +608,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             pg.SidecarSaved = SaveMaskSidecar(cx, pg, confirmed: false, edited: false, pre: img, freshDetection: true);
             if (!cx.PerPage) progress.Report(new(name, mask == null ? Loc.T("검토 대기 (감지 없음)") : Loc.T("검토 대기"), 48));   // 페이지별은 호출부가 대기/진행을 알린다
         }
+        else ReplaceEarlierMaskRecord(cx, pg, img);   // 검토 없는 실행: 옛 기록이 있을 때만 이번 감지로 바꿈
     }
 
     // ── 2차: 검열 제거 → 번역·글자 지우기(검열을 지운 그림에서) → 채색 → 식자/저장 ──
@@ -675,6 +676,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             {
                 var rs = new Mat(); Cv2.Resize(mask, rs, img.Size(), 0, 0, InterpolationFlags.Nearest); mask = rs;
             }
+            try
+            {
             if (cx.ComfyCustom)
             {
                 // 부위 통째 다시 그리기(2026-11-12): 검열 조각이 덮은 부위 전체로 마스크를 넓힌다(합집합 하나 — 커스텀 규약은 LoadImage 알파 하나). 저장 마스크(pg.Mask)는 그대로
@@ -714,7 +717,8 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
                 if (RepairOverride != null) RepairOverride(img, mask);
                 else await Task.Run(() => Aletheia.Repair(img, mask, kindsMap, cx.Lama), cx.Ct);   // 보완으로 찾은 자리(CensorKind.Legacy)는 LaMa로
             }
-            if (!ReferenceEquals(mask, pg.Mask)) mask.Dispose();
+            }
+            finally { if (!ReferenceEquals(mask, pg.Mask)) mask.Dispose(); }   // 크기를 맞추거나 넓힌 마스크는 실패·멈춤에도 놓음
             work = Path.Combine(cx.WorkDir, pg.WorkKey + ".decensored.png");   // 한 작업 폴더를 모든 장이 쓴다 — 1화\001.jpg·2화\001.jpg가 서로 덮지 않게 순번 포함 키
             Directory.CreateDirectory(cx.WorkDir);
             ImgIo.Write(work, img);

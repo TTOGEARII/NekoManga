@@ -109,6 +109,8 @@ public partial class PipelineRunner
         using var wideMask = mode == "ComfyCustom" ? RegenMaskFor(img, mask, new BodyPartDetector(_onnx), regenSettings) : null;
         var plan = mode == "ComfyRegen" ? RegenPlanFor(img, mask, new BodyPartDetector(_onnx), regenSettings, sexMarks, kinds: kinds, liftGrow: maskGrown) : null;
         if (wideMask != null) mask = wideMask;
+        try
+        {
         switch (mode)
         {
             case "ComfyCustom":
@@ -129,8 +131,7 @@ public partial class PipelineRunner
                 var client = new ComfyClient(_server.BaseUrl);
                 var outDir = Path.Combine(settings.ComfyRoot, "ComfyUI", "output");
                 status?.Report(Loc.T("검열 자리 재생성 중이다냥 (SDXL)..."));
-                try { await ComfyRegenDecensorAsync(client, outDir, img, plan!, 901, ct, regenSettings, status); }
-                finally { foreach (var rg in plan!) rg.Dispose(); }
+                await ComfyRegenDecensorAsync(client, outDir, img, plan!, 901, ct, regenSettings, status);
                 return;
             }
             case "Basic":
@@ -144,6 +145,8 @@ public partial class PipelineRunner
             default:
                 throw new ArgumentException(Loc.F($"알 수 없는 복원 방식이다냥: {mode} (Basic | ComfyRegen | ComfyCustom)"), nameof(mode));
         }
+        }
+        finally { if (plan != null) foreach (var rg in plan) rg.Dispose(); }   // 모델 확인·엔진 기동이 실패해도 영역 계획을 놓음
     }
 
     /// <summary>커스텀 워크플로 검열제거 — 사용자가 ComfyUI 화면에서 짠 API JSON(CustomWorkflow 규약)에 마스크 PNG(알파=마스크)를 넣어 돌리고,
@@ -387,6 +390,7 @@ public partial class PipelineRunner
                     var areaTags = areas?.Select(a => a.Tags).ToList();
                     using var eraseWin = new Mat(region.Erase, w.Window);
                     using var tightWin = tight != null ? new Mat(tight, w.Window) : null;
+                    bool triedAgain = false;
                     for (int attempt = 0; attempt <= retries; attempt++)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -399,6 +403,14 @@ public partial class PipelineRunner
                             // 다시 그리다 실패(ComfyUI 거절·시간 초과·결과 없음)하면 첫 결과를 버리지 않는다 — 이미 전과 같은 그림이 있다(검수 2026-11-20). 취소는 그대로 올린다
                             status?.Report(Loc.F($"다시 그리기를 멈췄다냥 ({k + 1}/{regions.Count}) — {ex.Message}"));
                             break;
+                        }
+                        catch (Exception ex) when (!triedAgain && ex is not TimeoutException && !ct.IsCancellationRequested)
+                        {
+                            // 첫 그림이 실패하면 같은 시드로 한 번만 다시 보냄 — 엔진 오류 한 번에 이 쪽의 끝난 영역까지 버리지 않게 (사용자 결정). 제한 시간은 다시 안 기다림
+                            triedAgain = true;
+                            status?.Report(Loc.F($"재생성이 실패해 한 번 더 해 본다냥 ({k + 1}/{regions.Count}) — {ex.Message}"));
+                            attempt--;
+                            continue;
                         }
                         List<double> white;
                         try { white = retries > 0 ? RegenWhiteCheck.PieceWhiteRatios(back, eraseWin, tightWin) : []; }

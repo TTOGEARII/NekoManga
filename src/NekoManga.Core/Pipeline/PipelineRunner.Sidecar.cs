@@ -47,6 +47,32 @@ public partial class PipelineRunner
         }
     }
 
+    /// <summary>검토 없이 새로 감지한 장: 이 원고의 옛 마스크 기록이 남아 있으면 이번 감지로 바꿈 (없으면 아무것도 안 씀 — 검토 없는 실행은 기록을 안 만듦)</summary>
+    /// <remarks>안 바꾸면 옛 마스크에 이번 시드·채색 여부만 적혀 결과 창과 다시 렌더링이 이번에 안 쓴 마스크를 봄. 못 읽거나 못 쓰면 경고만 (복원은 그대로 감)</remarks>
+    /// <param name="img">이번 원고 (검열 제거 전 원고로 남김)</param>
+    private void ReplaceEarlierMaskRecord(RunContext cx, ReviewPage pg, Mat img)
+    {
+        try
+        {
+            if (LoadSidecarWaitingOutLock(pg.OutPath, brokenThrows: false) is not { } earlier || !earlier.MatchesSource(pg.File)) return;
+        }
+        catch (Exception ex) { Warn(cx, pg, Loc.T("마스크 저장 실패다냥: ") + ex.Message); return; }
+        var detected = pg.Mask;
+        using var none = detected == null ? new Mat(img.Rows, img.Cols, MatType.CV_8UC1, Scalar.Black) : null;   // 감지가 비었으면 빈 마스크로 (검토 흐름과 같은 꼴)
+        try
+        {
+            pg.Mask = detected ?? none;
+            pg.AutoMask = pg.Mask!.Clone();
+            SaveMaskSidecar(cx, pg, confirmed: false, edited: false, pre: img, freshDetection: true);
+        }
+        finally
+        {
+            pg.Mask = detected;
+            pg.AutoMask?.Dispose();
+            pg.AutoMask = null;
+        }
+    }
+
     /// <summary>사이드카가 지울 곳을 약속하는데('검열 없음' 표시가 아닌데) 마스크 PNG를 그림으로 못 읽었다(0바이트·깨진 PNG) — 결과 창 [채색부터 다시]와 페이지별 검토의 확인이 같이 쓴다.</summary>
     private static string StoredMaskUnreadable => Loc.T("저장된 마스크(.mask.png)를 읽지 못했다냥 — 마스크 탭에서 다시 저장하거나 처음부터 다시 돌려 줘냥.");
 

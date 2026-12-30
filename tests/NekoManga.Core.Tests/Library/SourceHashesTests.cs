@@ -94,4 +94,27 @@ public class SourceHashesTests
 
         Assert.Equal(0, SourceHashes.Load(t.At("cache", "sources.json")).Count);
     }
+    [Fact]
+    public void Load_FileHeldByAnotherProgram_DoesNotOverwriteItWhenSaving()
+    {
+        // 쥐여 있어 못 읽은 캐시를 빈 것으로 치고 저장하면 다른 작가 폴더의 지문까지 사라짐 — 못 읽었으면 이번엔 안 씀
+        using var t = new TempDir();
+        var page = Page(t, "001.jpg", 10);
+        var (cache, _) = Load(t);
+        cache.Of(page);
+        cache.Save(t.At("작가"));
+
+        SourceHashes held;
+        var hashedHeld = new List<string>();
+        using (new FileStream(t.At("cache", "sources.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            held = SourceHashes.Load(t.At("cache", "sources.json"), file => { hashedHeld.Add(file); return "X"; });
+        Directory.CreateDirectory(t.At("다른 작가", "작품"));
+        File.WriteAllBytes(t.At("다른 작가", "작품", "001.jpg"), new byte[5]);
+        Assert.Equal("X", held.Of(t.At("다른 작가", "작품", "001.jpg")));
+        held.Save(t.At("다른 작가"));
+
+        var (again, hashedAgain) = Load(t);
+        Assert.Equal("H10", again.Of(page));
+        Assert.Empty(hashedAgain);   // 먼저 적어 둔 지문이 그대로 남음
+    }
 }
