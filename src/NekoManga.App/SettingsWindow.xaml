@@ -520,7 +520,7 @@
                                         </DockPanel>
                                         <DockPanel Style="{StaticResource SetRow}">
                                             <TextBlock Text="자를 크기" Style="{StaticResource SetLabel}"/>
-                                            <TextBox DockPanel.Dock="Left" x:Name="TxtRegenCrop" Width="70" HorizontalAlignment="Left" ToolTip="영역마다 이 크기로 잘라 SDXL에 보낸다냥 — 1024가 가장 맞는다냥"/>
+                                            <TextBox DockPanel.Dock="Left" x:Name="TxtRegenCrop" Width="70" HorizontalAlignment="Left" ToolTip="영역마다 이 크기로 잘라 SDXL에 보낸다냥 — 작을수록 빠르고 기본은 768이다냥"/>
                                             <TextBlock Text="512 ~ 2048" Style="{StaticResource SetRange}"/>
                                         </DockPanel>
                                     </UniformGrid>

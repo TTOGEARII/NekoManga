@@ -236,7 +236,7 @@ public class AppSettings
 
     // ── 재생성(ComfyRegen) — 사용자가 ComfyUI에서 직접 짠 "manga_restore_masked_uncensor_v2" 워크플로(2026-10-20)를 그대로 이식 ──
     //   LaMa 1차 복원(마스크 확장 4·블러 4) → Manga2Anime 선화 전처리(1472) → SDXL 체크포인트 + ControlNet(0.85, 0~0.85)
-    //   → KSampler(24, cfg 5, dpmpp_sde_gpu/karras, denoise 0.62) → 엣지 마스크(확장 12·블러 8)·코어 마스크(확장 4·블러 1)로 LaMa 결과 위에 합성.
+    //   → KSampler(24, cfg 5, euler_ancestral/karras, denoise 0.62) → 엣지 마스크(확장 12·블러 8)·코어 마스크(확장 4·블러 1)로 LaMa 결과 위에 합성.
     //   체크포인트·ControlNet·프롬프트는 사용자의 워크플로 값이 기본이며 전부 설정에서 바꿀 수 있다 (파일은 ComfyUI models/ 폴더에 직접 넣는다).
     /// <summary>사용자 워크플로 원본은 waiNSFWIllustrious_v140 — 이 PC엔 없어 사용자 결정(10-20)으로 채색과 같은 WAI v170을 기본으로 쓴다(같은 Illustrious 계열, 그래프 동일).</summary>
     public string RegenCheckpoint { get; set; } = "waiIllustriousSDXL_v170.safetensors";
@@ -280,7 +280,8 @@ public class AppSettings
     public string RegenNegative { get; set; } = "text, letters, sound effects, symbols, watermark, speech bubble text, black bar censor, bar censor, mosaic censoring, censorship, broken lines, extra limbs, blurry lineart, colorized, oversmoothed, residual artifacts";
     public int RegenSteps { get; set; } = 24;
     public double RegenCfg { get; set; } = 5.0;
-    public string RegenSampler { get; set; } = "dpmpp_sde_gpu";
+    /// <summary>샘플러. euler_ancestral은 스텝마다 한 번 계산해 dpmpp_sde_gpu(두 번)보다 빠름 (사용자 결정)</summary>
+    public string RegenSampler { get; set; } = "euler_ancestral";
     public string RegenScheduler { get; set; } = "karras";
     public double RegenDenoise { get; set; } = 0.62;
     /// <summary>-1이면 매번 무작위(사용자 워크플로의 randomize).</summary>
@@ -292,8 +293,8 @@ public class AppSettings
     public int RegenEdgeBlur { get; set; } = 8;
     public int RegenCoreGrow { get; set; } = 4;
     public int RegenCoreBlur { get; set; } = 1;
-    /// <summary>재생성 v3: 영역마다 그 주변을 이 크기(정사각, px)로 잘라 SDXL에 보낸다 — SDXL은 1024 근처에서 가장 잘 그린다. 영역이 더 크면 1.6배 창을 이 크기로 줄여 보내고 되돌린다.</summary>
-    public int RegenCropSize { get; set; } = 1024;
+    /// <summary>재생성 v3: 영역마다 그 주변을 이 크기(정사각, px)로 잘라 SDXL에 보낸다 — 작을수록 빠름 (사용자 결정). 영역이 더 크면 1.6배 창을 이 크기로 줄여 보내고 되돌린다.</summary>
+    public int RegenCropSize { get; set; } = 768;
     /// <summary>재생성 v3 1단계(검열 조각 인페인트, 디노이즈 1.0)의 노이즈 마스크 확장(px) — 조각 테두리의 잔상까지 새로 그리게.</summary>
     public int RegenInpaintGrow { get; set; } = 8;
     /// <summary>1단계 ControlNet 종류. "Lineart"(기본) = 선화 ControlNet에 조각 자리를 검게 칠한 것.
@@ -529,7 +530,7 @@ public class AppSettings
     public int SettingsVersion { get; set; } = 0;
 
     /// <summary>지금 앱의 설정 판. 기본값을 바꾸고 옛 파일의 값을 옮겨야 할 때 1 올리고 MigrateLegacy에 그 판의 규칙을 더한다. 1 = v1.15.1(1단계 CN 강도의 옛 기본값 0·0.5 → 0.25).</summary>
-    public const int CurrentSettingsVersion = 3;   // 2 = 글자 자리 다시 그리기의 기본값 (프롬프트·ControlNet 강도·끝·샘플러·스텝), 3 = 번역기 세 갈래 (옛 TranslateEngine을 방식으로)
+    public const int CurrentSettingsVersion = 4;   // 2 = 글자 자리 다시 그리기의 기본값 (프롬프트·ControlNet 강도·끝·샘플러·스텝), 3 = 번역기 세 갈래 (옛 TranslateEngine을 방식으로), 4 = 재생성의 샘플러·자를 크기
 
     [JsonIgnore]
     public static string DataDir =>
@@ -705,6 +706,12 @@ public class AppSettings
         RegenEdgeGrow = Math.Clamp(RegenEdgeGrow, 0, 128); RegenEdgeBlur = Math.Clamp(RegenEdgeBlur, 0, 64);
         RegenCoreGrow = Math.Clamp(RegenCoreGrow, 0, 64); RegenCoreBlur = Math.Clamp(RegenCoreBlur, 0, 64);
         RegenRegionConf = Math.Clamp(RegenRegionConf, 0.01, 0.9); RegenRegionPad = Math.Clamp(RegenRegionPad, 0, 1); RegenRegionGrow = Math.Clamp(RegenRegionGrow, 0, 3);
+        // 설정 판 4: 재생성의 샘플러·자를 크기가 옛 기본값 그대로면 새 기본값으로 옮김 (고른 값은 그대로)
+        if (SettingsVersion < 4)
+        {
+            if (RegenSampler == "dpmpp_sde_gpu") RegenSampler = "euler_ancestral";
+            if (RegenCropSize == 1024) RegenCropSize = 768;
+        }
         RegenCropSize = Math.Clamp(RegenCropSize, 512, 2048); RegenInpaintGrow = Math.Clamp(RegenInpaintGrow, 0, 64);
         // 옛 한 줄 신체부위 태그(v1.8.3까지) → 남성/여성 두 칸(재생성 v3). penis/glans(glains 오타)는 남성, 나머지는 여성. 한 번 옮기면 비워 다시 안 옮긴다.
         // 새 칸이 이미 기본값이 아니면(사용자가 나눈 뒤 저장한 json) 옛 칸은 그대로 둔다 — 저장·읽기 왕복에서 값이 변하지 않게
@@ -767,7 +774,7 @@ public class AppSettings
         TextRegenSeed = Math.Max(-1, TextRegenSeed);   // -1 = 매번 새로. 그보다 작으면 의미 없음
         if (string.IsNullOrWhiteSpace(TextRegenSampler)) TextRegenSampler = "dpmpp_sde_gpu";
         if (string.IsNullOrWhiteSpace(TextRegenScheduler)) TextRegenScheduler = "karras";
-        if (string.IsNullOrWhiteSpace(RegenSampler)) RegenSampler = "dpmpp_sde_gpu";
+        if (string.IsNullOrWhiteSpace(RegenSampler)) RegenSampler = "euler_ancestral";
         if (string.IsNullOrWhiteSpace(RegenScheduler)) RegenScheduler = "karras";
         CnLineartStrength = Math.Clamp(CnLineartStrength, 0, 2);
         CnLineartEnd = Math.Clamp(CnLineartEnd, 0, 1);

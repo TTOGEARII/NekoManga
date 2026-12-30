@@ -409,7 +409,7 @@ public class AppSettingsTests
         Assert.Equal("cum in pussy", s.CumTags);
         Assert.True(s.RegenCumAuto);
         Assert.Equal(0.35, s.RegenCumThreshold);
-        Assert.Equal(1024, s.RegenCropSize);
+        Assert.Equal(768, s.RegenCropSize);
         Assert.Equal(8, s.RegenInpaintGrow);
         Assert.Equal("", s.RegenBodyTags);   // 옛 칸 — 이관 뒤 비어 있다
     }
@@ -1087,5 +1087,59 @@ public class AppSettingsTests
         var s = LoadJson(t, System.Text.Json.JsonSerializer.Serialize(again));
         Assert.Equal((AppSettings.OldTextRegenPrompt, 0.25, 0.85), (s.TextRegenPrompt, s.TextRegenCnStrength, s.TextRegenCnEnd));
         Assert.Equal(("dpmpp_sde_gpu", 24), (s.TextRegenSampler, s.TextRegenSteps));
+    }
+
+
+    // ── 재생성의 샘플러·자를 크기 기본값을 바꾼 판(SettingsVersion 4 — 사용자 결정) ──
+
+    [Fact]
+    public void Defaults_RegenSamplerAndCrop_AreTheFasterPairTheUserPicked()
+    {
+        var s = new AppSettings();
+        Assert.Equal(("euler_ancestral", 768), (s.RegenSampler, s.RegenCropSize));
+        // 같이 놓고 본 나머지 값은 그대로
+        Assert.Equal((24, "karras", 1472), (s.RegenSteps, s.RegenScheduler, s.RegenPreprocResolution));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    public void Load_FileFromBeforeTheFasterRegenDefaults_MovesTheOldSamplerAndCrop(int version)
+    {
+        // 옛 판이 저장한 파일의 손대지 않은 값(옛 기본값과 같은 것)만 새 기본값으로 옮긴다
+        using var t = new TempDir();
+        var old = new Dictionary<string, object> { ["SettingsVersion"] = version, ["RegenSampler"] = "dpmpp_sde_gpu", ["RegenCropSize"] = 1024 };
+        var s = LoadJson(t, System.Text.Json.JsonSerializer.Serialize(old));
+        Assert.Equal(("euler_ancestral", 768), (s.RegenSampler, s.RegenCropSize));
+    }
+
+    [Theory]
+    [InlineData("dpmpp_2m", 896, "dpmpp_2m", 896)]                  // 둘 다 고른 값 — 그대로
+    [InlineData("dpmpp_2m", 1024, "dpmpp_2m", 768)]                 // 한쪽만 골랐으면 손대지 않은 쪽만 옮긴다
+    [InlineData("dpmpp_sde_gpu", 896, "euler_ancestral", 896)]
+    public void Load_FileFromBeforeTheFasterRegenDefaults_KeepsChosenValues(string sampler, int crop, string wantSampler, int wantCrop)
+    {
+        using var t = new TempDir();
+        var chosen = new Dictionary<string, object> { ["SettingsVersion"] = 3, ["RegenSampler"] = sampler, ["RegenCropSize"] = crop };
+        var s = LoadJson(t, System.Text.Json.JsonSerializer.Serialize(chosen));
+        Assert.Equal((wantSampler, wantCrop), (s.RegenSampler, s.RegenCropSize));
+    }
+
+    [Fact]
+    public void Load_FileWithTheCurrentSettingsVersion_KeepsTheOldRegenSamplerAndCropChosenAgain()
+    {
+        // 새 판에서 일부러 옛 값으로 되돌린 사람의 값은 옮기지 않는다
+        using var t = new TempDir();
+        var again = new Dictionary<string, object> { ["SettingsVersion"] = AppSettings.CurrentSettingsVersion, ["RegenSampler"] = "dpmpp_sde_gpu", ["RegenCropSize"] = 1024 };
+        var s = LoadJson(t, System.Text.Json.JsonSerializer.Serialize(again));
+        Assert.Equal(("dpmpp_sde_gpu", 1024), (s.RegenSampler, s.RegenCropSize));
+    }
+
+    [Fact]
+    public void Load_BlankRegenSampler_FallsBackToTheDefaultSampler()
+    {
+        using var t = new TempDir();
+        var s = LoadJson(t, """{"RegenSampler": "  "}""");
+        Assert.Equal(new AppSettings().RegenSampler, s.RegenSampler);
     }
 }

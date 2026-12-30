@@ -290,6 +290,7 @@ public class RegenSeeThroughRunTests
         using var t = new TempDir();
         var (s, fake, client) = Setup(t);
         s.RegenSplitRegions = true;
+        s.RegenCropSize = 1024;   // 첫 영역의 창이 둘째 덧칠까지 닿는 크기
         using var runner = new PipelineRunner(s);
         using var page = Page();
         using var a = EllipseMask(W, H, new Point(500, 400), new Size(90, 60)); using var b = EllipseMask(W, H, new Point(500, 1000), new Size(90, 60));
