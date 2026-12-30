@@ -633,6 +633,14 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         bool marking = false;   // 번역기에 효과음 표시를 부탁했는지
         var requested = DateTime.UtcNow;
         var requestClock = System.Diagnostics.Stopwatch.StartNew();
+        // 다음 쪽의 읽기 단계를 이 쪽의 지우기 앞에서 미리 띄움: 지우기(CPU)와 읽기(모델)가 겹쳐 돎. 실패는 그 쪽 차례에 그 쪽의 실패로 나옴
+        // 전에는 지우기·LaMa 뒤에 띄웠음 (무늬 메우기와 코어를 다툰다고) — 빠른 번역기에서는 응답이 이미 와 있어 겹칠 틈이 없었음. NEKO_AHEAD_EARLY=0이면 옛 자리 (견줄 때)
+        bool aheadEarly = nextImagePath != null && Environment.GetEnvironmentVariable("NEKO_AHEAD_EARLY") != "0";   // loc:none
+        if (aheadEarly)
+        {
+            string early = nextImagePath!;
+            _ahead.Start(Path.GetFullPath(early), () => ReadPageAsync(early, null, ct, ahead: true));
+        }
         using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var stopRequest = new CancelOnExit(requestCts);   // 지우다 예외·취소로 나가면 떠 있는 요청도 거둠
         if (blocks.Count > 0 && !eraseOnly)
@@ -818,9 +826,8 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
             unmatched += missing;
         }
 
-        // 다음 쪽의 읽기 단계를 미리 띄움. 이 쪽의 지우기·LaMa가 끝난 뒤라야 함 (무늬 메우기가 코어를 다 써서 지우기와 안 겹치게)
-        // 번역 응답 대기·저장·식자와 겹쳐 돎. 실패는 그 쪽 차례에 그 쪽의 실패로 나옴
-        if (nextImagePath != null)
+        // 옛 자리 (NEKO_AHEAD_EARLY=0): 이 쪽의 지우기·LaMa가 끝난 뒤에 띄움
+        if (nextImagePath != null && !aheadEarly)
         {
             string next = nextImagePath;
             _ahead.Start(Path.GetFullPath(next), () => ReadPageAsync(next, null, ct, ahead: true));
