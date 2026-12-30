@@ -793,7 +793,8 @@ public class SfxTranslateRunTests
         var outcome = await run.RunAsync(Settings(t), [a], SfxReviewDraft.Build([a]).Commit(), new SfxRunOptions(true, Image: true, CodexErase: true), null, default);
 
         Assert.Single(images.Calls);
-        Assert.Equal((SfxRunState.Partial, 1, 0), (outcome.State, outcome.Translated, outcome.Drawn));
+        Assert.Equal((SfxRunState.Failed, 0, 0), (outcome.State, outcome.Translated, outcome.Drawn));
+        Assert.Empty(Saved(a).Blocks);   // 그림으로 못 바꾼 효과음은 번역 글자 없이 원문 그대로 (사용자 결정)
     }
 
     [Fact]
@@ -864,7 +865,7 @@ public class SfxTranslateRunTests
     }
 
     [Fact]
-    public async Task Image_OneBlockFails_ThatBlockStaysAsText_TheRestIsDrawn()
+    public async Task Image_OneBlockFails_ThatBlockGoesBackToTheSource_TheRestIsDrawn()
     {
         using var t = new TempDir();
         var a = Page(t, 0, r => r with { Regions = [Region("FX001"), Region("FX002", 400)] });
@@ -872,17 +873,21 @@ public class SfxTranslateRunTests
 
         var outcome = await RunWithImages(t, [a], images);
 
-        Assert.Equal((SfxRunState.Completed, 2, 1), (outcome.State, outcome.Translated, outcome.Drawn));
-        Assert.Contains(outcome.Warnings, w => w.Contains("거절") && w.Contains("ドン"));
+        // 그림을 못 그린 효과음은 번역 글자를 남기지 않고 원문 그대로 — 후보로 되돌아가 다시 보낼 수 있음 (사용자 결정)
+        Assert.Equal((SfxRunState.Partial, 1, 1), (outcome.State, outcome.Translated, outcome.Drawn));
+        Assert.Contains(outcome.Warnings, w => w.Contains("거절") && w.Contains("ドン") && w.Contains("원문 그대로"));
         var saved = Saved(a);
-        Assert.Null(saved.Blocks[0].Layer);
-        Assert.NotNull(saved.Blocks[1].Layer);
+        var block = Assert.Single(saved.Blocks);
+        Assert.Equal("sfx-FX002", block.Id);
+        Assert.NotNull(block.Layer);
+        Assert.Equal(["FX002"], saved.ResolvedRegions.Select(d => d.RegionId));
+        Assert.Equal(1, outcome.Remaining);   // FX001은 다시 대기
         Assert.False(File.Exists(LayerOf(a, "sfx-FX001")));
     }
 
 
     [Fact]
-    public async Task Image_SourceGoneWhenDrawingStarts_WarnsAndKeepsTheTranslations()
+    public async Task Image_SourceGoneWhenDrawingStarts_WarnsAndLeavesTheSourceAsItWas()
     {
         // 번역을 저장한 뒤 그리려는데 원고를 못 읽음(동기화·백신이 쥠·사라짐) — 던지지 않고 그 쪽만 글자로 남김 (끝 글·경고가 그대로 나오게)
         using var t = new TempDir();
@@ -896,13 +901,14 @@ public class SfxTranslateRunTests
 
         var outcome = await run.RunAsync(Settings(t), [a], SfxReviewDraft.Build([a]).Commit(), new SfxRunOptions(false, Image: true), null, default);
 
-        Assert.Equal((2, 0), (outcome.Translated, outcome.Drawn));
+        Assert.Equal((0, 0), (outcome.Translated, outcome.Drawn));
         Assert.Contains(outcome.Warnings, w => w.Contains("원고를 읽지 못해"));
         Assert.Empty(images.Calls);
+        Assert.Empty(Saved(a).Blocks);   // 그 쪽의 효과음은 원문 그대로
     }
 
     [Fact]
-    public async Task Image_UsageLimit_StopsDrawing_KeepsTheTranslations()
+    public async Task Image_UsageLimit_StopsDrawing_LeavesTheSourceAsItWas()
     {
         using var t = new TempDir();
         var a = Page(t, 0, r => r with { Regions = [Region("FX001", 100, 60), Region("FX002", 300, 60), Region("FX003", 500, 60), Region("FX004", 700, 60)] });
@@ -911,13 +917,15 @@ public class SfxTranslateRunTests
         var outcome = await RunWithImages(t, [a], images);
 
         Assert.InRange(images.Calls.Count, 1, 2);   // 한도에 걸리면 남은 블록은 안 보냄 (같이 보낸 둘까지만)
-        Assert.Equal((SfxRunState.Partial, 4, 0), (outcome.State, outcome.Translated, outcome.Drawn));
-        Assert.Equal(4, Saved(a).Blocks.Count);
+        Assert.Equal((SfxRunState.Failed, 0, 0), (outcome.State, outcome.Translated, outcome.Drawn));
+        Assert.Empty(Saved(a).Blocks);
+        Assert.Equal(4, outcome.Remaining);
         Assert.Single(outcome.Warnings);
+        Assert.Contains("원문 그대로", outcome.Error);
     }
 
     [Fact]
-    public async Task Image_StartFails_WarnsAndKeepsTheTranslations()
+    public async Task Image_StartFails_WarnsAndLeavesTheSourceAsItWas()
     {
         using var t = new TempDir();
         var a = Page(t, 0, r => r with { Regions = [Region("FX001")] });
@@ -929,8 +937,9 @@ public class SfxTranslateRunTests
 
         var outcome = await run.RunAsync(Settings(t), [a], SfxReviewDraft.Build([a]).Commit(), new SfxRunOptions(false, Image: true), null, default);
 
-        Assert.Equal((SfxRunState.Partial, 1, 0), (outcome.State, outcome.Translated, outcome.Drawn));
+        Assert.Equal((SfxRunState.Failed, 0, 0), (outcome.State, outcome.Translated, outcome.Drawn));
         Assert.Contains(outcome.Warnings, w => w.Contains("못 띄움"));
+        Assert.Empty(Saved(a).Blocks);
     }
 
     [Fact]
@@ -956,8 +965,7 @@ public class SfxTranslateRunTests
         var outcome = await RunWithImages(t, [a], images, cts.Token);
 
         Assert.Equal((SfxRunState.Cancelled, 1), (outcome.State, outcome.Drawn));
-        Assert.NotNull(Saved(a).Blocks[0].Layer);
-        Assert.Null(Saved(a).Blocks[1].Layer);
+        Assert.NotNull(Assert.Single(Saved(a).Blocks).Layer);   // 그린 것만 남고, 못 그린 것은 원문 그대로
     }
 
     [Fact]

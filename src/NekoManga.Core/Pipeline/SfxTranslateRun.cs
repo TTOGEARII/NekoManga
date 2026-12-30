@@ -117,18 +117,25 @@ public sealed class SfxTranslateRun
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { cancelled = true; }
 
-        // 그림은 번역·저장·지우기가 다 된 뒤에 (실패한 블록은 글꼴 글자로 남음)
+        // 그림은 번역·저장·지우기가 다 된 뒤에
         int drawn = 0;
         bool drawStopped = eraseStopped;
         if (options.Image && error == null && !cancelled && !eraseStopped && created.Count > 0)
             try { (drawn, drawStopped) = await DrawAsync(s, created, options, warnings, progress, ct); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { cancelled = true; }
             catch (DrawSaveException ex) { (drawn, error) = (ex.Drawn, ex.Message); }
+        // 그림 방식: 그림으로 못 바꾼 효과음은 번역 글자를 남기지 않고 원문 그대로 둠 (사용자 결정) — 멈췄거나 실패한 실행도
+        if (options.Image && created.Count > 0)
+        {
+            int back = BackToSource(s, created, warnings);
+            translated -= back;
+            if (back > 0 && translated == 0 && error == null && !cancelled) error = Loc.T("효과음 그림을 하나도 못 그려 원문 그대로 뒀다냥 — 경고를 보고 다시 해 줘냥.");
+        }
 
         SfxRunState state;
         if (cancelled) state = SfxRunState.Cancelled;
         else if (error != null) state = translated > 0 ? SfxRunState.Partial : SfxRunState.Failed;
-        else if (drawStopped) state = SfxRunState.Partial;
+        else if (drawStopped && translated > 0) state = SfxRunState.Partial;
         else if (requested - translated <= 0) state = SfxRunState.Completed;
         else if (translated > 0) state = SfxRunState.Partial;
         else (state, error) = (SfxRunState.Failed, NothingTranslated);
@@ -241,7 +248,7 @@ public sealed class SfxTranslateRun
                         }
                         catch (Exception ex)
                         {
-                            lock (gate) warnings.Add(Loc.F($"{name}: 효과음 그림을 못 그렸다냥 ({block.SourceText}) — 글자로 남긴다냥: {ex.Message}"));
+                            lock (gate) warnings.Add(Loc.F($"{name}: 효과음 그림을 못 그렸다냥 ({block.SourceText}) — 원문 그대로 둔다냥: {ex.Message}"));
                             return;
                         }
                         lock (gate)
@@ -279,13 +286,48 @@ public sealed class SfxTranslateRun
         return (_drawn, false);
     }
 
+    /// <summary>입력: 이번 실행이 만든 블록들 / 기능: 그림이 안 붙은 블록을 걷고(글꼴 글자·지운 조각) 후보로 되돌린 뒤 결과물을 다시 그림 / 반환: 되돌린 수</summary>
+    /// <remarks>그림 방식에서만 부름 — 그림을 못 그린 효과음은 원문 그대로 남기고 다시 보낼 수 있게 함 (사용자 결정). 못 되돌린 쪽은 경고</remarks>
+    private static int BackToSource(AppSettings s, List<(SfxCommitPage Page, IReadOnlyList<SfxBlock> Blocks)> created, List<string> warnings)
+    {
+        int back = 0;
+        foreach (var (page, blocks) in created)
+        {
+            string name = Path.GetFileName(page.Source);
+            try
+            {
+                if (SfxSidecar.Load(page.OutPath, page.Source) is not { } record) continue;
+                var mine = blocks.Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
+                var undrawn = record.Blocks.Where(b => mine.Contains(b.Id) && b.Layer == null).Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
+                if (undrawn.Count == 0) continue;
+                SfxSidecar.Write(page.OutPath, record with
+                {
+                    Blocks = [.. record.Blocks.Where(b => !undrawn.Contains(b.Id))],
+                    ResolvedRegions = [.. record.ResolvedRegions.Where(d => !undrawn.Contains(d.BlockId))],
+                    ErasePatches = [.. record.ErasePatches.Where(p => !undrawn.Contains(p.Id))],
+                });
+                var files = SfxFiles.ForOut(page.OutPath);
+                foreach (var id in undrawn)
+                    try { File.Delete(files.Erase(id)); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }   // 남아도 기록에 없어 안 얹힘
+                Redraw(s, page.OutPath, name, warnings);
+                back += undrawn.Count;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                warnings.Add(Loc.F($"{name}: 그림으로 못 바꾼 효과음을 원문으로 되돌리지 못했다냥 — 글자로 남았다냥: {ex.Message}"));
+            }
+        }
+        return back;
+    }
+
     /// <summary>한 번에 청하는 그림 수</summary>
     private const int DrawAtOnce = 2;
 
     private static async Task<ISfxImageClient> StartImages(AppSettings s, CancellationToken ct) =>
         await SfxCodexImage.StartAsync(s, s.SfxCodexModel, s.SfxCodexEffort, ct, CodexImageMode.Carrot);
 
-    /// <summary>입력: 원고 경로 / 반환: 원고 그림, 못 읽으면(사라짐·쥐임) 빈 그림 (그 쪽은 그림 없이 글자로 남김)</summary>
+    /// <summary>입력: 원고 경로 / 반환: 원고 그림, 못 읽으면(사라짐·쥐임) 빈 그림 (그 쪽은 그림을 못 그려 원문 그대로 남김)</summary>
     private static OpenCvSharp.Mat ReadSheet(string source)
     {
         try { return ImgIo.Read(source, OpenCvSharp.ImreadModes.Color); }
