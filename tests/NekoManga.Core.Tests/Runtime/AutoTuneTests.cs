@@ -223,4 +223,18 @@ public class AutoTuneTests
         Assert.Equal(("amd", "AMD Radeon RX 5700 XT (시험용 이름)"), (plan.Vendor, plan.GpuName));
         Assert.Contains(plan.Changes, c => c.Key == "color-off" && c.Why.Contains("지원하지 않는다냥"));
     }
+
+    [Theory]
+    [InlineData("auto")]
+    [InlineData("amd")]
+    public void Build_RyzenIntegratedGraphicsBeforeTheCard_TunesForTheCard(string vendor)
+    {
+        // 내장 그래픽 이름으로 판정하면 '엔진 빌드가 지원하지 않는다'며 채색·재생성을 꺼 버린다
+        var s = new AppSettings { GpuVendor = vendor, EnableAutoColor = true, DecensorMode = "ComfyRegen" };
+
+        var plan = AutoTune.Build(s, [], ["AMD Radeon(TM) Graphics (시험용 이름)", "AMD Radeon RX 9070 XT (시험용 이름)"], 32);
+
+        Assert.Equal(("amd", "AMD Radeon RX 9070 XT (시험용 이름)"), (plan.Vendor, plan.GpuName));
+        Assert.DoesNotContain(plan.Changes, c => c.Key is "color-off" or "decensor-basic");
+    }
 }

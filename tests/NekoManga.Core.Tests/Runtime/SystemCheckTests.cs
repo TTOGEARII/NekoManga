@@ -177,6 +177,15 @@ public class SystemCheckTests
     [InlineData(new string[0], new[] { "Parsec Virtual Display Adapter", "NVIDIA GeForce GTX 1080 Ti" }, "nvidia-old", "NVIDIA GeForce GTX 1080 Ti")]
     [InlineData(new string[0], new[] { "NVIDIA GeForce GTX 750 Ti", "NVIDIA GeForce RTX 5070" }, "nvidia", "NVIDIA GeForce RTX 5070")]
     [InlineData(new string[0], new[] { "NVIDIA GeForce GTX 1060 6GB", "AMD Radeon RX 7800 XT" }, "amd", "AMD Radeon RX 7800 XT")]   // 카드 교체 PC의 유령 NVIDIA 키
+    // 라이젠의 내장 그래픽도 Radeon 이름이다 — 키 순서와 상관없이 꽂은 카드로 본다 (내장 그래픽으로 보면 '지원하지 않는 세대'로 막힌다)
+    [InlineData(new string[0], new[] { "AMD Radeon(TM) Graphics", "AMD Radeon RX 9070 XT" }, "amd", "AMD Radeon RX 9070 XT")]
+    [InlineData(new string[0], new[] { "AMD Radeon RX 9070 XT", "AMD Radeon(TM) Graphics" }, "amd", "AMD Radeon RX 9070 XT")]
+    [InlineData(new string[0], new[] { "AMD Radeon(TM) 780M Graphics", "Parsec Virtual Display Adapter", "AMD Radeon RX 7800 XT" }, "amd", "AMD Radeon RX 7800 XT")]
+    [InlineData(new string[0], new[] { "Radeon RX 580 Series", "AMD Radeon RX 7800 XT" }, "amd", "AMD Radeon RX 7800 XT")]   // 뽑아낸 옛 Radeon의 흔적 키
+    [InlineData(new string[0], new[] { "AMD Radeon(TM) Graphics", "Radeon RX 580 Series" }, "amd", "Radeon RX 580 Series")]   // 엔진이 못 돌리는 카드여도 내장 그래픽보다 먼저
+    [InlineData(new string[0], new[] { "AMD Radeon(TM) RX Vega 11 Graphics", "Radeon RX 580 Series" }, "amd", "Radeon RX 580 Series")]   // 내장 그래픽 이름에도 RX가 든다
+    [InlineData(new string[0], new[] { "AMD Radeon(TM) Graphics" }, "amd", "AMD Radeon(TM) Graphics")]   // 내장 그래픽뿐이면 그것
+    [InlineData(new string[0], new[] { "AMD Radeon RX 6600", "AMD Radeon RX 9070 XT" }, "amd", "AMD Radeon RX 6600")]   // 둘 다 돌릴 수 있으면 앞 키 (전과 같다)
     [InlineData(new string[0], new[] { "Parsec Virtual Display Adapter", "Intel(R) UHD Graphics 630" }, "none", "Intel(R) UHD Graphics 630")]
     [InlineData(new string[0], new string[0], "none", "")]
     public void JudgeVendor_InstalledCardsFromNvidiaSmi_RegistryOnlyWithoutIt(string[] smiNames, string[] adapters, string vendor, string name)
@@ -575,6 +584,30 @@ public class SystemCheckTests
     {
         // ROCm(Windows)은 RDNA2 이상만 — 그보다 오래된 Radeon에 AMD 포터블을 깔면 채색·재생성이 돌지 않는다
         Assert.Equal(supported, SystemCheck.LooksRocmSupported(name));
+    }
+
+    [Fact]
+    public void AdapterNameFor_Amd_WithRyzenIntegratedGraphics_NamesTheCard()
+    {
+        // 종류를 'AMD'로 직접 골라도 같은 카드 — 첫 Radeon 이름을 쓰면 내장 그래픽이 앞 키인 PC에서 내장 그래픽으로 판정한다
+        Assert.Equal("AMD Radeon RX 9070 XT", SystemCheck.AdapterNameFor("amd", ["AMD Radeon(TM) Graphics", "AMD Radeon RX 9070 XT"]));
+        Assert.Equal("AMD Radeon RX 9070 XT", SystemCheck.AdapterNameFor("amd", ["NVIDIA GeForce GTX 1060 6GB", "AMD Radeon(TM) Graphics", "AMD Radeon RX 9070 XT"]));
+        Assert.Equal("AMD Radeon(TM) Graphics", SystemCheck.AdapterNameFor("amd", ["AMD Radeon(TM) Graphics"]));
+        Assert.Equal("", SystemCheck.AdapterNameFor("amd", ["NVIDIA GeForce RTX 3060"]));
+        // NVIDIA 쪽은 그대로 첫 이름
+        Assert.Equal("NVIDIA GeForce RTX 3060", SystemCheck.AdapterNameFor("nvidia", ["AMD Radeon(TM) Graphics", "NVIDIA GeForce RTX 3060"]));
+    }
+
+    [Theory]
+    [InlineData("auto")]
+    [InlineData("amd")]
+    public void CheckForComfy_RyzenIntegratedGraphicsBeforeTheCard_ChecksTheCard(string vendor)
+    {
+        // 사용자 보고: RX 9070 XT를 꽂았는데 내장 그래픽으로만 잡힘 — 점검이 내장 그래픽 이름으로 '지원하지 않는 세대'를 내면 엔진 묶음을 못 받는다
+        var report = SystemCheck.CheckForComfy(vendor, [], ["AMD Radeon(TM) Graphics", "AMD Radeon RX 9070 XT"]);
+
+        Assert.StartsWith("AMD Radeon RX 9070 XT", report.Items.Single(i => i.Title == "그래픽카드").Detail);
+        Assert.True(report.Items.Single(i => i.Title == "Radeon 세대").Ok);
     }
 
     [Fact]

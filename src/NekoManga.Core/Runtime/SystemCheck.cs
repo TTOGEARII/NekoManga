@@ -277,8 +277,18 @@ public static class SystemCheck
     internal static string AdapterNameFor(string vendor, IReadOnlyList<string> adapters)
     {
         var list = adapters.Where(a => !IsVirtualName(a));
-        return (vendor == "amd" ? list.FirstOrDefault(IsAmdName) : list.FirstOrDefault(IsNvidiaName)) ?? "";
+        return (vendor == "amd" ? PickAmd(list) : list.FirstOrDefault(IsNvidiaName)) ?? "";
     }
+
+    /// <summary>Radeon 이름 여럿 가운데 엔진이 쓸 카드를 고름 (라이젠의 내장 그래픽도 Radeon 이름이라 첫 이름으로 보면 안 됨)</summary>
+    /// <param name="names">어댑터 이름들 (Radeon이 아닌 이름은 무시)</param>
+    /// <returns>ROCm이 돌리는 세대 → 그 밖의 꽂는 카드 → 내장 그래픽 순으로 고른 이름 (같은 등급이면 앞 이름). 없으면 null</returns>
+    internal static string? PickAmd(IEnumerable<string> names) =>
+        names.Where(IsAmdName).OrderByDescending(AmdRank).FirstOrDefault();   // 정렬이 안정적이라 같은 등급은 키 순서가 남음
+
+    /// <summary>Radeon 등급 (2 = ROCm 지원 세대, 1 = 그 밖의 꽂는 카드, 0 = 내장 그래픽 꼴 이름 '… Graphics')</summary>
+    private static int AmdRank(string name) =>
+        LooksRocmSupported(name) ? 2 : name.Contains("Graphics", StringComparison.OrdinalIgnoreCase) ? 0 : 1;
 
     /// <summary>가상 어댑터를 뺀 NVIDIA 어댑터 이름들</summary>
     private static IReadOnlyList<string> NvidiaAdapters(IReadOnlyList<string> adapters) => adapters.Where(a => !IsVirtualName(a) && IsNvidiaName(a)).ToList();
@@ -304,7 +314,7 @@ public static class SystemCheck
         if (smi.Count > 0) return NvidiaVendor(PickNvidiaGpu(smi)!.Name);   // nvidia-smi가 답하면 그 카드로만 판정
         var list = adapters.Where(a => !IsVirtualName(a)).ToList();
         var nv = list.Where(IsNvidiaName).ToList();
-        var amd = list.FirstOrDefault(IsAmdName);
+        var amd = PickAmd(list);
         if (nv.Count > 0 && amd == null) return NvidiaVendor(PickNvidia(nv)!);   // NVIDIA 이름만 있으면 그걸로
         if (amd != null) return ("amd", amd);   // Radeon이 있으면 AMD (NVIDIA는 카드 교체 흔적일 수 있음)
         return ("none", list.FirstOrDefault() ?? "");
