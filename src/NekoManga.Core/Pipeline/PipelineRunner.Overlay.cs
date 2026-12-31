@@ -196,6 +196,8 @@ public partial class PipelineRunner
             }
             finally { foreach (var w in swaps) w.Dispose(); }
         }, cx.Ct);
+        // 번역본에서 가져온 쪽은 짝이 된 번역본 쪽을 식자 정보에 적음 (결과 창이 그 자리를 다시 가져올 때 씀)
+        if (pg.Overlaid && cx.Donors!.Find(pg.File) is { } brought) pg.Edition = Path.GetFullPath(brought);
         return await FillLeftAsync(cx, pg, done, earlier);
     }
 

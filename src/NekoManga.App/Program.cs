@@ -119,6 +119,58 @@ public static class Program
             File.WriteAllText(args[eraseIdx + 1] + ".erase.json", System.Text.Json.JsonSerializer.Serialize(new { textPixels, findMs, fillMs = sw.ElapsedMilliseconds, rect = new[] { at.X, at.Y, at.Width, at.Height } }));
             return;
         }
+        //   --region-tr <결과.png> <x,y,w,h>[;x,y,w,h…]   결과 창의 [영역 다시 번역]을 창 없이 진짜 엔진으로 — 상자마다 같은 식자 전 원고에서 따로 돌려
+        //   <결과>.regiontr.txt에 결과·읽은 글 길이·번역 길이·알파 픽셀 수·조각 자리·상자 안 어두운/밝은 픽셀(조각 전/후)·걸린 ms를 적음 (원고 글은 안 적음, 창 없음·설정 저장 없음)
+        var regionIdx = Array.IndexOf(args, "--region-tr");
+        if (regionIdx >= 0 && regionIdx + 2 < args.Length)
+        {
+            string outPath = args[regionIdx + 1];
+            var lines = new List<string>();
+            var sc = NekoManga.Core.Pipeline.LetterSidecar.Load(outPath);
+            if (sc == null) { File.WriteAllText(outPath + ".regiontr.txt", "no lettering sidecar\n"); return; }
+            using var view = NekoManga.Core.ImgIo.Read(sc.BasePath, OpenCvSharp.ImreadModes.Color);
+            var scale = NekoManga.Core.Pipeline.LetterScale.Resolve(view.Width, view.Height, sc.SrcW, sc.SrcH, sc.Source);
+            using var runner = new NekoManga.Core.Pipeline.PipelineRunner(NekoManga.Core.AppSettings.Load());
+            // 상자 안 어두운(<100)·밝은(>155) 픽셀 수
+            (int Dark, int Bright) Ink(OpenCvSharp.Mat img, OpenCvSharp.Rect r)
+            {
+                using var part = new OpenCvSharp.Mat(img, r);
+                using var gray = new OpenCvSharp.Mat();
+                OpenCvSharp.Cv2.CvtColor(part, gray, OpenCvSharp.ColorConversionCodes.BGR2GRAY);
+                using var dark = new OpenCvSharp.Mat();
+                using var bright = new OpenCvSharp.Mat();
+                OpenCvSharp.Cv2.Threshold(gray, dark, 99, 255, OpenCvSharp.ThresholdTypes.BinaryInv);
+                OpenCvSharp.Cv2.Threshold(gray, bright, 155, 255, OpenCvSharp.ThresholdTypes.Binary);
+                return (OpenCvSharp.Cv2.CountNonZero(dark), OpenCvSharp.Cv2.CountNonZero(bright));
+            }
+            foreach (var spec in args[regionIdx + 2].Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var v = spec.Split(',').Select(int.Parse).ToArray();
+                var box = new OpenCvSharp.Rect(v[0], v[1], v[2], v[3]);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                try
+                {
+                    using var r = runner.TranslateRegionAsync(view, box, sc.Blocks, scale, null, CancellationToken.None).GetAwaiter().GetResult();
+                    long ms = sw.ElapsedMilliseconds;
+                    int alpha = r.Alpha != null ? OpenCvSharp.Cv2.CountNonZero(r.Alpha) : 0;
+                    using var after = view.Clone();
+                    if (r.Patch != null && r.Alpha != null)
+                        using (var slot = new OpenCvSharp.Mat(after, r.Area)) r.Patch.CopyTo(slot, r.Alpha);
+                    var inBox = box & new OpenCvSharp.Rect(0, 0, view.Width, view.Height);
+                    var (d0, b0) = Ink(view, inBox);
+                    var (d1, b1) = Ink(after, inBox);
+                    var b = r.Block;
+                    using (var crop = new OpenCvSharp.Mat(after, inBox)) NekoManga.Core.ImgIo.Write($"{outPath}.regiontr.{lines.Count + 1}.png", crop);   // 그 상자만 (조각을 얹은 뒤)
+                    // 넣을 블록 (창이 식자 정보 끝에 붙이는 것 — 식자 확인용)
+                    if (b != null) File.WriteAllText($"{outPath}.regiontr.{lines.Count + 1}.json", System.Text.Json.JsonSerializer.Serialize(b));
+                    lines.Add($"box={spec} outcome={r.Outcome} read={r.Read.Length} translation={b?.Translation.Length ?? 0} alpha={alpha} area={r.Area.X},{r.Area.Y},{r.Area.Width},{r.Area.Height}"
+                        + $" block={(b == null ? "-" : $"{b.X1},{b.Y1},{b.X2},{b.Y2}")} color={b?.FontColorHex ?? "-"} srcEm={b?.SrcEm ?? 0} dark={d0}->{d1} bright={b0}->{b1} ms={ms}");
+                }
+                catch (Exception ex) { lines.Add($"box={spec} error={ex.GetType().Name}: {ex.Message} ms={sw.ElapsedMilliseconds}"); }
+            }
+            File.WriteAllLines(outPath + ".regiontr.txt", lines);
+            return;
+        }
         //   --sfx-run <최대 수> [--erase] <원고…>   번역이 끝난 쪽들의 대기 효과음을 진짜 Codex로 번역 (효과음 창 없이 — 쪽마다 앞에서부터 넷까지, 모두 합쳐 최대 수까지)
         //   → <첫 원고>.sfxrun.json(끝 상태·경고·블록) + 블록마다 결과물의 그 자리 조각 <원고>.<블록 id>.result.png (창 없음·설정 저장 없음)
         var sfxRunIdx = Array.IndexOf(args, "--sfx-run");

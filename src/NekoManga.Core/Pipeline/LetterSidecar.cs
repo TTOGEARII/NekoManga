@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using NekoManga.Core.Engine;
 using OpenCvSharp;
 
@@ -15,8 +16,10 @@ public record LetterSidecar(
     long SrcLen = 0,        // 원본 바이트 길이 (경로가 달라져도 같은 원고인지 가림, 옛 사이드카는 0)
     double CommonSize = 0,  // 쪽 공통 글자 크기(px). 결과 창에서 고치기 시작한 쪽에만 적힘
                             // 한 풍선을 고쳐도 다른 풍선의 자동 크기가 안 바뀌게 붙든 값, 0이면 식자 때마다 구함
-    string Target = "")     // 번역한 목표 언어. 바꿔 돌릴 때 옛 언어의 글을 안 지키려는 것
+    string Target = "",     // 번역한 목표 언어. 바꿔 돌릴 때 옛 언어의 글을 안 지키려는 것
                             // 옛 사이드카는 "" (지키지 않음)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Edition = null) // 번역본에서 가져온 쪽의 번역본 쪽 파일 경로. 그 밖의 쪽은 null (json에 칸이 안 생김)
 {
     /// <summary>이 사이드카가 그 원고의 것인지 (이름과 길이가 같으면 폴더를 옮긴 같은 원고)</summary>
     /// <param name="dims">원고 크기 (길이가 없는 옛 사이드카용)</param>

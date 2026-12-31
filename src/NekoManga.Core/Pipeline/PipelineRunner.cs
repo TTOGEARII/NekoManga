@@ -814,7 +814,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             if (blocks.Count > 0) progress.Report(new(name, Loc.T("식자 중이다냥"), 92));
             // 번역본 가져오기는 결과가 번역본 쪽이라 글 기록을 안 얹음, 식자가 실패하면 켠 글 기록을 되돌림 (남은 옛 결과물에 끝난 제목이 안 얹히게)
             int shown;
-            try { shown = LetterAndSave(work, file, blocks, outPath, settings, pg.LetterCommon, pg.SrcW, pg.SrcH, IsOurWorkPng(cx.WorkDir, work), sfxDraw, texts: cx.Donors == null); }
+            try { shown = LetterAndSave(work, file, blocks, outPath, settings, pg.LetterCommon, pg.SrcW, pg.SrcH, IsOurWorkPng(cx.WorkDir, work), sfxDraw, texts: cx.Donors == null, edition: pg.Edition); }
             catch when (textOn) { TurnTextBackOff(pg); throw; }
             if (shown > 0) Warn(cx, pg, Loc.F($"원문으로 되돌려 둔 글 {shown}개를 번역으로 다시 보인다냥 (그림의 크기가 달라져 되살린 글을 못 얹었다냥)"));
             KeepRedrawn(cx, pg, work);
@@ -1456,9 +1456,10 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
     /// <param name="workIsOurPng">작업 그림이 이 작업이 쓴 글자 지운 png인지 (<see cref="IsOurWorkPng"/>)</param>
     /// <param name="sfx">얹을 효과음 기록 (<see cref="SfxRecordsFor"/>), 없으면 null</param>
     /// <param name="texts">디스크의 글 기록(제목·그림 속 글)도 얹을지 (번역본 가져오기 작업은 false)</param>
+    /// <param name="edition">번역본에서 가져온 쪽의 번역본 쪽 파일 (식자 정보에 적음), 그 밖의 쪽은 null</param>
     /// <returns>원문으로 되돌려 뒀지만 번역으로 다시 보인 글 수 (되살린 원문이 든 손질 레이어를 못 얹은 쪽)</returns>
     internal static int LetterAndSave(string work, string file, IReadOnlyList<TextBlockInfo> blocks, string outPath, AppSettings settings, double commonSize,
-        int srcW, int srcH, bool workIsOurPng, SfxSidecar? sfx = null, bool texts = true)
+        int srcW, int srcH, bool workIsOurPng, SfxSidecar? sfx = null, bool texts = true, string? edition = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
         using var baseImg = ImgIo.Read(work);
@@ -1487,7 +1488,7 @@ public partial class PipelineRunner(AppSettings settings) : IDisposable
             var basePath = LetterSidecar.BasePathFor(outPath);
             if (workIsOurPng) ImgIo.CopyAtomic(work, basePath);
             else ImgIo.Write(basePath, plain!);
-            new LetterSidecar(file, srcW, srcH, basePath, [.. blocks], SrcLen: MaskSidecar.LengthOf(file), CommonSize: commonSize, Target: settings.TranslateTarget).Save(outPath);
+            new LetterSidecar(file, srcW, srcH, basePath, [.. blocks], SrcLen: MaskSidecar.LengthOf(file), CommonSize: commonSize, Target: settings.TranslateTarget, Edition: edition).Save(outPath);
             LetterSidecar.DropAside(outPath);   // 새 식자 정보가 생겨 번역 없이 돌릴 때 치워 둔 옛 것은 이제 안 씀
             if (shown > 0) RetouchSidecar.TakeKept(outPath, file, given, srcW, srcH);
         }

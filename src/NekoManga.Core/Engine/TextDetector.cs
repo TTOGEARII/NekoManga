@@ -15,7 +15,7 @@ public record DetectionResult(IReadOnlyList<DetectedBlock> Blocks, Mat TextMask)
 public class TextDetector(OnnxEnv env)
 {
     public const string ModelFile = "ctd.onnx";
-    private const int InputSize = 1024;
+    internal const int InputSize = 1024;
     private const float ConfThresh = 0.4f;
     private const float NmsThresh = 0.35f;
     private const float MaskThresh = 0.3f;

@@ -190,6 +190,7 @@ public partial class ResultWindow
         _editBlock = -1; _letterStale = true;
         _retouchTextStale = true;    // 식자 탭에서 글을 고쳤을 수 있음
         if (_addingBlock) { _addingBlock = false; ImageHost.Cursor = null; }
+        CancelRegionPick(quiet: true);   // 고르던 영역 다시 번역도 그만둠
         EndRetouchDrag();            // 긋던 획은 마무리, 올가미는 버림
         if (!_img.Empty()) FitToWindow();   // 마스크 탭은 검열 제거 전 원고(원본 크기)를, 다른 탭은 결과물을 보여 줘 크기가 다를 수 있다
         Redraw();

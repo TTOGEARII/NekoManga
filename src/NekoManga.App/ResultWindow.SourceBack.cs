@@ -11,8 +11,10 @@ namespace NekoManga.App;
 public partial class ResultWindow
 {
     /// <summary>글과 같이 바뀐 손질 조각 (되돌리기·다시 실행이 둘을 같이 옮기게)</summary>
-    /// <param name="Turn">그 걸음이 바꾼 글</param>
-    private sealed record LayerSwap(CvRect At, Mat Before, Mat After, KeptTexts.Turn Turn) : IDisposable
+    /// <param name="Turn">그 걸음이 바꾼 글 (null = 원문 되살리기와 상관없는 조각)</param>
+    /// <param name="Text">글과 같이 바뀌는 조각 (고친 글을 버리고 떠나면 같이 되돌림)</param>
+    /// <param name="Region">영역 다시 번역으로 넣은 글 (손질 탭의 되돌리기가 따라감), 아니면 null</param>
+    private sealed record LayerSwap(CvRect At, Mat Before, Mat After, KeptTexts.Turn? Turn, bool Text = true, RegionMark? Region = null) : IDisposable
     {
         public void Dispose() { Before.Dispose(); After.Dispose(); }
     }
@@ -30,6 +32,7 @@ public partial class ResultWindow
     /// <returns>알릴 글 (글의 걸음이 아니면 null)</returns>
     private string? FollowKept(bool redo)
     {
+        if (_retouch?.Moved is { Tag: RegionMark }) return FollowRegion();   // 영역 다시 번역의 걸음
         if (_retouch?.Moved is not { Tag: KeptTexts.Turn step } moved) return null;
         var turn = redo ? step : step.Undone();
         _layerSinceSave.Add(new LayerSwap(moved.At, moved.Before.Clone(), new Mat(_retouch.Layer, moved.At).Clone(), turn));
@@ -116,10 +119,12 @@ public partial class ResultWindow
     {
         if (!EnsureRetouch()) return;
         var (from, to) = redo ? (swap.Before, swap.After) : (swap.After, swap.Before);
-        var turn = redo ? swap.Turn : swap.Turn.Undone();
-        _layerSinceSave.Add(new LayerSwap(swap.At, from.Clone(), to.Clone(), turn));
-        _retouch!.Swap(from, to, swap.At, turn);
-        _kept.Note(turn);
+        var turn = redo ? swap.Turn : swap.Turn?.Undone();
+        if (swap.Text) _layerSinceSave.Add(new LayerSwap(swap.At, from.Clone(), to.Clone(), turn));
+        // 레이어 걸음의 꼬리표: 원문 되살리기의 글, 아니면 영역 다시 번역의 글 (손질 탭의 되돌리기가 따라가게)
+        object? tag = turn != null ? turn : swap.Region;
+        _retouch!.Swap(from, to, swap.At, tag);
+        if (turn != null) _kept.Note(turn);
         LayerChanged(swap.At);
     }
 
@@ -138,7 +143,7 @@ public partial class ResultWindow
             {
                 var swap = _layerSinceSave[k];
                 _retouch.Swap(swap.After, swap.Before, swap.At);
-                _kept.Note(swap.Turn.Undone());
+                if (swap.Turn != null) _kept.Note(swap.Turn.Undone());
                 Push(swap.At);
             }
         _kept.Sync(_letterBlocks);   // 손질을 못 남겨 이 장에 머물 때도 글과 그림이 맞게

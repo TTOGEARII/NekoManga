@@ -11,6 +11,9 @@ public partial class MainWindow
     /// <summary>번역본 폴더. 비면 보통의 번역</summary>
     private string _editionDir = "";
 
+    /// <summary>지금 정해 둔 번역본 폴더 (결과 창의 영역 다시 번역이 읽음), 없으면 null</summary>
+    internal static string? EditionDirNow { get; private set; }
+
     /// <summary>[📚] 단추: 왼쪽 클릭에도 메뉴를 엶 (ContextMenu는 오른쪽 클릭 전용)</summary>
     private void BtnEdition_Click(object sender, RoutedEventArgs e)
     {
@@ -44,6 +47,7 @@ public partial class MainWindow
         }
         _editionDir = dir;
         bool on = dir.Length > 0;
+        EditionDirNow = on ? dir : null;
         UiText.Bind(HintTranslate, System.Windows.Controls.TextBlock.TextProperty, () => _editionDir.Length > 0
             ? Loc.F($"번역본에서 말풍선을 가져온다냥: {Path.GetFileName(Path.TrimEndingDirectorySeparator(_editionDir))}")
             : Loc.T("말풍선을 읽고 한국어로 식자까지 한다냥 · 내장 AI"));

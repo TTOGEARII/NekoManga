@@ -1181,6 +1181,142 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
         return new bool[jobs.Count];   // 다 상해 옮긴 것이 없음
     }
 
+    /// <summary>상자 하나의 글을 읽음 (상자 둘레를 넉넉히 넣은 창에 글자 감지를 한 번 돌림)</summary>
+    /// <remarks>상자에 절반 이상 든 감지 블록만 씀: 블록마다 작업과 같은 조각으로 읽어 읽는 차례로 잇고, 획은 그 블록 자리 안의 마스크만.
+    /// 든 블록이 없으면 상자를 통째로 읽고 획은 없음</remarks>
+    /// <param name="view">쪽 그림 (BGR, 안 고침)</param>
+    /// <param name="box">읽을 상자 (쪽 안)</param>
+    /// <returns>읽은 글과 지울 획 (쪽 크기, 상자 밖 0, 호출자가 해제 — 든 블록이 없으면 null)</returns>
+    internal (string Text, Mat? Strokes) ReadRegion(Mat view, Rect box)
+    {
+        // 고른 면이면 읽지 않음 (빈 종이에서도 글자 하나를 지어냄)
+        if (Pipeline.RegionTranslate.Blank(view, box)) return ("", null);
+        // 작업이 보는 크기(쪽 통째)로 먼저 감지함 (큰 글은 가까이서 보면 블록이 안 잡히거나 잘려 잡힘)
+        var page = new Rect(0, 0, view.Width, view.Height);
+        var (full, rects) = ScanRegion(view, page, box);
+        try
+        {
+            var picked = Pipeline.RegionTranslate.Qualifying(rects, box).Select(i => rects[i]).ToList();
+            // 든 블록이 없으면 둘레만 넣은 창으로 한 번 더 (작업이 놓친 작은 글은 가까이서 잡힘, 작은 조각이면 마스크가 풍선 테두리까지 번져 창은 넉넉히)
+            var window = Pipeline.RegionTranslate.ContextWindow(box, view.Size(), TextDetector.InputSize);
+            if (picked.Count == 0 && window != page)
+            {
+                var (closeMask, closeRects) = ScanRegion(view, window, box);
+                var closePicked = Pipeline.RegionTranslate.Qualifying(closeRects, box).Select(i => closeRects[i]).ToList();
+                // 창에서도 든 블록이 없으면 상자를 읽고, 획은 창 것부터 찾음
+                if (closePicked.Count == 0)
+                {
+                    using (closeMask)
+                    {
+                        var loose = BoxStrokes(closeMask, box, closeRects) ?? BoxStrokes(full, box, rects);
+                        return (ReadBox(view, box), loose);
+                    }
+                }
+                full.Dispose();
+                (full, rects, picked) = (closeMask, closeRects, closePicked);
+            }
+            if (picked.Count == 0) return (ReadBox(view, box), BoxStrokes(full, box, rects));
+            var strokes = Pipeline.RegionTranslate.BlockStrokes(full, box, picked);
+            var crops = new List<Mat>();
+            try
+            {
+                // 블록마다 작업과 같은 조각으로 읽고 읽는 차례로 이음
+                var kept = new List<Rect>();
+                foreach (var r in picked)
+                {
+                    var crop = new Mat(view, BubbleSolver.Enlarge(r, 1.1, view.Width, view.Height));
+                    if (IsFlatCrop(crop)) { crop.Dispose(); continue; }
+                    crops.Add(crop);
+                    kept.Add(r);
+                }
+                var texts = crops.Count > 0 ? ReadTexts(_ocr, crops, _source) : [];
+                return (Pipeline.RegionTranslate.JoinInOrder(texts, kept, LangCode.ReadsRightToLeft(_source)), strokes);
+            }
+            catch { strokes?.Dispose(); throw; }
+            finally { foreach (var c in crops) c.Dispose(); }
+        }
+        finally { full.Dispose(); }
+    }
+
+    /// <summary>쪽의 한 창을 감지해 블록을 작업처럼 풍선마다 나누고 한 풍선의 기둥은 다시 합침</summary>
+    /// <param name="view">쪽 그림</param>
+    /// <param name="window">감지할 창 (쪽 px)</param>
+    /// <param name="box">고른 상자 (두 배 자리에 안 닿는 블록은 뺌 — 글이 빽빽한 쪽에서 나누기·합치기가 오래 걸리지 않게)</param>
+    /// <returns>글자 마스크(쪽 크기, 호출자가 해제)와 블록 상자들(쪽 px)</returns>
+    private (Mat Mask, List<Rect> Rects) ScanRegion(Mat view, Rect window, Rect box)
+    {
+        using var piece = new Mat(view, window).Clone();
+        var det = _detector.Detect(piece);
+        using var detMask = det.TextMask;
+        var near = Pipeline.RegionTranslate.NearArea(box, window);
+        var dets = det.Blocks.Where(b => new Rect(b.X1, b.Y1, b.X2 - b.X1, b.Y2 - b.Y1).IntersectsWith(near)).ToList();
+        var split = dets.SelectMany(b => BubbleSplitter.Split(piece, detMask, b, dets)).ToList();
+        if (split.Count > dets.Count) split.Sort((a, b2) => a.Y1 != b2.Y1 ? a.Y1.CompareTo(b2.Y1) : b2.X1.CompareTo(a.X1));
+        split = BubbleSplitter.MergeSiblings(piece, detMask, split);
+        var rects = split.Select(b => new Rect(b.X1 + window.X, b.Y1 + window.Y, b.X2 - b.X1, b.Y2 - b.Y1)).ToList();
+        var full = new Mat(view.Rows, view.Cols, MatType.CV_8UC1, Scalar.Black);
+        using (var dst = new Mat(full, window)) detMask.CopyTo(dst);
+        return (full, rects);
+    }
+
+    /// <summary>든 블록이 없는 상자의 획: 상자 안 획의 절반 넘게를 쥔 블록의 것, 블록이 하나도 안 닿았으면 상자 안 획 전부</summary>
+    /// <returns>획 마스크 (쪽 크기, 호출자가 해제), 없으면 null</returns>
+    private static Mat? BoxStrokes(Mat mask, Rect box, IReadOnlyList<Rect> rects) =>
+        Pipeline.RegionTranslate.Dominant(mask, box, rects) is int d
+            ? Pipeline.RegionTranslate.BlockStrokes(mask, box, [rects[d]])
+            : Pipeline.RegionTranslate.LooseStrokes(mask, box, rects);
+
+    /// <summary>상자를 통째로 읽음</summary>
+    private string ReadBox(Mat view, Rect box)
+    {
+        using var whole = new Mat(view, box);
+        return ReadTexts(_ocr, [whole], _source).FirstOrDefault() ?? "";
+    }
+
+    /// <summary>상자 하나의 글을 지운 그림을 만듦 (view는 안 고침)</summary>
+    /// <remarks>획이 있으면 늦은 블록의 지우기와 같은 차례 (획 준비 → 블록 지우기 → 무늬 메우기 → LaMa, 옮기는 자리는 Reach에서 남의 블록을 뺀 것).
+    /// 상자 전체면 손질 탭의 채우기와 같은 길 (RegionFill)</remarks>
+    /// <param name="view">쪽 그림 (BGR)</param>
+    /// <param name="mask">지울 마스크 (쪽 크기)</param>
+    /// <param name="box">상자 (쪽 안)</param>
+    /// <param name="whole">마스크가 상자 전체인지</param>
+    /// <param name="others">남의 블록 상자들 (안 건드림)</param>
+    /// <returns>지운 그림 (쪽 크기, 호출자가 해제)</returns>
+    internal async Task<Mat> EraseRegionAsync(Mat view, Mat mask, Rect box, bool whole, IReadOnlyList<Rect> others, CancellationToken ct)
+    {
+        var result = view.Clone();
+        try
+        {
+            // 상자 전체면 둘레에 맞춰 메움
+            if (whole)
+            {
+                await Task.Run(() => RegionFill.Fill(result, mask, FillMethod.Auto, _lama.Inpaint, ct), ct);
+                return result;
+            }
+            using var work = view.Clone();
+            using var none = new Mat(view.Rows, view.Cols, MatType.CV_8UC1, Scalar.Black);
+            using var strokes = await Task.Run(() => LateBlocks.LateStrokes(work, [(box, mask)], others, mask, none), ct);
+            using var eraseMask = strokes.Clone();
+            using var lamaMask = new Mat(view.Rows, view.Cols, MatType.CV_8UC1, Scalar.Black);
+            using var textureMask = settings.EraseTextureFill ? new Mat(view.Rows, view.Cols, MatType.CV_8UC1, Scalar.Black) : null;
+            using var textureJobs = new OwnedMasks();
+            var all = others.Append(box).ToList();
+            var erased = await Task.Run(() => EraseBlock(work, strokes, eraseMask, box, lamaMask, textureMask, null, all, textureJobs), ct);
+            bool needLama = erased.Kind == EraseKind.Lama;
+            if (textureJobs.Count > 0)
+            {
+                using var avoid = new Mat();
+                Cv2.BitwiseOr(mask, eraseMask, avoid);
+                var fill = await Task.Run(() => FillTextures(work, textureJobs, avoid, lamaMask, ct), ct);
+                if (fill.HandedOver) needLama = true;
+            }
+            if (needLama) await Task.Run(() => _lama.Inpaint(work, lamaMask), ct);
+            LateBlocks.PasteInside(result, work, [LateBlocks.Reach(box, view.Width, view.Height)], others);
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
     /// <summary>쪽별 대사 (원문 → 번역), 쪽 차례순. 차례가 뒤인 쪽의 LLM 번역에 문맥으로 넘김 (TranslateCarryContext)</summary>
     /// <remarks>번역은 쪽 차례대로 돌지 않음 (검토를 기다린 쪽은 뒤에 번역됨). '마지막에 번역한 줄'을 넘기면 뒤 쪽 대사가 앞 쪽 문맥으로 들어가서
     /// 쪽마다 적어 두고 차례가 앞인 쪽 것만 고름 (<see cref="ContextBefore"/>)</remarks>
@@ -2180,7 +2316,7 @@ public class EmbeddedTranslator(AppSettings settings, OnnxEnv env)
     /// <summary>블록 안 글자 획 픽셀의 평균색을 식자 글자색으로 구함</summary>
     /// <param name="img">쪽 그림 (BGR)</param>
     /// <returns>#RRGGBB. 획이 모자라거나 실패하면 검정</returns>
-    private static string SampleTextColor(Mat img, Mat textMask, Rect rect)
+    internal static string SampleTextColor(Mat img, Mat textMask, Rect rect)
     {
         try
         {

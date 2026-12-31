@@ -406,6 +406,10 @@
                                         <WrapPanel>
                                             <ui:Button x:Name="BtnBlockAdd" Content="＋ 새 글 넣기" Click="BtnBlockAdd_Click" Padding="10,4" Margin="0,0,6,6"
                                                        ToolTip="누른 뒤 글을 넣을 곳을 클릭하라냥 (Esc로 취소)"/>
+                                            <!-- 놓친 말풍선을 끌어 잡아 그 자리만 다시 번역 (ResultWindow.Region.cs). 손질 탭을 못 쓰는 쪽(손질·효과음 파일을 못 읽음)에선 같이 꺼짐 -->
+                                            <ui:Button x:Name="BtnRegionTranslate" Content="⬚ 영역 다시 번역" Click="BtnRegionTranslate_Click" Padding="10,4" Margin="0,0,6,6"
+                                                       IsEnabled="{Binding IsEnabled, ElementName=TabRetouch}"
+                                                       ToolTip="놓친 말풍선을 끌어서 잡으면 그 자리만 읽어서 번역한다냥.&#10;· 번역본에서 가져온 쪽은 번역본의 같은 자리를 그대로 가져온다냥 — 상자를 풍선에 맞춰 잡아 줘냥."/>
                                             <ui:Button x:Name="BtnBlockHide" Content="이 블록 숨기기" Click="BtnBlockHide_Click" Padding="10,4" Margin="0,0,6,6"
                                                        ToolTip="번역만 안 그린다냥 (자리는 지운 채로 빈다냥)"/>
                                             <!-- 원문으로 되돌리기 ↔ 번역으로 되돌리기 (ResultWindow.SourceBack.cs가 글을 맞춤) -->

@@ -81,6 +81,7 @@ public partial class ResultWindow
         if (swap != null) SwapLayer(swap, redo);
         _letterBlocks = [.. blocks];
         _kept.Sync(_letterBlocks);   // 손질 탭에서 먼저 되돌린 걸음이 있으면 옛 목록의 표시가 레이어와 다름
+        SyncRegionsAfterRestore(swap?.Region);   // 영역 다시 번역으로 넣은 글도 레이어에 맞춤
         _letterDirty = true;
         _undoKey = "";
         RefreshBlockCombo();
@@ -123,6 +124,7 @@ public partial class ResultWindow
             case Key.Y when ctrl && !pageBox:
             case Key.Z when ctrl && shift && !pageBox: LetterUndo(redo: true); return true;
             case Key.Escape when _addingBlock: CancelAddBlock(); return true;
+            case Key.Escape when _pickingRegion: CancelRegionPick(); return true;
             case Key.Escape when _editBlock >= 0: EndLetterEdit(); return true;
             case Key.Enter when ctrl && _editBlock >= 0: EndLetterEdit(); return true;
             case Key.Delete when focus == null && CmbBlocks.SelectedIndex >= 0: BtnBlockHide_Click(this, e); return true;
@@ -137,6 +139,7 @@ public partial class ResultWindow
         if (_busy || _sidecar == null || _baseImg == null) return;
         if (_letterPreview) { _letterPreview = false; Redraw(); }
         EndLetterEdit();
+        CancelRegionPick(quiet: true);
         _addingBlock = true;
         ImageHost.Cursor = Cursors.Cross;
         TxtStatus.Text = Loc.T("글을 넣을 곳을 클릭하라냥 — Esc로 취소");
@@ -276,6 +279,8 @@ public partial class ResultWindow
         ClearSteps(_letterUndo); ClearSteps(_letterRedo); _undoKey = "";
         ForgetLayerSinceSave();
         _addingBlock = false; _selectAllOnEdit = false;
+        CancelRegionPick(quiet: true);
+        ForgetRegions();
         if (BtnRedo != null) BtnRedo.IsEnabled = false;
     }
 
@@ -617,6 +622,7 @@ public partial class ResultWindow
         if (i < 0 || i >= _letterBlocks.Count) return;
         if (_editBlock >= 0) _editBlock = -1;
         PushLetterUndo();
+        RegionBlockRemoved(_letterBlocks[i]);
         _letterBlocks.RemoveAt(i);
         _letterDirty = true;
         RefreshBlockCombo();
@@ -632,6 +638,7 @@ public partial class ResultWindow
     {
         if (_letterBlocks[i] == block) return;
         PushLetterUndo(undoKey);
+        RegionBlockReplaced(_letterBlocks[i], block);
         _letterBlocks[i] = block;
         _letterDirty = true;
         _letterStale = true;

@@ -195,6 +195,7 @@ public partial class ResultWindow
 
     private void Host_MouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (e.ChangedButton == MouseButton.Left && _regionStart != null) { _ = RegionUp(ToImage(e.GetPosition(ImageHost))); e.Handled = true; return; }   // [영역 다시 번역] — 놓은 상자로 돎
         if (e.ChangedButton == MouseButton.Left && _retouchStroke)
         {
             // 손질 탭: 획을 레이어에 얹거나 고른 자리를 마무리함
@@ -228,6 +229,7 @@ public partial class ResultWindow
 
         if (LetterMode)
         {
+            if (_pickingRegion && !_letterPreview) { RegionDown(ToImage(e.GetPosition(ImageHost))); e.Handled = true; return; }   // [영역 다시 번역] — 상자 끌기 시작
             // 미리보기 중이면 편집 모드로 (편집 모드에서 풍선의 클릭은 그 선택 상자가 직접 받는다 — 여기 오는 것은 빈 곳의 클릭)
             if (_letterPreview)
             {
@@ -245,6 +247,7 @@ public partial class ResultWindow
 
     private void Host_RightClick(object sender, MouseButtonEventArgs e)
     {
+        if (_pickingRegion) { CancelRegionPick(); e.Handled = true; return; }   // [영역 다시 번역] 그만두기
         if (MaskMode && _maskPoly.Count > 0) { _maskPoly.RemoveAt(_maskPoly.Count - 1); DrawShapes(); }
     }
 
@@ -279,6 +282,7 @@ public partial class ResultWindow
             return;
         }
 
+        if (LetterMode && _regionStart != null) { RegionMove(ToImage(_hover)); return; }   // [영역 다시 번역] — 끄는 상자
         if (LetterMode || _img.Empty()) return;
         UpdateBrushCursor();
     }

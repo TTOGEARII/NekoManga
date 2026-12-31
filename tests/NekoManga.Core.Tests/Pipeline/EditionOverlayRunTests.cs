@@ -724,6 +724,7 @@ public class EditionOverlayRunTests
         var record = LetterSidecar.Load(outPath);
         Assert.NotNull(record);
         Assert.Empty(record!.Blocks);
+        Assert.Equal(Path.GetFullPath(t.At("ko", "k.png")), record.Edition);       // 번역본 쪽 표시도 따라감 (다시 렌더링의 러너는 번역본 폴더를 모름)
         using var before = ImgIo.Read(record.BasePath, ImreadModes.Grayscale);
         Assert.Equal(0, Differ(before, donor, UpperInside));                       // 식자 전 원고에도 옮긴 글
         using (var spot = new Mat(before, inside))
@@ -1209,6 +1210,56 @@ public class EditionOverlayRunTests
         Assert.All(blocks, b => Assert.Equal("번역", b.Translation));
         Assert.Contains($"번역본에 같은 쪽이 없어 대사 {blocks.Count}곳을 번역해 넣었다냥", log.FinalOf(lone).Stage);
         Assert.DoesNotContain("그대로 뒀다냥", log.FinalOf(lone).Stage);
+    }
+
+    [Fact]
+    public async Task OverlaidPage_RecordsTheEditionPage_FilledPageDoesNot()
+    {
+        // 번역본에서 가져온 쪽의 식자 정보에만 짝이 된 번역본 쪽을 적음 (결과 창이 그 자리를 다시 가져올 때 씀) — 번역해 넣은 쪽·보통 번역 쪽은 칸이 안 생김
+        using var t = new TempDir();
+        var a = Save(t.At("vol1", "01.png"), PageA(textSeed: 1));
+        var lone = Save(t.At("vol1", "02.png"), PageB(textSeed: 2));
+        var donorFile = Save(t.At("ko", "k.png"), PageA(textSeed: 11));
+        var s = Settings(t, t.At("ko"));
+        using (var runner = Runner(s, t))
+        {
+            runner.TranslatePageOverride = call => FillStub(call, []);
+            await runner.RunAsync([a, lone], new ProgressLog(), CancellationToken.None);
+        }
+
+        Assert.Equal(Path.GetFullPath(donorFile), LetterSidecar.Load(PipelineRunner.OutputPathFor(s, a))!.Edition);
+        var loneOut = PipelineRunner.OutputPathFor(s, lone);
+        Assert.NotEmpty(LetterSidecar.Load(loneOut)!.Blocks);
+        Assert.DoesNotContain("\"Edition\"", File.ReadAllText(LetterSidecar.JsonPathFor(loneOut)));
+
+        // 짝은 있지만 겹쳐 맞추지 못해 번역해 넣은 쪽도 칸이 안 생김
+        using var t2 = new TempDir();
+        var unaligned = Save(t2.At("vol1", "01.png"), PageA(textSeed: 1));
+        using (var blotted = PageA(textSeed: 11))
+        {
+            Cv2.Rectangle(blotted, new Rect(0, 850, W, H - 850), Scalar.All(0), -1);
+            Save(t2.At("ko", "k.png"), blotted.Clone());
+        }
+        var s2 = Settings(t2, t2.At("ko"));
+        var log2 = new ProgressLog();
+        using (var runner = Runner(s2, t2))
+        {
+            runner.TranslatePageOverride = call => FillStub(call, []);
+            await runner.RunAsync([unaligned], log2, CancellationToken.None);
+        }
+        Assert.Contains("겹쳐 맞추지 못해", log2.FinalOf(unaligned).Stage);
+        var unalignedOut = PipelineRunner.OutputPathFor(s2, unaligned);
+        Assert.NotEmpty(LetterSidecar.Load(unalignedOut)!.Blocks);
+        Assert.DoesNotContain("\"Edition\"", File.ReadAllText(LetterSidecar.JsonPathFor(unalignedOut)));
+
+        // 번역본 폴더 없는 보통 번역
+        var plain = Save(t.At("vol2", "01.png"), PageA(textSeed: 1));
+        var normal = Settings(t, "");
+        using (var runner = new PipelineRunner(normal) { WorkRootOverride = t.At("work2"), TranslatePageOverride = call => FillStub(call, []) })
+            await runner.RunAsync([plain], new ProgressLog(), CancellationToken.None);
+        var plainOut = PipelineRunner.OutputPathFor(normal, plain);
+        Assert.NotEmpty(LetterSidecar.Load(plainOut)!.Blocks);
+        Assert.DoesNotContain("\"Edition\"", File.ReadAllText(LetterSidecar.JsonPathFor(plainOut)));
     }
 
     [Fact]
