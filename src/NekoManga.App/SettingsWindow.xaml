@@ -1435,7 +1435,8 @@
                     <StackPanel>
                         <DockPanel Margin="0,4,0,12">
                             <Image Source="{DynamicResource NekoLogo}" Width="46" Height="46" Margin="0,0,12,0" DockPanel.Dock="Left"/>
-                            <ui:Button Content="GitHub 열기" Click="BtnGitHub_Click" Padding="14,6" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                            <ui:Button Content="버그 제보·기능 요청 ↗" Click="BtnGitHub_Click" Padding="14,6" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                       ToolTip="GitHub의 이슈 쪽을 연다냥 — 버그나 바라는 기능을 적어 줘냥"/>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="NekoManga" FontSize="24" FontWeight="ExtraBold" Foreground="{DynamicResource NekoText}"/>
                                 <TextBlock x:Name="TxtAboutVersion" Style="{StaticResource HintText}"/>

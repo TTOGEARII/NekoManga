@@ -734,6 +734,8 @@ public static class TranslatorFactory
     public const string GrokDefaultModel = "grok-4.3";
     /// <summary>Ollama의 OpenAI 호환 주소 (내 PC)</summary>
     public const string OllamaDefaultEndpoint = "http://localhost:11434/v1/chat/completions";
+    /// <summary>Ollama가 기본으로 듣는 포트</summary>
+    public const int OllamaDefaultPort = 11434;
     public const string OllamaDefaultModel = "gemma4:e4b";
     /// <summary>내 그래픽카드로 도는 모델은 느려서 넉넉히 기다림</summary>
     public static readonly TimeSpan OllamaTimeout = TimeSpan.FromMinutes(10);
@@ -771,8 +773,8 @@ public static class TranslatorFactory
 
     /// <summary>연결 확인 요청의 제한 시간</summary>
     internal static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(30);
-    /// <summary>Ollama 연결 확인의 제한 시간 (모델을 처음 올리는 데 걸려 더 기다림)</summary>
-    internal static readonly TimeSpan OllamaProbeTimeout = TimeSpan.FromSeconds(90);
+    /// <summary>Ollama 연결 확인의 제한 시간 (모델을 처음 올리는 데 1분 넘게 걸리기도 해서 넉넉히. 설정 창은 그동안 취소를 받음)</summary>
+    internal static readonly TimeSpan OllamaProbeTimeout = TimeSpan.FromMinutes(5);
 
     /// <summary>Ollama 번역기 (키가 없고 느려서 오래 기다림)</summary>
     /// <param name="noFill">true면 못 준 줄을 Google로 안 메움 (돌려쓰기의 메우기용)</param>

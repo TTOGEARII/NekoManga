@@ -550,9 +550,12 @@ public partial class SettingsWindow
         new SettingsWindow { Owner = owner }.ShowDialog();
     }
 
-    /// <summary>GitHub 저장소를 브라우저로 염</summary>
-    private void BtnGitHub_Click(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo(UpdateService.RepoUrl) { UseShellExecute = true });
+    /// <summary>GitHub의 이슈 쪽을 브라우저로 염 (버그 제보·기능 요청)</summary>
+    private void BtnGitHub_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo(UpdateService.IssuesUrl) { UseShellExecute = true }); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }   // 브라우저가 없으면 그냥 둠
+    }
 
     /// <summary>NekoManga 삭제 (언인스톨러를 띄우고 앱을 끝냄)</summary>
     private void BtnUninstall_Click(object sender, RoutedEventArgs e)

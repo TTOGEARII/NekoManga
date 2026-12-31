@@ -10,6 +10,8 @@ namespace NekoManga.App;
 public class UpdateService
 {
     public const string RepoUrl = "https://github.com/TTOGEARII/NekoManga";
+    /// <summary>버그 제보·기능 요청을 적는 곳 (설정 → 정보의 단추가 엶)</summary>
+    public const string IssuesUrl = RepoUrl + "/issues";
     private const string ExeName = "NekoManga";
     private const string StubName = "NekoManga.exe";
 

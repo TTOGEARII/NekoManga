@@ -39,6 +39,10 @@ public partial class SettingsWindow
     private bool _translatorHooked;
     /// <summary>Ollama의 설치 모델을 읽는 곳 (확인용으로 바꿔 끼울 수 있음)</summary>
     internal IOllamaTags OllamaTagsSource { get; set; } = new OllamaTags();
+    /// <summary>도는 중인 Ollama [연결 확인] (다시 누르면 이것을 그만둠). 안 돌면 null</summary>
+    private CancellationTokenSource? _localCheck;
+    /// <summary>뒤에서 도는 Ollama 찾기. 안 돌면 null</summary>
+    private CancellationTokenSource? _ollamaFind;
 
     /// <summary>설정 → 번역 방식 카드에 채움</summary>
     private void LoadTranslator(AppSettings s)
@@ -56,6 +60,9 @@ public partial class SettingsWindow
         UpdateTranslatorPanels();
         if (_translatorHooked) return;
         _translatorHooked = true;
+        // 주소 칸이 채워진 뒤(창이 뜬 뒤)에 이 PC의 Ollama를 찾음
+        Loaded += (_, _) => _ = FindOllamaAsync();
+        Closed += (_, _) => { _localCheck?.Cancel(); _ollamaFind?.Cancel(); };
         // 주소·키·모델을 고치면 그 카드의 지난 확인 결과를 지움
         TxtOllamaEndpoint.TextChanged += (_, _) => ClearCheck(TxtLocalCheck);
         CmbOllamaModel.SelectionChanged += (_, _) => ClearCheck(TxtLocalCheck);
@@ -390,24 +397,83 @@ public partial class SettingsWindow
         }
     }
 
-    /// <summary>Ollama에 닿는지 보고 설치된 모델을 콤보에 채움</summary>
+    /// <summary>카드의 확인 줄에 표시 없는 알림을 보임 (기다리는 중·찾은 것)</summary>
+    private static void ShowNote(TextBlock result, string text)
+    {
+        result.Text = text;
+        result.ToolTip = null;
+        result.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Ollama에 닿는지 보고 설치된 모델을 콤보에 채움. 도는 중에 다시 누르면 그만둠</summary>
+    /// <remarks>처음 묻는 모델은 Ollama가 올리느라 1분 넘게 걸림 → 그동안 무엇을 기다리는지와 지난 초를 보이고 단추는 취소로 둠</remarks>
     private async void BtnLocalCheck_Click(object sender, RoutedEventArgs e)
     {
-        ClearCheck(TxtLocalCheck);
-        await CheckingAsync(BtnLocalCheck, async () =>
+        if (_localCheck is { } running) { running.Cancel(); return; }
+        _ollamaFind?.Cancel();   // 찾는 중이던 것은 이 확인이 갈음함
+        using var cts = _localCheck = new CancellationTokenSource();
+        var clock = Stopwatch.StartNew();
+        bool asking = false;
+        void Waiting()
         {
-            try
+            int sec = (int)clock.Elapsed.TotalSeconds;
+            ShowNote(TxtLocalCheck, asking ? Loc.F($"모델을 올리고 답을 기다리는 중이다냥 — 처음엔 1~2분 걸릴 수 있다냥 ({sec}초)") : Loc.T("Ollama 서버를 찾는 중이다냥…"));
+        }
+        var tick = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        tick.Tick += (_, _) => Waiting();
+        UiText.Bind(BtnLocalCheck, ContentControl.ContentProperty, () => Loc.T("확인 취소"));
+        Waiting();
+        tick.Start();
+        try
+        {
+            var chosen = OllamaModelChosen();
+            var probe = new AppSettings { OllamaEndpoint = TxtOllamaEndpoint.Text, OllamaModel = chosen };
+            var tags = OllamaTagsSource;
+            var token = cts.Token;
+            var r = await Task.Run(() => TranslatorCheck.LocalAsync(probe, tags, token, asking: () => Dispatcher.BeginInvoke(() => { asking = true; if (tick.IsEnabled) Waiting(); })));
+            tick.Stop();
+            // 고른 모델은 그대로 두고 목록만 설치된 것으로 바꿈
+            if (r.Models.Count > 0) SetOllamaModels(r.Models, chosen);
+            ShowCheck(TxtLocalCheck, r.Ok, r.Message);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { tick.Stop(); ClearCheck(TxtLocalCheck); }   // 그만둠
+        catch (Exception ex) { tick.Stop(); ShowCheck(TxtLocalCheck, false, ex.Message); }
+        finally
+        {
+            tick.Stop();
+            _localCheck = null;
+            UiText.Bind(BtnLocalCheck, ContentControl.ContentProperty, () => Loc.T("연결 확인"));
+        }
+    }
+
+    /// <summary>이 PC의 Ollama를 뒤에서 찾아 주소 칸을 맞추고 설치된 모델을 콤보에 채움 (창을 열 때 한 번)</summary>
+    /// <remarks>적어 둔 주소가 답하면 주소는 안 건드림. 찾는 사이 주소를 고쳤거나 [연결 확인]을 눌렀으면 아무것도 안 바꿈</remarks>
+    private async Task FindOllamaAsync()
+    {
+        _ollamaFind?.Cancel();
+        var cts = _ollamaFind = new CancellationTokenSource();
+        string typed = TxtOllamaEndpoint.Text;
+        try
+        {
+            var tags = OllamaTagsSource;
+            var token = cts.Token;
+            var found = await Task.Run(() => OllamaLocator.FindAsync(typed, tags, OllamaLocator.EnvHost(), token));
+            if (token.IsCancellationRequested || _localCheck != null || TxtOllamaEndpoint.Text != typed) return;
+            if (found == null)
             {
-                var chosen = OllamaModelChosen();
-                var probe = new AppSettings { OllamaEndpoint = TxtOllamaEndpoint.Text, OllamaModel = chosen };
-                var tags = OllamaTagsSource;
-                var r = await Task.Run(() => TranslatorCheck.LocalAsync(probe, tags, CancellationToken.None));
-                // 고른 모델은 그대로 두고 목록만 설치된 것으로 바꿈
-                if (r.Models.Count > 0) SetOllamaModels(r.Models, chosen);
-                ShowCheck(TxtLocalCheck, r.Ok, r.Message);
+                // 깔려 있는데 꺼져 있으면 켜 달라고만 알림
+                if (await Task.Run(OllamaLocator.IsInstalled) && !token.IsCancellationRequested && _localCheck == null)
+                    ShowNote(TxtLocalCheck, Loc.T("Ollama가 깔려 있지만 꺼져 있다냥 — 실행한 뒤 [연결 확인]을 눌러 줘냥"));
+                return;
             }
-            catch (Exception ex) { ShowCheck(TxtLocalCheck, false, ex.Message); }
-        });
+            if (found.Moved) TxtOllamaEndpoint.Text = found.Endpoint;
+            if (found.Models.Count > 0) SetOllamaModels(found.Models, OllamaModelChosen());
+            int count = found.Models.Count;
+            ShowNote(TxtLocalCheck, found.Moved ? Loc.F($"Ollama를 찾아 주소를 맞췄다냥 (설치된 모델 {count}개)") : Loc.F($"Ollama를 찾았다냥 (설치된 모델 {count}개)"));
+        }
+        catch (OperationCanceledException) { }   // 창을 닫았거나 [연결 확인]이 갈음함
+        catch (Exception) { }   // 찾기는 덤이라 못 찾아도 조용히 둠
+        finally { if (_ollamaFind == cts) _ollamaFind = null; cts.Dispose(); }
     }
 
     /// <summary>켜 둔 무료 서비스마다 되는지 물어 그 줄에 결과를 보임</summary>

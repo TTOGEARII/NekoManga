@@ -49,6 +49,106 @@ public sealed class OllamaTags : IOllamaTags
     }
 }
 
+/// <summary>이 PC의 Ollama를 찾음 (설정 창이 주소 칸을 맞춰 넣고 설치된 모델을 채움)</summary>
+public static class OllamaLocator
+{
+    /// <summary>찾은 Ollama</summary>
+    /// <param name="Endpoint">답한 chat 주소</param>
+    /// <param name="Models">설치된 모델 이름</param>
+    /// <param name="Moved">적어 둔 주소가 아니라 다른 주소에서 찾았으면 true</param>
+    public sealed record Found(string Endpoint, IReadOnlyList<string> Models, bool Moved);
+
+    /// <summary>Ollama가 듣는 주소를 정하는 환경 변수 값 (이 프로세스 → 사용자 → PC 차례)</summary>
+    public static string? EnvHost()
+    {
+        foreach (var target in new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine })
+        {
+            try { if (Environment.GetEnvironmentVariable("OLLAMA_HOST", target) is { Length: > 0 } v) return v; }
+            catch (System.Security.SecurityException) { }   // 못 읽는 자리는 건너뜀
+        }
+        return null;
+    }
+
+    /// <summary>OLLAMA_HOST 값에서 chat 주소를 지음 (Ollama가 읽는 꼴: 호스트 · 호스트:포트 · :포트 · 앞머리://호스트[:포트])</summary>
+    /// <returns>chat 주소. 못 읽는 값이면 null</returns>
+    internal static string? EndpointOf(string? host)
+    {
+        var v = (host ?? "").Trim().Trim('"', '\'');
+        if (v.Length == 0) return null;
+        string scheme = "http";
+        int at = v.IndexOf("://", StringComparison.Ordinal);
+        bool named = at >= 0;
+        if (named) { scheme = v[..at].ToLowerInvariant(); v = v[(at + 3)..]; }
+        if (scheme is not ("http" or "https")) return null;
+        int slash = v.IndexOf('/');
+        if (slash >= 0) v = v[..slash];
+        // 앞머리를 적고 포트를 안 적으면 그 앞머리의 기본 포트, 아니면 Ollama의 기본 포트
+        int port = named ? (scheme == "https" ? 443 : 80) : TranslatorFactory.OllamaDefaultPort;
+        string name = v;
+        int colon = v.LastIndexOf(':');
+        // 대괄호 안의 쌍점은 IPv6 주소의 것
+        if (colon >= 0 && colon > v.LastIndexOf(']'))
+        {
+            if (!int.TryParse(v[(colon + 1)..], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out port) || port is < 1 or > 65535) return null;
+            name = v[..colon];
+        }
+        // 모든 주소에서 듣는 서버·빈 호스트는 이 PC 주소로 붙음
+        if (name is "" or "0.0.0.0" or "[::]" or "::") name = "127.0.0.1";
+        return $"{scheme}://{name}:{port}/v1/chat/completions";
+    }
+
+    /// <summary>두드려 볼 주소들: 적어 둔 주소 → OLLAMA_HOST의 주소 → 기본 포트 (같은 주소는 한 번만)</summary>
+    internal static IReadOnlyList<string> Candidates(string current, string? envHost)
+    {
+        var list = new List<string>();
+        void Add(string? endpoint)
+        {
+            if (endpoint == null || OllamaTags.TagsUrl(endpoint) is not { } tags) return;   // 주소 꼴이 아니면 뺌
+            if (!list.Any(e => OllamaTags.TagsUrl(e) == tags)) list.Add(endpoint);
+        }
+        Add((current ?? "").Trim());
+        Add(EndpointOf(envHost));
+        Add(TranslatorFactory.OllamaDefaultEndpoint);
+        Add($"http://127.0.0.1:{TranslatorFactory.OllamaDefaultPort}/v1/chat/completions");
+        return list;
+    }
+
+    /// <summary>답하는 Ollama를 찾음. 적어 둔 주소가 답하면 그대로 두고, 아니면 OLLAMA_HOST·기본 포트를 두드림</summary>
+    /// <param name="current">설정 창에 적혀 있는 chat 주소</param>
+    /// <param name="envHost">OLLAMA_HOST 값 (<see cref="EnvHost"/>)</param>
+    /// <returns>찾은 것. 아무 데서도 답이 없으면 null</returns>
+    public static async Task<Found?> FindAsync(string current, IOllamaTags tags, string? envHost, CancellationToken ct)
+    {
+        string first = (current ?? "").Trim();
+        foreach (var endpoint in Candidates(first, envHost))
+        {
+            ct.ThrowIfCancellationRequested();
+            try { return new(endpoint, await tags.ListAsync(endpoint, ct), endpoint != first); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or InvalidOperationException) { }   // 답 없는 주소는 다음으로
+        }
+        return null;
+    }
+
+    /// <summary>Ollama가 깔려 있는지 (꺼져 있을 때 '실행해 달라'고 알리려고)</summary>
+    public static bool IsInstalled() =>
+        IsInstalled(File.Exists, Environment.GetEnvironmentVariable("LOCALAPPDATA"), Environment.GetEnvironmentVariable("PATH"));
+
+    /// <summary>설치기가 까는 자리와 PATH에서 ollama.exe를 찾음 (파일을 묻는 자리를 받음)</summary>
+    internal static bool IsInstalled(Func<string, bool> exists, string? localAppData, string? path)
+    {
+        var dirs = new List<string>();
+        if (!string.IsNullOrWhiteSpace(localAppData)) dirs.Add(Path.Combine(localAppData, "Programs", "Ollama"));
+        dirs.AddRange((path ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        foreach (var dir in dirs)
+        {
+            try { if (exists(Path.Combine(dir.Trim('"'), "ollama.exe"))) return true; }
+            catch (ArgumentException) { }   // PATH의 깨진 항목은 건너뜀
+        }
+        return false;
+    }
+}
+
 /// <summary>설정 창의 [연결 확인]: 로컬(Ollama)과 무료 서비스가 지금 되는지 물어봄</summary>
 public static class TranslatorCheck
 {
@@ -107,8 +207,9 @@ public static class TranslatorCheck
 
     /// <summary>Ollama 서버에 닿는지, 고른 모델이 설치돼 있는지 보고, 그 모델에 짧은 글 하나를 번역시켜 봄</summary>
     /// <param name="send">보내는 자리를 바꿔 끼우는 시험용 이음새</param>
+    /// <param name="asking">번역 요청을 보내기 직전에 부름 (처음 묻는 모델은 올리느라 오래 걸려 창이 그렇게 알림)</param>
     public static async Task<LocalResult> LocalAsync(AppSettings s, IOllamaTags tags, CancellationToken ct,
-        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? send = null)
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? send = null, Action? asking = null)
     {
         IReadOnlyList<string> models;
         try { models = await tags.ListAsync(TranslatorFactory.OllamaEndpointInUse(s), ct); }
@@ -122,6 +223,7 @@ public static class TranslatorCheck
         bool installed = models.Any(m => m.Equals(model, StringComparison.OrdinalIgnoreCase) || m.Equals(model + ":latest", StringComparison.OrdinalIgnoreCase));
         if (!installed) return new(false, Loc.F($"Ollama에 {model}이 없다냥 (설치된 모델 {models.Count}개) — 받아 줘냥: ollama pull {model}"), models);
         // 목록에 있어도 못 도는 모델이 있어 진짜로 한 번 물어봄
+        asking?.Invoke();
         var line = await AskAsync("Ollama", "Ollama", TranslatorFactory.OllamaProbe(s, send), ct);
         return line.Ok
             ? new(true, Loc.F($"{model}의 번역 응답 확인 (설치된 모델 {models.Count}개)"), models)

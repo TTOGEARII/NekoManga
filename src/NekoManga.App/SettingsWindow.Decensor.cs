@@ -47,7 +47,7 @@ public partial class SettingsWindow
         TxtDecensorModeHint.Text = mode switch
         {
             "Basic" => Loc.T("Aletheia Lens가 찾은 자리를 주변에 맞춰 채운다냥.\n· 빠르고 추가 설치가 없다냥."),
-            "ComfyRegen" => Loc.T("내장 레시피: 영역마다 1024로 잘라 SDXL 두 단계로 새로 그린다냥.\n· 엔진·GPU가 필요하다냥."),
+            "ComfyRegen" => Loc.T("내장 레시피: 영역마다 잘라 SDXL 두 단계로 새로 그린다냥.\n· 엔진·GPU가 필요하다냥."),
             "ComfyCustom" => Loc.T("직접 짠 워크플로 파일을 그대로 실행한다냥.\n· 엔진·GPU가 필요하다냥."),
             _ => "",
         };
